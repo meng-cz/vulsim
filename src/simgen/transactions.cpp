@@ -80,11 +80,11 @@ void emitTransactions(ModuleGenContext &ctx) {
         const bool is_arrayed = serv.is_arrayed;
 
         if (is_arrayed) {
-            decl_private_field.push_back("std::array<bool, " + std::to_string(serv.array_size) + "> " + call_guard_name + ";\n");
+            decl_private_field.push_back("std::array<bool, " + std::to_string(serv.array_size) + "> " + call_guard_name + "{};\n");
             impl_sys_reset_field.push_back("for (auto &__flag : " + call_guard_name + ") __flag = false;\n");
             impl_commit_field.push_back("for (auto &__flag : " + call_guard_name + ") __flag = false;\n");
         } else {
-            decl_private_field.push_back("bool " + call_guard_name + ";\n");
+            decl_private_field.push_back("bool " + call_guard_name + "{};\n");
             impl_sys_reset_field.push_back(call_guard_name + " = false;\n");
             impl_commit_field.push_back(call_guard_name + " = false;\n");
         }

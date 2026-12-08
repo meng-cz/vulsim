@@ -140,7 +140,9 @@ void emitResources(ModuleGenContext &ctx) {
             std::to_string(rom.addr_size) + ", " +
             std::to_string(rom.read_ports) + ">";
 
-        decl_private_field.push_back(rom_class + " " + rom.name + "{\"" + rom.init_path + "\"};\n");
+        const auto init_path = mod.simulation_package
+            ? mod.simulation_package->simulationResourcePath(rom.init_path).generic_string() : rom.init_path;
+        decl_private_field.push_back(rom_class + " " + rom.name + "{\"" + init_path + "\"};\n");
         impl_commit_field.push_back(CodeTab + rom.name + "." + ApplyTickFunctionName + "();\n");
     }
 

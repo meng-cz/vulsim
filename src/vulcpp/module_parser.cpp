@@ -23,6 +23,7 @@
 #include "../cppparse.hpp"
 
 #include <algorithm>
+#include <regex>
 
 using namespace cppparse;
 
@@ -59,11 +60,58 @@ string scanModuleProjectPath(const string &filepath) {
     return takeProjectPath(entries, context);
 }
 
+static void collectSimulationHeaders(
+    VCPPModuleContext &context, const vector<string> &lines, const vulcomponent::Package &package
+) {
+    static const std::regex directive(R"(^\s*#\s*([a-zA-Z_]+)\b)");
+    static const std::regex quoted_header(R"inc(^\s*#\s*include\s*"([^"]+\.hpp)"\s*$)inc");
+    unordered_set<string> seen;
+    size_t conditional_depth = 0;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const auto &line = lines[i];
+        std::smatch match;
+        if (!std::regex_search(line, match, directive)) continue;
+        const string name = match[1];
+        if (name == "if" || name == "ifdef" || name == "ifndef") {
+            ++conditional_depth;
+        } else if (name == "endif" && conditional_depth > 0) {
+            --conditional_depth;
+        } else if (name == "include" && std::regex_match(line, match, quoted_header)) {
+            VulErrorContextGuard guard{"resolving component #include at " +
+                context.getOriginalPosition({static_cast<int32_t>(i), 0})};
+            if (conditional_depth != 0)
+                throw VulException("Component C++ header includes in .vul must be unconditional");
+            auto output_header = package.resolveSimulationHeader(context.temp.filepath, match[1].str()).generic_string();
+            if (seen.insert(output_header).second)
+                context.temp.simulation_headers.push_back(std::move(output_header));
+        }
+    }
+}
+
+static vector<MacroEntry> readModuleEntries(VCPPModuleContext &context, const string &path,
+                                            const vulcomponent::Package *simulation_package = nullptr) {
+    context.temp.filepath = path;
+    auto stripped = stripComments(readFileLines(path));
+    context.line_mapping = std::move(stripped.mapping);
+    if (simulation_package) collectSimulationHeaders(context, stripped.lines, *simulation_package);
+    auto entries = findAllMacroEntries(stripped.lines);
+    for (auto &entry : entries) {
+        VulErrorContextGuard guard{"Declaration at " + context.getOriginalPosition(entry.pos)};
+        if (entry.name == "REQUEST_CALLER")
+            throw VulException("REQUEST_CALLER has been retired; REQUEST calls are analyzed from the VULC++ simulation implementation");
+        entry = normalizeDeclaration(entry, context.getOriginalPosition(entry.pos));
+    }
+    return entries;
+}
+
 VulTempModule parseTempModule(
     const string &module_name,
     const string &module_filepath,
     unordered_map<string, string> *global_names,
-    bool is_global_header
+    bool is_global_header,
+    bool is_component_interface,
+    const string &external_interface_path,
+    const vulcomponent::Package *simulation_package
 ) {
     vulsource::requireExtension(module_filepath,
         is_global_header ? vulsource::HeaderExtension : vulsource::ModuleExtension,
@@ -76,29 +124,38 @@ VulTempModule parseTempModule(
     context.global_names = global_names;
     context.is_global_header = is_global_header;
 
-    vector<string> code_lines = readFileLines(module_filepath);
-    auto trim_res = stripComments(code_lines);
-    context.line_mapping = std::move(trim_res.mapping);
-    code_lines = std::move(trim_res.lines);
+    if (is_component_interface) {
+        auto interface = validateInterfaceEntries(readModuleEntries(context, module_filepath), context);
+        for (const auto &entry : interface.entries)
+            VCPPModuleHandlerRegistry::instance().run(context, entry);
+        context.temp.is_opaque_rtl = true;
+        return context.temp;
+    }
 
-    vector<MacroEntry> macro_entries = findAllMacroEntries(code_lines);
-    for (auto &entry : macro_entries) {
-        VulErrorContextGuard declaration_context{"Declaration at " + context.getOriginalPosition(entry.pos)};
-        entry = normalizeDeclaration(entry, context.getOriginalPosition(entry.pos));
+    std::optional<InterfaceEntries> external_interface;
+    if (!external_interface_path.empty()) {
+        VulErrorContextGuard interface_guard{"parsing component interface " + external_interface_path};
+        external_interface = validateInterfaceEntries(readModuleEntries(context, external_interface_path), context);
+        for (const auto &entry : external_interface->entries)
+            VCPPModuleHandlerRegistry::instance().run(context, entry);
+        external_interface->entries.clear();
     }
+
+    auto macro_entries = readModuleEntries(context, module_filepath, simulation_package);
     takeProjectPath(macro_entries, context);
-    if (!is_global_header) {
-        macro_entries = selectVersionedModuleEntries(macro_entries, context);
+    if (external_interface) {
+        if (std::any_of(macro_entries.begin(), macro_entries.end(),
+                        [](const auto &entry) { return entry.name == "INTERFACE"; }))
+            throw VulException("Component simulation must declare its interface only in interface.vul");
+        MacroEntry marker{};
+        marker.name = "INTERFACE";
+        macro_entries.insert(macro_entries.begin(), std::move(marker));
     }
-    // printf("Found %zu macro entries in module '%s'\n", macro_entries.size(), module_name.c_str());
-    for (const auto &entry : macro_entries) {
-        // printf("Found macro: %s at %s: ", entry.name.c_str(), context.getOriginalPosition(entry.pos).c_str());
-        // for (const auto &arg : entry.args) {
-        //     printf("'%s' ", arg.c_str());
-        // }
-        // printf("\n");
+    if (!is_global_header)
+        macro_entries = selectVersionedModuleEntries(macro_entries, context,
+            external_interface ? &*external_interface : nullptr);
+    for (const auto &entry : macro_entries)
         VCPPModuleHandlerRegistry::instance().run(context, entry);
-    }
 
     return context.temp;
 }

@@ -9,7 +9,7 @@
 
 当使用 `header/` 目录时，目录内 `.uh` 文件会通过 C++ 风格的 `#include` 关系建立解析顺序：被 include 的文件先解析，include 它的文件后解析；循环 include 会报错。每个文件都按单文件 `header.uh` 规则解析。
 
-全局 `CONFIG` 和全局 bundle（`STRUCT`、`ENUM`、`ALIAS`）共享同一个项目级命名域，不允许重名或覆盖；例如 `CONFIG(Word, 32)` 与 `STRUCT(Word)` 会报错。
+全局 `CONFIG` 和全局 bundle（`STRUCT`、`ENUM`、`ALIAS`）共享同一个项目级命名域，不允许重名或覆盖；例如 `CONFIG(Word, 32)` 与 `STRUCT(Word)` 会报错。 导入预制件时，包头与项目头的同名符号按[包头合并规则](10-components.md#包头与全局符号)处理。
 
 项目根目录查找顺序： `-p/--project` → Main 中的 `PROJECT`（如有）→ Top 模块文件中的 `PROJECT` → Top 文件所在目录的优先级查找项目 header。命令行相对路径基于当前工作目录，`PROJECT` 相对路径基于声明所在文件的目录。全部未找到时输出警告并跳过 header 解析。
 

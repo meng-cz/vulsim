@@ -1,0 +1,5 @@
+PARAMETER(OFFSET, 1);
+PARAMETER(LANE, 0);
+REQUEST(relay, ARG(uint32_t) data);
+SERVICE(push, handshake=true, ARG(OffsetRelayWord) word);
+QUERY(snapshot, OffsetRelayWord);

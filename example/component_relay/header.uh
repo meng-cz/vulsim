@@ -1,0 +1,2 @@
+CONFIG(RELAY_OFFSET, 5);
+ALIAS(OffsetRelayPair, OffsetRelayWord, dims=[2]);

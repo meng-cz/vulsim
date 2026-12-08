@@ -1,0 +1,2 @@
+PARAMETER(STEP, 3);
+QUERY(count, uint32_t);

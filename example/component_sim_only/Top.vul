@@ -1,0 +1,7 @@
+REQUEST(report, ARG(uint32_t) value);
+CHILD_INSTANCE(SimCounter, counter);
+USE_CHILD_QUERY(counter, count, counter_count, uint32_t);
+
+TICK_IMPL() {
+    report(counter_count());
+}

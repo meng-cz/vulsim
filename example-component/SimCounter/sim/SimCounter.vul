@@ -1,0 +1,9 @@
+REGISTER(current, uint32_t);
+
+TICK_IMPL() {
+    current.setnext(current.get() + static_cast<uint32_t>(STEP));
+}
+
+QUERY(count, uint32_t) {
+    return current.get();
+}

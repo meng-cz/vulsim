@@ -43,18 +43,19 @@ VULIDE、自动化测试、IP核库、更多示例项目等正在规划中。
 - [7. VulCPP 通用队列组件 QUEUE](./doc/userguide/7-queue.md)
 - [8. VulCPP 阵列化子实例](./doc/userguide/8-arrayization.md)
 - [9. VulCPP 波形追踪与调试](./doc/userguide/9-debugging.md)
+- [10. 导入预制件](./doc/userguide/10-components.md)
 
 介绍PPT：[Vul（泺源）项目介绍与工作整理](./doc/LuoYuan20260708-FULL.pdf)
 
 ## 依赖
 
-基于 CMake 构建系统，支持 Linux 平台，Windows 下仍需测试。依赖 CMake 3.20 及以上版本，以及 LLVM/Clang 18 的开发包。
+基于 CMake 构建系统，支持 Linux 平台，Windows 下仍需测试。依赖 CMake 3.20 及以上版本，LLVM/Clang 18 的开发包，以及预制件终端向导所用的 ncurses 宽字符开发库。
 
 安装环境（以 Ubuntu / apt 工具为例，如果发行版仓库已经提供 LLVM 18）：
 
 ```bash
 sudo apt update
-sudo apt install git gcc g++ make cmake \
+sudo apt install git gcc g++ make cmake libncurses-dev \
     llvm-18-dev clang-18 libclang-18-dev
 ```
 

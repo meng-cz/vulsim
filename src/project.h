@@ -19,8 +19,11 @@
 #include "module.h"
 #include "configlib.h"
 #include "bundlelib.h"
+#include "component/package.hpp"
 
 #include <unordered_map>
+
+enum class VulComponentBackend { Simulation, RTL };
 
 struct VulStaticProject {
     string                     project_dir_path; // Resolved directory for modules and resources.
@@ -28,6 +31,10 @@ struct VulStaticProject {
     VulStaticBundleLib          global_bundlelib;
     vector<string>              global_helper_codes;
     std::unordered_map<string, string> global_names;
+
+    vulcomponent::Extractions   component_extractions;
+    vulcomponent::Index         components;
+    vulcomponent::Index         used_components;
 
     VulStaticTestHarnessModule  test_harness;
     shared_ptr<VulStaticModuleInstance> top_module_instance;

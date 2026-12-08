@@ -494,7 +494,7 @@ CHILD_INSTANCE(DiagNode, mesh, dims=[HEI, WID], PARAM(WIDTH)=32);
 
 参数说明：
 
-- `module`：子模块类型名称，对应项目中的 `module.vul` 文件。
+- `module`：子模块类型名称，对应项目中的 `module.vul` 文件或已导入的[预制件](10-components.md#在工程中使用)模块名。
 - `name`：子实例名称。
 - `dims`：子实例数组维度。省略时为标量子实例。
 - `PARAM(param)=value`：覆盖子模块中的 `PARAMETER`。

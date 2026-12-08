@@ -189,6 +189,9 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
     decl.push_back("#include <stdexcept>\n");
     decl.push_back("\n");
 
+    for (const auto &header : mod.simulation_headers)
+        decl.push_back("#include \"" + header + "\"\n");
+
     // include child module decls
     for (const auto &line : decl_include_field) {
         decl.push_back(line);

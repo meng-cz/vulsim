@@ -32,6 +32,10 @@ InterfaceEntries parseInterfaceEntries(
     const cppparse::MacroEntry &interface_entry,
     const VCPPModuleContext &context
 );
+InterfaceEntries validateInterfaceEntries(
+    vector<cppparse::MacroEntry> entries,
+    const VCPPModuleContext &context
+);
 void validateInterfaceImplementationEntries(
     const vector<cppparse::MacroEntry> &entries,
     const unordered_set<string> &interface_services,
@@ -41,5 +45,6 @@ void validateInterfaceImplementationEntries(
 );
 vector<cppparse::MacroEntry> selectVersionedModuleEntries(
     const vector<cppparse::MacroEntry> &top_entries,
-    const VCPPModuleContext &context
+    const VCPPModuleContext &context,
+    const InterfaceEntries *external_interface = nullptr
 );

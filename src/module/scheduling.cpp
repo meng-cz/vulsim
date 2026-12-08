@@ -139,7 +139,8 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
             }
         }
     }
-    for (const auto &[id, node] : service_nodes) scan(instance_id_map.at(id >> 32), id, node.logic->codelines, node.index, node.logic->codelines_debug);
+    for (const auto &[id, node] : service_nodes)
+        scan(instance_id_map.at(id >> 32), id, node.logic->codelines, node.index, node.logic->codelines_debug);
     unordered_map<VulInstanceID, vector<uint64_t>> instance_tick_to_lb_call_graph;
     unordered_map<uint64_t, VulInstanceID> logic_block_id_to_instance_id;
     for (const auto &[instid, inst] : instance_id_map) {

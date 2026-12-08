@@ -1,0 +1,14 @@
+CHILD_INSTANCE(RelayAdder, adder, PARAM(INCREMENT)=OFFSET+LANE);
+USE_CHILD_SERVICE(adder, add, add_offset, ARG(uint32_t) value, RESP(uint32_t) result);
+REGISTER(current, uint32_t);
+
+SERVICE(push, ready=word.value != 0, ARG(OffsetRelayWord) word) {
+    uint32_t result = 0;
+    add_offset(word.value, result);
+    current.setnext(result);
+    relay(result);
+}
+
+QUERY(snapshot, OffsetRelayWord) {
+    return OffsetRelayWord{current.get()};
+}

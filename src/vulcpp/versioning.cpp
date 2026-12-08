@@ -47,8 +47,11 @@ InterfaceEntries parseInterfaceEntries(
         throw VulException("INTERFACE must use a code block at " + context.getOriginalPosition(interface_entry.pos));
     }
 
+    return validateInterfaceEntries(parseNestedMacroEntriesPreservingPositions(interface_entry, context), context);
+}
+
+InterfaceEntries validateInterfaceEntries(vector<MacroEntry> interface_entries, const VCPPModuleContext &context) {
     InterfaceEntries out;
-    vector<MacroEntry> interface_entries = parseNestedMacroEntriesPreservingPositions(interface_entry, context);
     for (const auto &entry : interface_entries) {
         if (entry.name != "PARAMETER" && entry.name != "REQUEST" && entry.name != "SERVICE" && entry.name != "QUERY") {
             throw VulException(
@@ -128,7 +131,8 @@ void validateInterfaceImplementationEntries(
 
 vector<MacroEntry> selectVersionedModuleEntries(
     const vector<MacroEntry> &top_entries,
-    const VCPPModuleContext &context
+    const VCPPModuleContext &context,
+    const InterfaceEntries *external_interface
 ) {
     size_t interface_count = 0;
     size_t interface_index = 0;
@@ -175,7 +179,7 @@ vector<MacroEntry> selectVersionedModuleEntries(
     }
 
     const MacroEntry &interface_entry = top_entries[0];
-    InterfaceEntries interface_data = parseInterfaceEntries(interface_entry, context);
+    InterfaceEntries interface_data = external_interface ? *external_interface : parseInterfaceEntries(interface_entry, context);
 
     if (use_version_count == 0) {
         vector<MacroEntry> default_entries;

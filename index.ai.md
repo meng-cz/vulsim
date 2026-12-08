@@ -312,12 +312,21 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 - `portCallSlots(...)`：静态校验调用坐标或展开全部调用端点。
 - `lowerPortIndexDims(...)`：将 Service 的 `IDX_DIM` 降低为一致的坐标常量表达式。
 
+## src/component/
+
+**文件功能**：发现和校验预制件目录与 ZIP 包，管理解包目录的生命周期，并复制后端清单中的文件。
+
+- `load(...)`：按路径去重，处理库目录，解析清单并构建模块名索引。
+- `parseTempModule(...)` 位于 `src/vulcpp/module_parser.cpp`，复用普通模块接口解析和实现校验，并支持预制件的独立 `interface.vul`。
+- `previewComponent(...)` 和 `writeComponent(...)` 为 `vul-comp-creater` 校验向导草稿、预览并写出预制件模板。
+- 工程解析按包划分仿真模块查找范围，仿真生成复用普通模块流程，RTL 生成只使用公开接口和独立 RTL 实现。
+
 ## src/project.h
 
 **文件功能**：定义完整 VUL 工程的静态表示。
 
 **主要类型**
-- `VulStaticProject`：保存顶层模块、全局配置、全局 bundle、全局 helper 和测试模块。
+- `VulStaticProject`：保存顶层模块、全局配置、全局 bundle、全局 helper、测试模块、预制件索引和 ZIP 临时目录。
 
 ## src/rtlgen.h
 

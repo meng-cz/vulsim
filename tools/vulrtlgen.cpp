@@ -440,6 +440,8 @@ static int runVulRTLGen(int argc, char * argv[]) {
         .help("emit ordinary and pipeline RTL through the CIRCT HW/Comb/Seq backend")
         .default_value(false)
         .implicit_value(true);
+    parser.add_argument("-c", "--component").append().help("import a component directory or .vulcomp");
+    parser.add_argument("-C", "--component-lib").append().help("import packages from a component library directory");
     parser.add_argument("-f", "--force")
         .help("overwrite a non-empty output directory without prompting")
         .default_value(false)
@@ -467,14 +469,10 @@ static int runVulRTLGen(int argc, char * argv[]) {
         return 1;
     }
     VulErrorContextGuard _err{"generating project from " + proj_dir};
-    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file);
+    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file,
+        {parser.get<vector<string>>("--component"), parser.get<vector<string>>("--component-lib")}, VulComponentBackend::RTL);
 
     proj_dir = project.project_dir_path;
-
-    std::filesystem::path out_path(out_dir);
-    if (!prepareOutputDirectory(out_path, out_dir, force)) {
-        return 1;
-    }
 
     // Determine the unique generated modules before launching workers so the
     // dashboard can display a stable total task count.
@@ -490,11 +488,40 @@ static int runVulRTLGen(int argc, char * argv[]) {
             bfs_queue.push_back(child);
         }
 
+        if (mod_instance->component) {
+            if (!mod_instance->component->rtl)
+                throw VulException("Component " + mod_instance->module_name + " has no RTL implementation at " +
+                    mod_instance->concatInstancePath("::"));
+            continue;
+        }
+        if (project.used_components.contains(mod_instance->simClassName()) ||
+            project.used_components.contains(mod_instance->rtlConcreteClassName()))
+            throw VulException("Generated RTL name conflicts with component module at " +
+                mod_instance->concatInstancePath("::"));
+
         const std::string hls_path = mod_instance->rtlConcreteHlsPath();
         if (!generated_module_paths.insert(hls_path).second) {
             continue;
         }
         modules.push_back(std::move(mod_instance));
+    }
+
+    std::filesystem::path out_path(out_dir);
+    vulcomponent::validateOutputPath(project.components, out_path);
+    if (!prepareOutputDirectory(out_path, out_dir, force)) {
+        return 1;
+    }
+
+    if (!project.used_components.empty()) {
+        VulErrorContextGuard guard("writing component RTL file list");
+        vector<string> file_list;
+        for (const auto &[name, package] : project.used_components) {
+            package->copyFiles(*package->rtl, out_path);
+            file_list.push_back("+incdir+" + package->outputPath().generic_string());
+            for (const auto &file : package->rtl->sources)
+                file_list.push_back("\"" + (package->outputPath() / file).generic_string() + "\"");
+        }
+        writeLinesToFile(file_list, (out_path / "components.f").string());
     }
 
     std::map<string, vector<ArrayRTLVariant>> array_variants;
@@ -669,7 +696,13 @@ static int runVulRTLGen(int argc, char * argv[]) {
                   "set -euo pipefail\n"
                   "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n"
                   "cd \"$SCRIPT_DIR\"\n"
-                  "mapfile -d '' RTL_FILES < <(find . -type f -name '*.sv' -not -path './obj_dir/*' -print0 | sort -z)\n"
+                  "COMPONENT_ARGS=()\n"
+                  "EXCLUDE_COMPONENTS=()\n"
+                  "if [[ -f components.f ]]; then\n"
+                  "  COMPONENT_ARGS=(-f components.f)\n"
+                  "  EXCLUDE_COMPONENTS=(-not -path './components/*')\n"
+                  "fi\n"
+                  "mapfile -d '' RTL_FILES < <(find . -type f -name '*.sv' -not -path './obj_dir/*' \"${EXCLUDE_COMPONENTS[@]}\" -print0 | sort -z)\n"
                   "shopt -s nullglob\n"
                   "DRIVER_SOURCES=(./*.cpp)\n"
                   "shopt -u nullglob\n"
@@ -687,7 +720,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
                   "DRIVER_SOURCE=\"${DRIVER_SOURCES[0]}\"\n"
                   "echo \"Building Verilator simulation; log: $BUILD_LOG\"\n"
                   "if verilator --cc --exe --build --top-module " << top_module_name
-               << " --Mdir obj_dir -CFLAGS '-std=c++20' \"${RTL_FILES[@]}\" \"$DRIVER_SOURCE\" >\"$BUILD_LOG\" 2>&1; then\n"
+               << " --Mdir obj_dir -CFLAGS '-std=c++20' \"${COMPONENT_ARGS[@]}\" \"${RTL_FILES[@]}\" \"$DRIVER_SOURCE\" >\"$BUILD_LOG\" 2>&1; then\n"
                   "  :\n"
                   "else\n"
                   "  status=$?\n"

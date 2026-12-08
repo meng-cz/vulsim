@@ -16,8 +16,12 @@
 
 #include "../project.h"
 
+void importGlobalHeaderModule(VulStaticProject &project, const VulTempModule &header_module);
+
 VulStaticProject parseVcppStaticProjectImpl(
     const string &project_dir,
     const string &top_file_path,
-    const string &main_file_path
+    const string &main_file_path,
+    const vulcomponent::Imports &imports,
+    VulComponentBackend component_backend
 );

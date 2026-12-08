@@ -1,0 +1,7 @@
+{
+  "format_version": 1,
+  "module": "SimCounter",
+  "simulation": {
+    "source": "sim/SimCounter.vul"
+  }
+}

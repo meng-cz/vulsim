@@ -114,11 +114,17 @@ list(REMOVE_ITEM LIB_CXX_SRC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/rtlgen_rtlzz.cpp"
 )
 
-add_library(vulcore OBJECT ${LIB_CXX_SRC})
+add_library(vulcore OBJECT ${LIB_CXX_SRC} third_party/miniz/miniz.c)
+target_include_directories(vulcore PRIVATE third_party)
+target_compile_definitions(vulcore PRIVATE MINIZ_NO_ARCHIVE_WRITING_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 
 add_subdirectory(rtlzz EXCLUDE_FROM_ALL)
 
 # Tools
+
+set(CURSES_NEED_NCURSES TRUE)
+set(CURSES_NEED_WIDE TRUE)
+find_package(Curses REQUIRED)
 
 file(GLOB TOOL_SOURCES tools/*.cpp)
 
@@ -134,6 +140,10 @@ foreach(tool ${TOOL_SOURCES})
         target_include_directories(${tool_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rtlzz/src)
         target_link_libraries(${tool_name} predicate-expand-objects)
     endif()
+    if (tool_name STREQUAL "vul-comp-creater")
+        target_include_directories(${tool_name} PRIVATE ${CURSES_INCLUDE_DIRS})
+        target_link_libraries(${tool_name} ${CURSES_LIBRARIES})
+    endif()
     if (LIBCLANG_LIBRARY)
         target_link_libraries(${tool_name} ${LIBCLANG_LIBRARY})
     endif()
@@ -141,7 +151,7 @@ endforeach()
 
 # Copy project runtime directories to the build directory on each build:
 # - vullib: only top-level files (non-recursive)
-# - example: full directory recursively
+# - example and example-component: full directories recursively
 file(GLOB VULLIB_TOP_LEVEL_ITEMS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "vullib/*")
 set(VULLIB_COPY_COMMANDS "")
 foreach(item ${VULLIB_TOP_LEVEL_ITEMS})
@@ -157,16 +167,20 @@ endforeach()
 add_custom_target(copy_project_dirs ALL
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/vullib"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/example"
+    COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/example-component"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/userguide"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/vullib"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/example"
             "${CMAKE_CURRENT_BINARY_DIR}/example"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/example-component"
+            "${CMAKE_CURRENT_BINARY_DIR}/example-component"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/doc/userguide"
             "${CMAKE_CURRENT_BINARY_DIR}/userguide"
     ${VULLIB_COPY_COMMANDS}
-    COMMENT "Copying vullib, example, and userguide into build directory"
+    COMMENT "Copying runtime files, examples, and userguide into build directory"
 )
 
 add_custom_target(copy_install_dir ALL
@@ -178,6 +192,9 @@ add_custom_target(copy_install_dir ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:vulrtlgen>"
             "${CMAKE_CURRENT_BINARY_DIR}/install/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:vul-comp-creater>"
+            "${CMAKE_CURRENT_BINARY_DIR}/install/"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_BINARY_DIR}/vullib"
             "${CMAKE_CURRENT_BINARY_DIR}/install/vullib"
@@ -185,8 +202,11 @@ add_custom_target(copy_install_dir ALL
             "${CMAKE_CURRENT_BINARY_DIR}/example"
             "${CMAKE_CURRENT_BINARY_DIR}/install/example"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_BINARY_DIR}/example-component"
+            "${CMAKE_CURRENT_BINARY_DIR}/install/example-component"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_BINARY_DIR}/userguide"
             "${CMAKE_CURRENT_BINARY_DIR}/install/userguide"
-    DEPENDS vulsimgen vulrtlgen copy_project_dirs
+    DEPENDS vulsimgen vulrtlgen vul-comp-creater copy_project_dirs
     COMMENT "Copying build artifacts into install directory"
 )

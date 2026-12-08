@@ -79,6 +79,7 @@ struct SimGenArgs {
     std::string break_line;
     uint64_t break_cycles = 1024;
     bool force = false;
+    vulcomponent::Imports imports;
 };
 
 int simgenStatic(const SimGenArgs &args) {
@@ -99,25 +100,21 @@ int simgenStatic(const SimGenArgs &args) {
     }
 
     VulErrorContextGuard _err{"generating project from " + main_path.parent_path().string()};
-    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_path.string());
+    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_path.string(), args.imports);
 
-    std::filesystem::path proj_path(project.project_dir_path);
+    const std::filesystem::path proj_path(project.project_dir_path);
 
     std::filesystem::path out_path(out_dir);
+    vulcomponent::validateOutputPath(project.components, out_path);
     if (!prepareOutputDirectory(out_path, out_dir, args.force)) {
         return 1;
     }
 
     {
         VulErrorContextGuard _err("generating project header code");
-        writeLinesToFile(
-            simgen::genStaticProjectHeaderCode(
-                project.global_configlib,
-                project.global_bundlelib,
-                project.global_helper_codes
-            ),
-            (out_path / "header.hpp").string()
-        );
+        writeLinesToFile(simgen::genStaticProjectHeaderCode(
+            project.global_configlib, project.global_bundlelib, project.global_helper_codes),
+            (out_path / "header.hpp").string());
     }
 
     vector<VulTraceMatcher> trace_matchers;
@@ -204,10 +201,12 @@ int simgenStatic(const SimGenArgs &args) {
         group.impl_debug.insert(group.impl_debug.end(), codes.impl_debug.begin(), codes.impl_debug.end());
         grouped_impl_paths[decl_path] = mod_instance->simImplPath();
         for (const auto &res_file : codes.resource_files) {
-            if (!copied_resources.insert(res_file).second) continue;
-            const std::filesystem::path src_file =
-                vulresource::findShallowestProjectResource(proj_path, res_file);
-            std::filesystem::path dst_file = out_path / res_file;
+            const auto &package = mod_instance->simulation_package;
+            const auto output_resource = package ? package->simulationResourcePath(res_file) : std::filesystem::path(res_file);
+            if (!copied_resources.insert(output_resource.generic_string()).second) continue;
+            const std::filesystem::path src_file = vulresource::findShallowestProjectResource(
+                package ? package->root : proj_path, res_file);
+            const auto dst_file = out_path / output_resource;
             std::filesystem::create_directories(dst_file.parent_path());
             std::filesystem::copy_file(src_file, dst_file);
         }
@@ -261,14 +260,21 @@ int simgenStatic(const SimGenArgs &args) {
         }
     }
 
+    string source_args = "main.cpp";
+    for (const auto &[name, package] : project.used_components) {
+        package->copyFiles(package->simulation_cpp, out_path);
+        for (const auto &file : package->simulation_cpp.sources)
+            source_args += " " + shellSingleQuote((package->outputPath() / file).generic_string());
+    }
+
     // generate build script
-    string projname = main_path.stem().string();
-    string build_cmd = "g++ -std=c++20 -g -O2 main.cpp -I. -o " + projname;
+    const string projname = main_path.stem().string();
+    string build_cmd = "g++ -std=c++20 -g -O2 " + source_args + " -I. -o " + shellSingleQuote(projname);
     std::ofstream build_script((out_path / "build.sh").string());
     if (!build_script.is_open()) {
         throw VulException("Failed to create build script.");
     }
-    build_script << "#!/bin/bash\necho \"Building " << projname << "\"\n";
+    build_script << "#!/bin/bash\nset -e\necho " << shellSingleQuote("Building " + projname) << "\n";
     build_script << "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n";
     build_script << "pushd \"$SCRIPT_DIR\"\n";
     build_script << build_cmd << "\n";
@@ -283,9 +289,9 @@ int simgenStatic(const SimGenArgs &args) {
                   "__vulsimgen_run_main() (\n"
                   "set -euo pipefail\n"
                   "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n"
-                  "cd \"$SCRIPT_DIR\"\n"
-                  "echo \"Building " << projname << "\"\n"
-               << "g++ -std=c++20 -g -O2 main.cpp -I. -o " << shellSingleQuote(projname) << "\n"
+                  "cd \"$SCRIPT_DIR\" || return $?\n"
+               << "echo " << shellSingleQuote("Building " + projname) << "\n"
+               << build_cmd << " || return $?\n"
                << "exec " << shellSingleQuote("./" + projname) << " \"$@\"\n"
                   ")\n"
                   "__vulsimgen_run_dispatch() {\n"
@@ -311,12 +317,12 @@ int simgenStatic(const SimGenArgs &args) {
             std::filesystem::perms::others_exec,
         std::filesystem::perm_options::replace);
 
-    string build_cmd_o3 = "g++ -std=c++20 -O3 main.cpp -I. -o " + projname + "_O3";
+    string build_cmd_o3 = "g++ -std=c++20 -O3 " + source_args + " -I. -o " + shellSingleQuote(projname + "_O3");
     std::ofstream build_script_o3((out_path / "release.sh").string());
     if (!build_script_o3.is_open()) {
         throw VulException("Failed to create O3 build script.");
     }
-    build_script_o3 << "#!/bin/bash\necho \"Building " << projname << " with O3 optimization\"\n";
+    build_script_o3 << "#!/bin/bash\nset -e\necho " << shellSingleQuote("Building " + projname + " with O3 optimization") << "\n";
     build_script_o3 << "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n";
     build_script_o3 << "pushd \"$SCRIPT_DIR\"\n";
     build_script_o3 << build_cmd_o3 << "\n";
@@ -330,12 +336,12 @@ int simgenStatic(const SimGenArgs &args) {
         "-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion "
         "-Wshadow -Wnull-dereference -Wdouble-promotion -Wformat=2 "
         "-Wundef -Wuninitialized -Werror "
-        "main.cpp -I. -o " + projname + "_debug";
+        + source_args + " -I. -o " + shellSingleQuote(projname + "_debug");
     std::ofstream debug_script((out_path / "debug.sh").string());
     if (!debug_script.is_open()) {
         throw VulException("Failed to create debug build script.");
     }
-    debug_script << "#!/bin/bash\necho \"Building " << projname << " for debug with sanitizers\"\n";
+    debug_script << "#!/bin/bash\nset -e\necho " << shellSingleQuote("Building " + projname + " for debug with sanitizers") << "\n";
     debug_script << "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n";
     debug_script << "pushd \"$SCRIPT_DIR\"\n";
     debug_script << debug_cmd << "\n";
@@ -365,6 +371,8 @@ static int runVulSimGen(int argc, char * argv[]) {
     parser.add_argument("-l", "--lib")
         .help("sets the directory for runtime library files (default: ./vullib)")
         .default_value(std::string("./vullib"));
+    parser.add_argument("-c", "--component").append().help("import a component directory or .vulcomp");
+    parser.add_argument("-C", "--component-lib").append().help("import packages from a component library directory");
     parser.add_argument("-f", "--force")
         .help("overwrite a non-empty output directory without prompting")
         .default_value(false)
@@ -408,7 +416,8 @@ static int runVulSimGen(int argc, char * argv[]) {
     string break_line = parser.get<std::string>("--break");
     uint64_t break_cycles = parser.get<uint64_t>("--breakcycles");
     bool force = parser.get<bool>("--force");
-    SimGenArgs args{top_file, main_file, proj_dir, out_dir, lib_dir, trace_file, trace_line, break_file, break_line, break_cycles, force};
+    SimGenArgs args{top_file, main_file, proj_dir, out_dir, lib_dir, trace_file, trace_line, break_file, break_line, break_cycles, force,
+        {parser.get<vector<string>>("--component"), parser.get<vector<string>>("--component-lib")}};
 
     return simgenStatic(args);
 }

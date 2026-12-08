@@ -19,7 +19,9 @@
 VulStaticProject parseVcppStaticProject(
     const string &project_dir,
     const string &top_file_path,
-    const string &main_file_path
+    const string &main_file_path,
+    const vulcomponent::Imports &imports,
+    VulComponentBackend component_backend
 ) {
-    return parseVcppStaticProjectImpl(project_dir, top_file_path, main_file_path);
+    return parseVcppStaticProjectImpl(project_dir, top_file_path, main_file_path, imports, component_backend);
 }

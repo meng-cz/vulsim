@@ -1,0 +1,9 @@
+TOP("Top.vul");
+
+SERVICE(report, ARG(uint32_t) value) {
+    printf("component count: %u\n", value);
+}
+
+SIMULATION() {
+    for (uint32_t i = 0; i < 4; ++i) sim_nextcycle();
+}

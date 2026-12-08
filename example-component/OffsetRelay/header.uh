@@ -1,0 +1,3 @@
+STRUCT(OffsetRelayWord) {
+    uint32_t value;
+};

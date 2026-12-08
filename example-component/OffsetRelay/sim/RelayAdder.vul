@@ -1,0 +1,7 @@
+#include "relay_math.hpp"
+
+PARAMETER(INCREMENT, 0);
+
+SERVICE(add, ARG(uint32_t) value, RESP(uint32_t) result) {
+    result = offset_relay::add(value, static_cast<uint32_t>(INCREMENT));
+}

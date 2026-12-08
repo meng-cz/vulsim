@@ -140,7 +140,7 @@ void staticalizeTransactions(InstantiationContext &ctx) {
         if (!serv.priority.empty()) {
             priority_value = calculateConstexprValue(serv.priority, local_config_lib);
         }
-        if (serv.is_declaration) {
+        if (serv.is_declaration && !temp.is_opaque_rtl) {
             if (service_declarations.find(serv_name) != service_declarations.end()) {
                 throw VulException("Duplicate SERVICE declaration for '" + serv_name + "'");
             }
@@ -182,7 +182,7 @@ void staticalizeTransactions(InstantiationContext &ctx) {
         }
         lb.codelines = serv.codelines;
         lb.codelines_debug = serv.codelines_debug;
-        if (serv.has_handshake) {
+        if (serv.has_handshake && !temp.is_opaque_rtl) {
             lb.cond_codelines.push_back("return (" + serv.cond + ");\n");
             lb.cond_codelines_debug.push_back(serv.cond_debug);
         }
@@ -211,7 +211,7 @@ void staticalizeTransactions(InstantiationContext &ctx) {
         VulErrorContextGuard _err{"Processing QUERY '" + query.name + "' at " +
                                  query.source_loc.file + ":" + std::to_string(query.source_loc.line)};
         auto signature = staticalizeQuery(query, local_config_lib);
-        if (query.is_declaration) {
+        if (query.is_declaration && !temp.is_opaque_rtl) {
             query_declarations.emplace(query.name, QueryDeclaration{signature, query.source_loc});
             continue;
         }

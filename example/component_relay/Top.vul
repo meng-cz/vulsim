@@ -1,0 +1,21 @@
+REQUEST(forward0, ARG(uint32_t) data);
+REQUEST(forward1, ARG(uint32_t) data);
+CHILD_INSTANCE(OffsetRelay, relay_unit, dims=[2], PARAM(OFFSET)=RELAY_OFFSET, PARAM(LANE)=COORD(0));
+
+USE_CHILD_SERVICE(relay_unit[*], push, push_relay, ARG(OffsetRelayWord) word);
+USE_CHILD_QUERY(relay_unit[*], snapshot, relay_snapshot, OffsetRelayWord);
+CONNECT_CR_R(relay_unit[0], relay, forward0);
+CONNECT_CR_R(relay_unit[1], relay, forward1);
+
+SERVICE(trigger) {
+    OffsetRelayWord first;
+    OffsetRelayWord second;
+    first.value = 10;
+    second.value = 20;
+    push_relay<0>(first);
+    push_relay<1>(second);
+}
+
+QUERY(values, OffsetRelayPair) {
+    return relay_snapshot();
+}

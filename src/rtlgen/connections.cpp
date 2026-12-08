@@ -15,6 +15,8 @@
 #include "detail.hpp"
 #include "common.hpp"
 #include "port_shape.h"
+#include "component/package.hpp"
+#include <limits>
 #include <map>
 
 namespace rtlgen {
@@ -119,12 +121,26 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
             }
         }
         string parameters;
-        auto coords = child.coordinateContext();
-        for (size_t idx = 0; idx < coords.size(); ++idx) {
-            if (idx) parameters += ", ";
-            parameters += ".__vul_idx_" + std::to_string(idx) + "(" + std::to_string(coords[idx]) + ")";
+        if (child.component) {
+            for (const auto &[parameter, value] : child.local_parameters) {
+                if (!parameters.empty()) parameters += ", ";
+                auto literal = std::to_string(value);
+                if (value < std::numeric_limits<int32_t>::min()) {
+                    literal.insert(1, "64'sd");
+                } else if (value > std::numeric_limits<int32_t>::max()) {
+                    literal.insert(0, "64'sd");
+                }
+                parameters += "." + parameter + "(" + literal + ")";
+            }
+        } else {
+            auto coords = child.coordinateContext();
+            for (size_t idx = 0; idx < coords.size(); ++idx) {
+                if (idx) parameters += ", ";
+                parameters += ".__vul_idx_" + std::to_string(idx) + "(" + std::to_string(coords[idx]) + ")";
+            }
         }
-        ctx.rtl_inst.push_back(child.simClassName() + (parameters.empty() ? "" : " #(" + parameters + ")") + " " + name + " (\n");
+        const auto module_name = child.component ? child.component->module : child.simClassName();
+        ctx.rtl_inst.push_back(module_name + (parameters.empty() ? "" : " #(" + parameters + ")") + " " + name + " (\n");
         for (size_t idx = 0; idx < bindings.size(); ++idx) ctx.rtl_inst.push_back("  " + bindings[idx] + (idx + 1 == bindings.size() ? "" : ",") + "\n");
         ctx.rtl_inst.push_back(");\n");
     }

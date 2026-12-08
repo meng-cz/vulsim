@@ -1,0 +1,19 @@
+TOP("Top.vul");
+
+GLOBAL() {
+    uint32_t forwarded0 = 0;
+    uint32_t forwarded1 = 0;
+}
+
+REQUEST(trigger);
+QUERY(values, OffsetRelayPair);
+
+SERVICE(forward0, ARG(uint32_t) data) { forwarded0 = data; }
+SERVICE(forward1, ARG(uint32_t) data) { forwarded1 = data; }
+
+SIMULATION() {
+    trigger();
+    sim_nextcycle();
+    auto snapshot = values();
+    printf("component relay: %u %u %u %u\n", snapshot[0].value, snapshot[1].value, forwarded0, forwarded1);
+}

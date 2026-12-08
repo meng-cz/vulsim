@@ -36,6 +36,7 @@ void instantiateModule(
     for (const auto &service : temp.services) reject_internal(service.codelines);
     for (const auto &query : temp.queries) reject_internal(query.codelines);
     instance.filepath = temp.filepath;
+    instance.simulation_headers = temp.simulation_headers;
     instance.module_name = temp.name;
 
     vulmodule::detail::InstantiationContext ctx(instance, temp, global_config);

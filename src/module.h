@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 
 using std::pair;
 using std::map;
@@ -310,7 +311,11 @@ struct VulTempQueue {
     string deq_width;
 };
 
+namespace vulcomponent { struct Package; }
+
 struct VulTempModule {
+    vector<string> simulation_headers;
+    bool is_opaque_rtl = false;
     string name;
     string filepath;
     vector<VulTempConfig> configs;
@@ -540,6 +545,9 @@ inline string concreteInstanceName(const string &name, const vector<ConfigRealVa
 }
 
 struct VulStaticModuleInstance {
+    shared_ptr<const vulcomponent::Package> component;
+    shared_ptr<const vulcomponent::Package> simulation_package;
+    vector<string> simulation_headers;
     std::map<string, vector<ConfigRealValue>> child_service_shapes;
     bool child_service_ports_materialized = false;
 
