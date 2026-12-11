@@ -1,0 +1,14 @@
+INTERFACE() {
+    SERVICE(store, ARG(Int<65>) data);
+    QUERY(snapshot, Int<65>);
+}
+
+REGISTER(stored, Int<65>);
+
+SERVICE(store, ARG(Int<65>) data) {
+    stored.setnext(data);
+}
+
+QUERY(snapshot, Int<65>) {
+    return stored.get();
+}
