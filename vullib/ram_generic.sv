@@ -68,7 +68,8 @@ module VulBRAM #(
     parameter DataWidth = 32,
     parameter AddrWidth = 10,
     parameter ReadPorts = 2,
-    parameter WritePorts = 1
+    parameter WritePorts = 1,
+    parameter int unsigned Depth = (1 << AddrWidth)
 ) (
     input wire clk,
     input wire rstn,
@@ -82,8 +83,6 @@ module VulBRAM #(
     input wire [AddrWidth-1:0]  s1_writeaddr [WritePorts],
     input wire [DataWidth-1:0]  s1_writedata [WritePorts]
 );
-
-localparam int unsigned Depth = (1 << AddrWidth);
 
 logic [DataWidth-1:0] memory [0:Depth-1];
 
