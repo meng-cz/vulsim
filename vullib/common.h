@@ -67,3 +67,11 @@ constexpr uint64_t log2ceil(uint64_t n) {
     return (n <= 1) ? 0 : 1 + log2ceil((n + 1) >> 1);
 }
 
+// VUL constant-expression intrinsic, also available inside generated C++.
+inline constexpr int64_t clog2(int64_t value) {
+    int64_t result = 0;
+    for (int64_t remaining = value > 1 ? value - 1 : 0; remaining > 0; remaining >>= 1) {
+        ++result;
+    }
+    return result;
+}
