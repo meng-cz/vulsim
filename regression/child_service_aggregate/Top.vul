@@ -1,0 +1,16 @@
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(drive, ARG(Int<8>) low, ARG(Int<8>) high, ARG(Int<8>) addend, RESP(Int<8>) previous);
+    QUERY(result, Int<8>);
+}
+
+CHILD_INSTANCE(Child, child);
+USE_CHILD_SERVICE(child, store, send);
+USE_CHILD_QUERY(child, result, loaded, Int<8>);
+
+SERVICE(drive, ARG(Int<8>) low, ARG(Int<8>) high, ARG(Int<8>) addend, RESP(Int<8>) previous) {
+    send(Pair{low, high}, previous, addend);
+}
+
+QUERY(result, Int<8>) { return loaded(); }
