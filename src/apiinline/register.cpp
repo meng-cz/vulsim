@@ -470,6 +470,7 @@ InlineCode inlineRegisterAPIs(
             int close_idx = findMatching(tokens, i + 1, "[", "]");
             if (close_idx >= 0 && i + 2 <= close_idx - 1 && !overlapsExisting(repls, tokens[i].start, tokens[close_idx].end)) {
                 string idx_expr = sourceBetween(code, tokens[i + 2], tokens[close_idx - 1]);
+                idx_expr = inlineRegisterReadsInExpr(idx_expr, registers);
                 repls.push_back(Replacement{
                     tokens[i].start,
                     tokens[close_idx].end,

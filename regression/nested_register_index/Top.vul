@@ -1,0 +1,15 @@
+INTERFACE() {
+    SERVICE(load, ARG(Int<8>) low, ARG(Int<8>) high, ARG(bool) select);
+    QUERY(result, Int<8>);
+}
+
+REGISTER(rows, Int<8>, dims=[2]);
+REGISTER(rd_sel, bool);
+
+SERVICE(load, ARG(Int<8>) low, ARG(Int<8>) high, ARG(bool) select) {
+    rows.setnext<0>(0, low);
+    rows.setnext<0>(1, high);
+    rd_sel.setnext(select);
+}
+
+QUERY(result, Int<8>) { return rows[uint32_t(rd_sel.get())]; }
