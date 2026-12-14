@@ -224,7 +224,7 @@ class Int {
 public:
     static constexpr uint32_t WORD_BITS = 64;
     static constexpr uint32_t NUM_WORDS = (BitWidth + WORD_BITS - 1) / WORD_BITS;
-    static constexpr uint32_t IDX_WIDTH = log2ceil(BitWidth);
+    static constexpr uint32_t IDX_WIDTH = BitWidth == 1 ? 1 : log2ceil(BitWidth);
 
 private:
     static_assert(BitWidth > 0, "BitWidth must be greater than 0");
