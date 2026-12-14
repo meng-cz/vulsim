@@ -1,0 +1,21 @@
+#include <cstdio>
+#include <cstdlib>
+
+TOP("./Top.vul");
+PROJECT(".");
+
+REQUEST(load, ARG(Int<6>) data);
+QUERY(result, Int<6>);
+
+SIMULATION() {
+    sim_reset();
+    for (unsigned value = 0; value < 64; ++value) {
+        load(Int<6>(value));
+        sim_nextcycle();
+        if (result() != Int<6>(63u ^ value)) {
+            std::fprintf(stderr, "clog2 template mismatch at value=%u\n", value);
+            std::exit(1);
+        }
+    }
+    std::puts("CLOG2_TEMPLATE=PASS");
+}
