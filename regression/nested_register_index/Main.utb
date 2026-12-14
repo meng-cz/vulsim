@@ -1,0 +1,24 @@
+#include <cstdio>
+#include <cstdlib>
+
+TOP("./Top.vul");
+PROJECT(".");
+
+REQUEST(load, ARG(Int<8>) low, ARG(Int<8>) high, ARG(bool) select);
+QUERY(result, Int<8>);
+
+SIMULATION() {
+    sim_reset();
+    for (unsigned i = 0; i < 16; ++i) {
+        const bool select = (i & 1) != 0;
+        const Int<8> low(3 * i + 1);
+        const Int<8> high(250 - 5 * i);
+        load(low, high, select);
+        sim_nextcycle();
+        if (result() != (select ? high : low)) {
+            std::fprintf(stderr, "nested register index mismatch cycle=%u\n", i);
+            std::exit(1);
+        }
+    }
+    std::puts("NESTED_REGISTER_INDEX=PASS");
+}
