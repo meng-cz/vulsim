@@ -225,7 +225,9 @@ void _procRegisters(RTLGenContext &ctx) {
 
 
         // generate register instances
-        string reg_decl_name = pipelineInput(reg.role) ? "__vul_pipeline_q_" + reg.name : reg.name;
+        // Keep internal storage out of the SystemVerilog keyword namespace.
+        const string reg_decl_name =
+            (pipelineInput(reg.role) ? "__vul_pipeline_q_" : "__vul_store_") + reg.name;
         string wen_wire_name = "wen_" + reg.name + "__";
         string wdata_wire_name = "wdata_" + reg.name + "__";
         string holdnext_wire_name = "holdnext_" + reg.name + "__";
