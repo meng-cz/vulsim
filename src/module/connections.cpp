@@ -17,6 +17,7 @@
 #include "instance_graph.h"
 #include "port_shape.h"
 #include <cctype>
+#include <functional>
 #include <optional>
 
 namespace vulmodule::detail {
