@@ -146,6 +146,42 @@ void emitResources(ModuleGenContext &ctx) {
         impl_commit_field.push_back(CodeTab + rom.name + "." + ApplyTickFunctionName + "();\n");
     }
 
+    auto keyTraits = [&](const VulStaticKeyed &t, bool compare) {
+        const string key = t.key.toString();
+        const string traits = "__vul_key_traits_" + t.name;
+        string code = "struct " + traits + " {\n"
+            "  static constexpr unsigned width = " + std::to_string(t.hash_width) + ";\n"
+            "  static " + t.hash.toString() + " hash(const " + key + " &key) { return (" + t.hash_expr + "); }\n";
+        if (compare) {
+            string equal = "true";
+            for (const auto &field : t.key_fields) {
+                const string suffix = field.name.substr(3); // Remove the "key" root.
+                equal += " && a" + suffix + " == b" + suffix;
+            }
+            code += "  static bool equal(const " + key + " &a, const " + key + " &b) { return " + equal + "; }\n";
+        }
+        decl_private_field.push_back(code + "};\n");
+        return traits;
+    };
+    for (const auto &q : mod.priority_queues) {
+        const string type = "VulPriorityQueue<" + q.key.toString() + ", " + q.value.toString() + ", " +
+            keyTraits(q, false) + ", " + std::to_string(q.has_value) + ", " + std::to_string(q.depth) +
+            ", " + std::to_string(q.read_ports) + ", " + std::to_string(q.write_ports) +
+            ", " + std::to_string(q.priority_bits) + ", " + std::to_string(q.min_first) +
+            ", " + std::to_string(q.write_first) + ">";
+        decl_private_field.push_back(type + " " + q.name + ";\n");
+        impl_sys_reset_field.push_back(q.name + ".reset();\n");
+        impl_commit_field.push_back(CodeTab + q.name + "." + ApplyTickFunctionName + "();\n");
+    }
+    for (const auto &pool : mod.id_pools) {
+        const string type = "VulIDPool<" + std::to_string(pool.size) + ", " + std::to_string(pool.alloc_ports) +
+            ", " + std::to_string(pool.free_ports) + ", " + std::to_string(pool.round_robin) +
+            ", " + std::to_string(pool.free_first) + ">";
+        decl_private_field.push_back(type + " " + pool.name + ";\n");
+        impl_sys_reset_field.push_back(pool.name + ".reset();\n");
+        impl_commit_field.push_back(CodeTab + pool.name + "." + ApplyTickFunctionName + "();\n");
+    }
+
     for (const auto &l : mod.linked_lists) {
         const string type = "VulLinkedList<" + l.type.toString() + ", " + std::to_string(l.depth) + ", " +
             std::to_string(l.head_reads) + ", " + std::to_string(l.tail_reads) + ", " +
@@ -158,20 +194,8 @@ void emitResources(ModuleGenContext &ctx) {
     }
 
     for (const auto &table : mod.maps) {
-        const string key = table.key.toString();
-        const string traits = "__vul_map_traits_" + table.name;
-        const string width = std::to_string(table.hash_width);
-        string equal = "true";
-        for (const auto &field : table.key_fields) {
-            const string suffix = field.name.substr(3); // remove the "key" root
-            equal += " && a" + suffix + " == b" + suffix;
-        }
-        decl_private_field.push_back("struct " + traits + " {\n"
-            "  static constexpr unsigned width = " + width + ";\n"
-            "  static " + table.hash.toString() + " hash(const " + key + " &key) { return (" +
-            table.hash_expr + "); }\n"
-            "  static bool equal(const " + key + " &a, const " + key + " &b) { return " + equal + "; }\n};\n");
-        const string type = "VulMap<" + key + ", " + table.value.toString() + ", " + traits + ", " +
+        const string type = "VulMap<" + table.key.toString() + ", " + table.value.toString() + ", " +
+            keyTraits(table, true) + ", " +
             std::to_string(table.sets) + ", " + std::to_string(table.ways) + ", " +
             std::to_string(table.policy) + ", " + std::to_string(table.sync) + ", " +
             std::to_string(table.write_first) + ", " + std::to_string(table.has_value) + ", " +

@@ -303,6 +303,22 @@ struct VulTempDigitalROM {
     string init_path;
 };
 
+struct VulTempKeyed {
+    string name, key, value, hash_type, hash_expr;
+    string read_ports = "1", write_ports = "1";
+};
+
+struct VulTempPriorityQueue : VulTempKeyed {
+    string depth, priority_bits;
+    string order = "max_first", mode = "read_first";
+};
+
+struct VulTempIDPool {
+    string name, size;
+    string alloc_ports = "1", free_ports = "1";
+    string policy = "lowest", mode = "free_first";
+};
+
 struct VulTempLinkedList {
     string name, type, depth;
     string read_ports = "1", write_ports = "1", mode = "read_first";
@@ -310,9 +326,7 @@ struct VulTempLinkedList {
     string head_mode, tail_mode, end_priority = "head_first";
 };
 
-struct VulTempMap {
-    string name, key, value, hash_type, hash_expr;
-    string read_ports = "1", write_ports = "1";
+struct VulTempMap : VulTempKeyed {
     string ways = "1", sets = "1", policy = "fifo", mode = "read_first";
     bool sync;
 };
@@ -343,6 +357,8 @@ struct VulTempModule {
     vector<VulTempWire> wires;
     vector<VulTempBRAM> brams;
     vector<VulTempDigitalROM> roms;
+    vector<VulTempPriorityQueue> priority_queues;
+    vector<VulTempIDPool> id_pools;
     vector<VulTempLinkedList> linked_lists;
     vector<VulTempMap> maps;
     vector<VulTempQueue> queues;
@@ -546,6 +562,27 @@ struct VulStaticDigitalROM {
     string init_path;
 };
 
+struct VulStaticKeyed {
+    string name, hash_expr;
+    VulStaticTypeSignature key, value, hash;
+    bool has_value, custom_hash, write_first;
+    uint32_t read_ports, write_ports;
+    uint32_t key_width = 0, value_width = 0, hash_width = 0;
+    vector<FlatField> key_fields, value_fields;
+};
+
+struct VulStaticPriorityQueue : VulStaticKeyed {
+    uint32_t depth, priority_bits;
+    bool min_first;
+    bool storeKey() const { return custom_hash || priority_bits != key_width; }
+};
+
+struct VulStaticIDPool {
+    string name;
+    uint32_t size, alloc_ports, free_ports;
+    bool round_robin, free_first;
+};
+
 struct VulStaticLinkedList {
     string name;
     VulStaticTypeSignature type;
@@ -555,14 +592,10 @@ struct VulStaticLinkedList {
     vector<FlatField> fields;
 };
 
-struct VulStaticMap {
-    string name, hash_expr;
-    VulStaticTypeSignature key, value, hash;
-    bool sync, has_value, write_first;
+struct VulStaticMap : VulStaticKeyed {
+    bool sync;
     enum Policy { FIFO = 0, LRU = 1, MRU = 2 } policy;
-    uint32_t read_ports, write_ports;
-    uint32_t ways, sets, key_width = 0, value_width = 0, hash_width = 0;
-    vector<FlatField> key_fields, value_fields;
+    uint32_t ways, sets;
 };
 
 struct VulStaticQueue {
@@ -714,6 +747,8 @@ struct VulStaticModuleInstance {
     vector<VulStaticWire> wires;
     vector<VulStaticBRAM> brams;
     vector<VulStaticDigitalROM> roms;
+    vector<VulStaticPriorityQueue> priority_queues;
+    vector<VulStaticIDPool> id_pools;
     vector<VulStaticLinkedList> linked_lists;
     vector<VulStaticMap> maps;
     vector<VulStaticQueue> queues;

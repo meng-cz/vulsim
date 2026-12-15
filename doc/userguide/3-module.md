@@ -58,7 +58,7 @@ INTERFACE() {
 
 如果定义了 `INTERFACE()` 但没有定义 `USE_VERSION(...)`，这是合法的；此时不能再定义任何 `VERSION(...)`，`INTERFACE()` 后面的顶层宏整体构成默认实现版本。
 
-实现版本中可以包含具体实现，例如 `CONFIG`、`STRUCT`、`REGISTER`、`WIRE`、`BRAM`、`QUEUE`、`LINKEDLIST`、`MAP`、`CHILD_INSTANCE`、`CONNECT_*`、`SERVICE(...) { ... }` 和 `TICK_IMPL() { ... }`。无论是默认实现还是 `VERSION(name)`，都不能重新声明 `PARAMETER` 或 `REQUEST`；`SERVICE` 和 `QUERY` 必须提供代码块，并且必须对应 `INTERFACE` 中已经声明过的同名接口。所选实现必须实现全部 QUERY 声明，且返回类型必须匹配。
+实现版本中可以包含具体实现，例如 `CONFIG`、`STRUCT`、`REGISTER`、`WIRE`、`BRAM`、`QUEUE`、`LINKEDLIST`、`MAP`、`PRIORITYQUEUE`、`PRIORITYMAP`、`IDPOOL`、`CHILD_INSTANCE`、`CONNECT_*`、`SERVICE(...) { ... }` 和 `TICK_IMPL() { ... }`。无论是默认实现还是 `VERSION(name)`，都不能重新声明 `PARAMETER` 或 `REQUEST`；`SERVICE` 和 `QUERY` 必须提供代码块，并且必须对应 `INTERFACE` 中已经声明过的同名接口。所选实现必须实现全部 QUERY 声明，且返回类型必须匹配。
 
 解析时，工具会把 `INTERFACE()` 的内容和所选实现内容按顺序拼接后送入普通模块解析流程。因此接口中的 `SERVICE` 声明和实现中的 `SERVICE` 实现仍遵循普通前置声明规则：`ARG/RESP` 的数量、类型和名字、`dims`、`handshake` 必须一致；如果声明中显式写了 `priority=`，实现也必须写同样的 priority 值。嵌套域中的错误位置和 RTL debug 信息仍保留用户源文件中的原始行号。
 
@@ -620,6 +620,17 @@ CONNECT_CR_CS(mesh[$][?], right_out, mesh[$+1][?+1], left_in);
 
 ## 3.9 存储组件
 
+选择组件时，先看每次访问如何确定目标。
+
+| 访问方式 | 组件 | 常见用途 |
+| --- | --- | --- |
+| 按地址读取或写入 | [BRAM / ROM](6-bram.md) | 数据存储、查找表 |
+| 按到达顺序取出 | [QUEUE](7-queue.md) | 流水线缓冲 |
+| 从头尾两端插入或取出 | [LINKEDLIST](12-linkedlist.md) | 栈、双端队列 |
+| 按键判断是否存在或取值 | [SET / MAP 系列](11-map.md) | 去重、缓存查找 |
+| 按优先级选取下一项 | [PRIORITYQUEUE / PRIORITYMAP](13-priorityqueue.md) | 就绪任务调度 |
+| 分配空闲编号，按编号归还 | [IDPOOL](14-idpool.md) | 事务标签、请求槽位 |
+
 ### BRAM(name, type, size, read_ports=1, write_ports=1, mode=generic)
 
 定义块 RAM：
@@ -674,6 +685,27 @@ SYNCSET(pending, Int<16>, ways=4, mode=write_first);
 ```
 
 四种表均可像 BRAM 一样配置 `read_ports` 和 `write_ports`，各至少为 1，默认均为 1。用 `lines.read<1>(k)` 和 `lines.value<1>()` 访问读端口 1。省略模板参数时使用端口 0。
+
+### PRIORITYQUEUE 和 PRIORITYMAP
+
+[优先队列与优先级映射](13-priorityqueue.md) 按键确定优先级，同级先入先出。前者只保存键，后者同时保存键和值。非整数键需要 `KeyHash`。
+
+```cpp
+PRIORITYQUEUE(ids, uint32_t, 8, order=min_first);
+PRIORITYMAP(ready, uint8_t, uint32_t, 8, read_ports=2, order=max_first);
+```
+
+用 `ids.pushnext(id)` 或 `ready.pushnext(rank, task)` 请求入队，下一周期查 `accepted()`。用 `ready.popnext<1>()` 请求出队，下一周期 `ready.valid<1>()` 为真时，用 `ready.key<1>()` 取回原始键，`ready.value<1>()` 取回任务。纯键队列只提供 `key()` 读取数据。
+
+### IDPOOL(name, size, ...)
+
+[编号池](14-idpool.md) 适合为事务分配唯一的标签，事务完成后按编号归还。
+
+```cpp
+IDPOOL(tags, 16, alloc_ports=2, free_ports=1, policy=round_robin);
+```
+
+`tags.allocnext<1>()` 请求分配，下一周期 `tags.allocated<1>()` 为真时使用 `tags.id<1>()` 取得编号。`tags.freenext(id)` 请求归还，下一周期用 `tags.freed()` 检查结果。
 
 ## 3.10 流水线块 PIPELINE
 

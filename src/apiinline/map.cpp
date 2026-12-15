@@ -2,6 +2,11 @@
 
 namespace apiinline {
 
+string keyHashHelper(const VulStaticKeyed &table, const string &fn) {
+    return table.hash.toString() + " " + fn + "hash(const " + table.key.toString() +
+        " key) { return (" + table.hash_expr + "); }\n";
+}
+
 string mapHelpers(const VulStaticMap &m, const VulStaticBundleLib &lib, const string &fn) {
     const string p = m.name + "__map_";
     const string key = "const " + m.key.toString() + " key";
@@ -10,7 +15,7 @@ string mapHelpers(const VulStaticMap &m, const VulStaticBundleLib &lib, const st
         return packPort(p + side + "key", m.key_width, m.key_fields) +
             "  " + p + side + "hash[P] = Int<" + std::to_string(m.hash_width) + ">(" + fn + "hash(key));\n";
     };
-    string code = m.hash.toString() + " " + fn + "hash(" + key + ") { return (" + m.hash_expr + "); }\n";
+    string code = keyHashHelper(m, fn);
     const string read = "template<uint32_t P = 0> requires (P < " + std::to_string(m.read_ports) + ")\n";
     const string write = "template<uint32_t P = 0> requires (P < " + std::to_string(m.write_ports) + ")\n";
     code += read + (m.sync ? "void " + fn + "readnext" : "bool " + fn + "read") +

@@ -607,6 +607,67 @@ public:
     }
 };
 
+static void parseKeyHash(VulTempKeyed &table, const string &value, const MacroEntry &entry) {
+    if (!value.starts_with("KeyHash(") || value.back() != ')' ||
+        value.find_first_of("\n\r;") != string::npos)
+        throw VulException("Expected single-line KeyHash(integer_type, expression)");
+    const auto hash = parseMacroFragment(value, entry.pos);
+    if (hash.args.size() != 2 || hash.args[0].empty() || hash.args[1].empty() || hash.has_body)
+        throw VulException("Expected KeyHash(integer_type, expression)");
+    table.hash_type = hash.args[0];
+    table.hash_expr = hash.args[1];
+}
+
+template<bool HasValue>
+class VCPPModulePriorityQueue : public VCPPModuleHandler {
+public:
+    string name() const override { return HasValue ? "PRIORITYMAP" : "PRIORITYQUEUE"; }
+    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
+        if (entry.has_body) throw VulException(name() + " does not accept a body");
+        VulTempPriorityQueue q;
+        q.name = entry.args[0];
+        context.declareName(q.name, name(), entry);
+        q.key = entry.args[1];
+        if (HasValue) q.value = entry.args[2];
+        q.depth = entry.args[HasValue ? 3 : 2];
+        for (size_t i = HasValue ? 4 : 3; i < entry.args.size(); ++i) {
+            const auto [key, value] = parseKeyValueArg(entry.args[i]).value();
+            if (key == "read_ports") q.read_ports = value;
+            else if (key == "write_ports") q.write_ports = value;
+            else if (key == "priority_bits") q.priority_bits = value;
+            else if (key == "hash") parseKeyHash(q, value, entry);
+            else if (key == "order") q.order = value;
+            else if (key == "mode") q.mode = value;
+        }
+        context.temp.priority_queues.push_back(std::move(q));
+    }
+};
+
+static VCPPModuleAutoRegisterHandler<VCPPModulePriorityQueue<false>> register_priority_queue;
+static VCPPModuleAutoRegisterHandler<VCPPModulePriorityQueue<true>> register_priority_map;
+
+class VCPPModuleIDPool : public VCPPModuleHandler {
+public:
+    string name() const override { return "IDPOOL"; }
+    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
+        if (entry.has_body) throw VulException("IDPOOL does not accept a body");
+        VulTempIDPool pool;
+        pool.name = entry.args[0];
+        context.declareName(pool.name, name(), entry);
+        pool.size = entry.args[1];
+        for (size_t i = 2; i < entry.args.size(); ++i) {
+            const auto [key, value] = parseKeyValueArg(entry.args[i]).value();
+            if (key == "alloc_ports") pool.alloc_ports = value;
+            else if (key == "free_ports") pool.free_ports = value;
+            else if (key == "policy") pool.policy = value;
+            else if (key == "mode") pool.mode = value;
+        }
+        context.temp.id_pools.push_back(std::move(pool));
+    }
+};
+
+static VCPPModuleAutoRegisterHandler<VCPPModuleIDPool> register_id_pool;
+
 class VCPPModuleLinkedList : public VCPPModuleHandler {
 public:
     string name() const override { return "LINKEDLIST"; }
@@ -658,16 +719,7 @@ public:
             else if (key == "write_ports") table.write_ports = value;
             else if (key == "policy") table.policy = value;
             else if (key == "mode") table.mode = value;
-            else if (key == "hash") {
-                if (!value.starts_with("KeyHash(") || value.back() != ')' ||
-                    value.find_first_of("\n\r;") != string::npos)
-                    throw VulException("Expected single-line KeyHash(integer_type, expression)");
-                const auto hash = parseMacroFragment(value, entry.pos);
-                if (hash.args.size() != 2 || hash.args[0].empty() || hash.args[1].empty() || hash.has_body)
-                    throw VulException("Expected KeyHash(integer_type, expression)");
-                table.hash_type = hash.args[0];
-                table.hash_expr = hash.args[1];
-            }
+            else if (key == "hash") parseKeyHash(table, value, entry);
         }
         context.temp.maps.push_back(std::move(table));
     }

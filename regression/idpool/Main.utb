@@ -1,0 +1,82 @@
+#include <cstdio>
+#include <cstdlib>
+#include <set>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Pools.vul");
+PROJECT(".");
+REQUEST(step, ARG(uint8_t) cmd, ARG(uint32_t) x, ARG(uint32_t) y,
+        RESP(uint32_t) fixed, RESP(uint32_t) rotating, RESP(uint32_t) single);
+
+SIMULATION() {
+    struct Model {
+        unsigned size, alloc_ports, free_ports;
+        bool rotate, reuse;
+        std::set<unsigned> available;
+        unsigned reply = 0, start = 0;
+
+        void reset() {
+            reply = start = 0;
+            available.clear();
+            for (unsigned i = 0; i < size; ++i) available.insert(i);
+        }
+        void check(unsigned cycle, unsigned actual) {
+            unsigned expected = reply | available.size();
+            if (actual != expected) {
+                std::printf("cycle %u size %u rotate %d got %x expected %x\n", cycle, size, rotate, actual, expected);
+                std::exit(1);
+            }
+            reply = 0;
+        }
+        void update(unsigned cmd, unsigned x, unsigned y) {
+            if (cmd & 32) return reset();
+            std::set<unsigned> returns;
+            for (unsigned p = 0; p < free_ports; ++p) {
+                unsigned id = p ? y : x;
+                if ((cmd & (8U << p)) && id < size && !available.count(id) && returns.insert(id).second)
+                    reply |= 64U << p;
+            }
+            if (reuse) available.merge(returns);
+            for (unsigned p = 0; p < alloc_ports; ++p) {
+                if (!(cmd & (1U << p)) || available.empty()) continue;
+                auto it = available.lower_bound(start);
+                if (it == available.end()) it = available.begin();
+                reply |= (8U << p) | (*it << (8 + 8 * p));
+                if (rotate) start = (*it + 1) % size;
+                available.erase(it);
+            }
+            if (!reuse) available.merge(returns);
+        }
+    };
+    Model fixed{5, 3, 2, false, true}, rotating{5, 3, 2, true, false}, one{1, 1, 1, false, false};
+    auto reset = [&]() { for (auto model : {&fixed, &rotating, &one}) model->reset(); };
+    reset();
+    // Free an unowned ID while allocating it, exhaust, duplicate free, wrap, clear.
+    const unsigned directed[][3] = {
+        {9, 0, 0}, {7, 0, 0}, {7, 0, 0}, {31, 0, 0}, {31, 2, 4},
+        {24, 1, 3}, {31, 8, UINT32_MAX}, {7, 0, 0}, {63, 0, 1}, {0, 0, 0}
+    };
+    uint32_t seed = 89723;
+    auto random = [&]() { seed = seed * 1664525U + 1013904223U; return seed >> 8; };
+    for (unsigned cycle = 0; cycle <= 30000; ++cycle) {
+        if (cycle == 15000) { sim_reset(); reset(); }
+        unsigned cmd = random() & 31, x = random() % 6, y = cycle % 4 ? random() % 6 : x;
+        if (cycle % 137 == 136) cmd |= 32;
+        if (cycle < sizeof(directed) / sizeof(directed[0])) {
+            cmd = directed[cycle][0];
+            x = directed[cycle][1];
+            y = directed[cycle][2];
+        }
+        if (cycle == 30000) cmd = 0;
+        uint32_t a = 0, b = 0, c = 0;
+        step(cmd, x, y, a, b, c);
+        fixed.check(cycle, a);
+        rotating.check(cycle, b);
+        one.check(cycle, c);
+        for (auto model : {&fixed, &rotating, &one}) model->update(cmd, x, y);
+        sim_nextcycle();
+    }
+    std::printf("IDPOOL passed 30000 cycles plus drain\n");
+}

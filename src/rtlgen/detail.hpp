@@ -71,6 +71,7 @@ void _procRequests(RTLGenContext &ctx);
 void _procServicesAndTicks(RTLGenContext &ctx);
 void _procQueries(RTLGenContext &ctx);
 void _procChildrenAndConnection(RTLGenContext &ctx);
+void _procSchedulers(RTLGenContext &ctx);
 void _procLinkedLists(RTLGenContext &ctx);
 void _procMaps(RTLGenContext &ctx);
 void _procQueues(RTLGenContext &ctx);

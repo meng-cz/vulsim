@@ -25,6 +25,8 @@
 #include "fixint.hpp"
 #include "storage.hpp"
 #include "ram.hpp"
+#include "idpool.hpp"
+#include "priorityqueue.hpp"
 #include "linkedlist.hpp"
 #include "map.hpp"
 #include "queue.hpp"

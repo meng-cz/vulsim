@@ -46,6 +46,8 @@ VULIDE、自动化测试、IP核库、更多示例项目等正在规划中。
 - [10. 导入预制件](./doc/userguide/10-components.md)
 - [11. VulCPP 组相联集合与映射 SET / MAP / SYNCSET / SYNCMAP](./doc/userguide/11-map.md)
 - [12. VulCPP 多端口双向链表 LINKEDLIST](./doc/userguide/12-linkedlist.md)
+- [13. VulCPP 多端口优先队列与优先级映射 PRIORITYQUEUE / PRIORITYMAP](./doc/userguide/13-priorityqueue.md)
+- [14. VulCPP 多端口编号池 IDPOOL](./doc/userguide/14-idpool.md)
 
 介绍PPT：[Vul（泺源）项目介绍与工作整理](./doc/LuoYuan20260708-FULL.pdf)
 

@@ -1,0 +1,41 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(step, ARG(uint8_t) cmd, ARG(uint32_t) x, ARG(uint32_t) y,
+            RESP(uint32_t) fixed, RESP(uint32_t) rotating, RESP(uint32_t) single);
+}
+
+CONFIG(N, 2);
+IDPOOL(tags, 2*N+1, alloc_ports=N+1, free_ports=N);
+IDPOOL(slots, 2*N+1, alloc_ports=N+1, free_ports=N, policy=round_robin, mode=alloc_first);
+IDPOOL(one, 1, mode=alloc_first);
+
+SERVICE(step, ARG(uint8_t) cmd, ARG(uint32_t) x, ARG(uint32_t) y,
+        RESP(uint32_t) fixed, RESP(uint32_t) rotating, RESP(uint32_t) single) {
+    if (cmd & 4U) { slots.allocnext<2>(); tags.allocnext<2>(); }
+    if (cmd & 2U) { slots.allocnext<1>(); tags.allocnext<1>(); }
+    if (cmd & 1U) {
+        slots.allocnext();
+        tags.allocnext();
+        one.allocnext();
+    }
+    if (cmd & 16U) { tags.freenext<1>(y); slots.freenext<1>(y); }
+    if (cmd & 8U) {
+        tags.freenext(x);
+        slots.freenext(x);
+        one.freenext(x);
+    }
+    if (cmd & 32U) {
+        tags.clrnext();
+        slots.clrnext();
+        one.clrnext();
+    }
+    fixed = tags.available() | (tags.allocated() ? 8U : 0U) | (tags.allocated<1>() ? 16U : 0U)
+          | (tags.allocated<2>() ? 32U : 0U) | (tags.freed() ? 64U : 0U) | (tags.freed<1>() ? 128U : 0U)
+          | (tags.id() << 8) | (tags.id<1>() << 16) | (tags.id<2>() << 24);
+    rotating = slots.available() | (slots.allocated() ? 8U : 0U) | (slots.allocated<1>() ? 16U : 0U)
+             | (slots.allocated<2>() ? 32U : 0U) | (slots.freed() ? 64U : 0U) | (slots.freed<1>() ? 128U : 0U)
+             | (slots.id() << 8) | (slots.id<1>() << 16) | (slots.id<2>() << 24);
+    single = one.available() | (one.allocated() ? 8U : 0U) | (one.freed() ? 64U : 0U) | (one.id() << 8);
+}

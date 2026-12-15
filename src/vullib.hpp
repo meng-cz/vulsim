@@ -17,9 +17,11 @@
 #include <array>
 #include <string_view>
 
-inline constexpr std::array<std::string_view, 10> VulLibFiles = {
+inline constexpr std::array<std::string_view, 12> VulLibFiles = {
     "vullib.h",
     "common.h",
+    "idpool.hpp",
+    "priorityqueue.hpp",
     "linkedlist.hpp",
     "map.hpp",
     "queue.hpp",
@@ -30,8 +32,10 @@ inline constexpr std::array<std::string_view, 10> VulLibFiles = {
     "main.cpp",
 };
 
-inline constexpr std::array<std::string_view, 6> VulRTLLibFiles = {
+inline constexpr std::array<std::string_view, 8> VulRTLLibFiles = {
     "ram_generic.sv",
+    "idpool.sv",
+    "priorityqueue.sv",
     "linkedlist.sv",
     "map.sv",
     "queue.sv",

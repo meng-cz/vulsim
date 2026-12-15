@@ -144,6 +144,71 @@ void staticalizeResources(InstantiationContext &ctx) {
         instance.roms.push_back(std::move(static_rom));
     }
 
+    auto positive = [&](const string &expr, const string &attr) -> uint32_t {
+        const auto n = calculateConstexprValue(expr, local_config_lib);
+        if (n < 1 || n > INT32_MAX) throw VulException(attr + " must be a positive signed 32-bit integer");
+        return n;
+    };
+    auto keyed = [&](const VulTempKeyed &decl, VulStaticKeyed &table) {
+        table.name = decl.name;
+        table.has_value = !decl.value.empty();
+        table.key = parseTypeSignature(decl.key, local_config_lib);
+        table.value = parseTypeSignature(table.has_value ? decl.value : "bool", local_config_lib);
+        table.custom_hash = !decl.hash_type.empty();
+        table.hash = table.custom_hash ? parseTypeSignature(decl.hash_type, local_config_lib) : table.key;
+        table.hash_expr = decl.hash_expr.empty() ? "key" : decl.hash_expr;
+        auto integer = [&](VulStaticTypeSignature type) {
+            for (size_t i = 0; i <= ctx.local_config_library.size(); ++i) {
+                if (type.uint_length > 0 || isBasicVulType(type.type)) return true;
+                const auto &lib = ctx.local_config_library;
+                auto it = std::find_if(lib.begin(), lib.end(), [&](const auto &b) { return b.name == type.type; });
+                if (it == lib.end() || !it->is_alias || it->members.empty() || !it->members[0].dims.empty()) break;
+                type = it->members[0].type;
+            }
+            return false;
+        };
+        if (!integer(table.hash)) throw VulException("KeyHash with integer or Int<N> type required");
+        vector<FlatField> hash_fields;
+        flatten_type_signature(table.hash, ctx.local_config_library, "hash", table.hash_width, hash_fields);
+        flatten_type_signature(table.key, ctx.local_config_library, "key", table.key_width, table.key_fields);
+        flatten_type_signature(table.value, ctx.local_config_library, "value", table.value_width, table.value_fields);
+        if (!table.key_width || !table.value_width) throw VulException("Empty key or value");
+    };
+    for (const auto &decl : temp.priority_queues) {
+        const string kind = decl.value.empty() ? "PRIORITYQUEUE" : "PRIORITYMAP";
+        VulErrorContextGuard guard{"Processing " + kind + " '" + decl.name + "'"};
+        VulStaticPriorityQueue q;
+        keyed(decl, q);
+        q.depth = positive(decl.depth, "depth");
+        q.read_ports = positive(decl.read_ports, "read_ports");
+        q.write_ports = positive(decl.write_ports, "write_ports");
+        q.priority_bits = decl.priority_bits.empty() ? q.hash_width : positive(decl.priority_bits, "priority_bits");
+        if (q.priority_bits > q.hash_width) throw VulException("priority_bits exceeds the KeyHash or key width");
+        if (decl.order != "min_first" && decl.order != "max_first")
+            throw VulException(kind + " order must be min_first or max_first");
+        if (decl.mode != "read_first" && decl.mode != "write_first")
+            throw VulException(kind + " mode must be read_first or write_first");
+        q.min_first = decl.order == "min_first";
+        q.write_first = decl.mode == "write_first";
+        instance.priority_queues.push_back(std::move(q));
+    }
+
+    for (const auto &decl : temp.id_pools) {
+        VulErrorContextGuard guard{"Processing IDPOOL '" + decl.name + "'"};
+        VulStaticIDPool pool;
+        pool.name = decl.name;
+        pool.size = positive(decl.size, "size");
+        pool.alloc_ports = positive(decl.alloc_ports, "alloc_ports");
+        pool.free_ports = positive(decl.free_ports, "free_ports");
+        if (decl.policy != "lowest" && decl.policy != "round_robin")
+            throw VulException("IDPOOL policy must be lowest or round_robin");
+        if (decl.mode != "free_first" && decl.mode != "alloc_first")
+            throw VulException("IDPOOL mode must be free_first or alloc_first");
+        pool.round_robin = decl.policy == "round_robin";
+        pool.free_first = decl.mode == "free_first";
+        instance.id_pools.push_back(std::move(pool));
+    }
+
     for (const auto &decl : temp.linked_lists) {
         VulErrorContextGuard guard{"Processing LINKEDLIST '" + decl.name + "'"};
         VulStaticLinkedList list;
@@ -186,24 +251,8 @@ void staticalizeResources(InstantiationContext &ctx) {
     for (const auto &decl : temp.maps) {
         VulErrorContextGuard guard{"Processing map/set '" + decl.name + "'"};
         VulStaticMap table;
-        table.name = decl.name;
+        keyed(decl, table);
         table.sync = decl.sync;
-        table.has_value = !decl.value.empty();
-        table.key = parseTypeSignature(decl.key, local_config_lib);
-        table.value = parseTypeSignature(table.has_value ? decl.value : "bool", local_config_lib);
-        table.hash = decl.hash_type.empty() ? table.key : parseTypeSignature(decl.hash_type, local_config_lib);
-        table.hash_expr = decl.hash_expr.empty() ? "key" : decl.hash_expr;
-        auto integer = [&](VulStaticTypeSignature type) {
-            for (size_t i = 0; i <= ctx.local_config_library.size(); ++i) {
-                if (type.uint_length > 0 || isBasicVulType(type.type)) return true;
-                const auto &lib = ctx.local_config_library;
-                auto it = std::find_if(lib.begin(), lib.end(), [&](const auto &b) { return b.name == type.type; });
-                if (it == lib.end() || !it->is_alias || it->members.empty() || !it->members[0].dims.empty()) break;
-                type = it->members[0].type;
-            }
-            return false;
-        };
-        if (!integer(table.hash)) throw VulException("KeyHash with integer or Int<N> type required");
         const auto ways = calculateConstexprValue(decl.ways, local_config_lib);
         const auto sets = calculateConstexprValue(decl.sets, local_config_lib);
         if (ways < 1 || sets < 1 || ways > 2147483647 / sets)
@@ -223,11 +272,6 @@ void staticalizeResources(InstantiationContext &ctx) {
         if (decl.mode != "read_first" && decl.mode != "write_first")
             throw VulException("Expected mode=read_first or write_first");
         table.write_first = decl.mode == "write_first";
-        vector<FlatField> hash_fields;
-        flatten_type_signature(table.hash, ctx.local_config_library, "hash", table.hash_width, hash_fields);
-        flatten_type_signature(table.key, ctx.local_config_library, "key", table.key_width, table.key_fields);
-        flatten_type_signature(table.value, ctx.local_config_library, "value", table.value_width, table.value_fields);
-        if (!table.key_width || !table.value_width) throw VulException("Empty map key or value");
         instance.maps.push_back(std::move(table));
     }
 

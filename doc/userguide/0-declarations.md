@@ -28,6 +28,9 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 | `BRAM` | `name, type, size, read_ports=1, write_ports=1, mode=generic` |
 | `ROM` | `name, data_width, size, read_ports=1, init` |
 | `QUEUE` | `name, type, depth, enq_width=1, deq_width=1` |
+| `PRIORITYQUEUE` | `name, key, depth, read_ports=1, write_ports=1, priority_bits, order=max_first, mode=read_first, hash=KeyHash(...)`，省略 `priority_bits` 时使用排序键的完整位宽 |
+| `PRIORITYMAP` | 同 `PRIORITYQUEUE`，在 `key` 后增加必填的 `value` 类型 |
+| `IDPOOL` | `name, size, alloc_ports=1, free_ports=1, policy=lowest, mode=free_first` |
 | `LINKEDLIST` | `name, type, depth, read_ports=1, write_ports=1, mode=read_first, head_read_ports, head_write_ports, tail_read_ports, tail_write_ports, head_mode, tail_mode, end_priority=head_first`，各端专属属性可省略 |
 | `SET` | `name, key, ways=1, sets=1, policy=fifo, hash=KeyHash(...), read_ports=1, write_ports=1` |
 | `MAP` | `name, key, value, ways=1, sets=1, policy=fifo, hash=KeyHash(...), read_ports=1, write_ports=1` |
@@ -53,8 +56,10 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 - 事务业务参数使用 `ARG(T) x`、`RESP(T) y`，位于所有属性之后，按源码顺序形成调用签名。可以不提供任何业务参数。
 - `handshake` 接受 `true/false` 或 `1/0`。SERVICE 的 `ready=条件` 隐含握手；与显式 `handshake=false` 冲突。握手 SERVICE 实现必须有 ready 条件，前置声明不能有 ready。
 - 子模块参数统一使用 `PARAM(name)=value`：普通值为常量表达式，坐标绑定使用 `PARAM(name)=COORD(dim)`。每个参数只允许赋值一次。
+- [PRIORITYQUEUE / PRIORITYMAP](13-priorityqueue.md) 按无符号排序键取最大或最小项。排序键默认使用完整的整数键或 `KeyHash` 结果，`priority_bits` 可指定参与比较的低位数。同级按入队顺序取出。
+- [IDPOOL](14-idpool.md) 分配和归还 `[0, size)` 内的编号。支持 `lowest`、`round_robin` 两种策略及 `free_first`、`alloc_first` 两种复用时序。
 - [LINKEDLIST](12-linkedlist.md) 两端分别继承默认端口数与读写模式，可单独覆盖。端口数设为 0 会关闭对应端口组，两端合计至少保留一读一写。
-- [SET / MAP 系列](11-map.md) 的 `hash=KeyHash(整数类型, 单行表达式)` 可简写为 `KeyHash(整数类型, 单行表达式)`。内置整数、`Int<N>` 及其标量别名可省略哈希，其他键须指定哈希。
+- [SET / MAP 系列](11-map.md) 和两种优先级组件的 `hash=KeyHash(整数类型, 单行表达式)` 可简写为 `KeyHash(整数类型, 单行表达式)`。内置整数、`Int<N>` 及其标量别名可省略哈希，其他键须指定哈希。
 - BRAM 的 mode 只接受 `generic`、`1rw`；1rw 模式要求 read_ports 和 write_ports 求值后均为 1。
 
 ```cpp

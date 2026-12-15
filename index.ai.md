@@ -1,6 +1,6 @@
 # src 代码索引
 
-VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、模块 `.vul`、测试 `.utb`；旧输入扩展名已移除。搜索用户源码时显式使用 `rg -g '*.uh' -g '*.vul' -g '*.utb'`。本索引中的工具实现及生成的真实 C++ 文件继续使用 `.h/.hpp/.cpp`。
+本索引仅收录主项目 `src/` 目录下的 C++ 源文件和头文件。
 
 核心流程：`vulcpp/` 解析工程 → `module/` 静态化与调度 → `simgen/` 或 `rtlgen/` 生成代码。`cppparse/` 提供源码扫描；`instance_graph` 与 `port_shape` 由分析、验证和生成器共享。根目录头文件保留公共接口，子目录中的 `detail.hpp` 仅供内部实现使用。
 
@@ -9,12 +9,12 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 **文件功能**：串联各类 API inline pass，将模块逻辑代码中的 VUL API 调用替换为端口读写代码。
 
 **主要函数**
-- `inlineAPIs(...)`：依次执行 Register、集合与链表、Queue、Memory、Request 的 API inline，生成文件级 helper 函数并仅在用户逻辑中替换 API 调用点，同时保留调试行号映射。
-- `inlineCollectionAPIs(...)` 复用同一份词法分析结果处理 SET / MAP 和 LINKEDLIST 调用，仅替换对象和方法名，保留端口模板实参、嵌套调用参数与调试映射。
+- `inlineAPIs(...)`：依次执行 Register、集合与调度组件、Queue、Memory、Request 的 API inline，生成文件级 helper 函数并仅在用户逻辑中替换 API 调用点，同时保留调试行号映射。
+- `inlineCollectionAPIs(...)` 复用同一份词法分析结果处理 SET / MAP、LINKEDLIST、PRIORITYQUEUE、PRIORITYMAP 和 IDPOOL 调用，仅替换对象和方法名，保留端口模板实参、嵌套调用参数与调试映射。
 
 ## src/apiinline/apiinline.hpp
 
-**文件功能**：声明 API inline 总入口和 `mapHelpers`、`linkedListHelpers`。
+**文件功能**：声明 API inline 总入口和 `keyHashHelper`、`mapHelpers`、`linkedListHelpers`、`priorityQueueHelpers`、`idPoolHelpers`。
 
 **主要函数/类型**
 - `inlineAPIs(...)`：对逻辑 HLS 代码执行所有已支持 API 的 inline 替换。
@@ -46,7 +46,14 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 
 ## src/apiinline/map.cpp
 
-**文件功能**：`mapHelpers` 按读写方向检查端口范围，为每张表生成类型化的 KeyHash 函数、键值打包与返回值解包代码，供 RTLZZ 编译。
+**文件功能**：`keyHashHelper` 为组相联表和优先级组件生成类型化的输入哈希函数。`mapHelpers` 检查读写端口范围，生成键值打包、读写请求和结果解包代码。
+
+## src/apiinline/schedulers.cpp
+
+**文件功能**：生成优先级组件和编号池的端口操作，约束端口号的模板实参。
+
+- `priorityQueueHelpers` 生成排序键计算、读写请求和原始键解包代码。仅 PRIORITYMAP 提供附带值接口。
+- `idPoolHelpers` 生成分配、归还与空闲计数接口。
 
 ## src/apiinline/queue.cpp
 
@@ -90,6 +97,10 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 **主要函数**
 - `inlineRegisterAPIs(...)`：对寄存器相关 API 调用执行端口化替换。
 
+## src/apiinline/register_usage_check.hpp
+
+**文件功能**：`checkRegisterAPIUsage` 检查寄存器 API 调用，按寄存器汇总使用情况。
+
 ## src/apiinline/request.cpp
 
 **文件功能**：实现 Request/Service API 调用到握手端口和参数端口的 inline 替换。
@@ -117,7 +128,7 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 - `splitLinesKeepEnds(...)`：按行拆分源码并保留换行符。
 - `uintExtractExpr(...)`：生成 `Int<N>.at<hi, lo>()` 位段访问表达式。
 - `castToLvalueTypeExpr(...)`：生成旧式按目标左值类型转换的表达式。
-- `packedSlice`、`packPort` 生成 SET / MAP 和 LINKEDLIST 共用的位段访问与按端口打包逻辑。
+- `packedSlice`、`packPort` 生成 SET / MAP、LINKEDLIST、PRIORITYQUEUE 和 PRIORITYMAP 共用的位段访问与按端口打包逻辑。
 - `packFlatFieldValueExpr(...)`：根据 `FlatField` 生成结构体字段打包到 `Int<N>` 的表达式。
 - `unpackFlatFieldValueExpr(...)`：根据 `FlatField` 生成 packed 位段还原为结构体成员的表达式。
 - `flatFieldValueExpr(...)`：将展平字段名映射为相对某个根对象的访问表达式。
@@ -292,6 +303,9 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 - `VulStaticRegister`：表示静态寄存器定义。
 - `VulTempPipeline` / `VulStaticPipeline`：保存流水线名称、延迟、端点、函数体和源码位置。
 - `VulRegisterRole`：区分普通寄存器、流水线数据和 valid 的输入／输出归属。
+- `VulTempKeyed` / `VulStaticKeyed` 统一保存键、可选值、哈希函数、位宽和展平字段。组相联表及两种优先级组件共用。
+- `VulTempPriorityQueue` / `VulStaticPriorityQueue` 保存容量、排序位宽、端口和时序。`storeKey()` 判断是否需要单独保留原始键。
+- `VulTempIDPool` / `VulStaticIDPool` 保存编号池容量、端口数、选取策略与复用时序。
 - `VulTempLinkedList` / `VulStaticLinkedList` 保存链表声明、求值后的端口数与优先级以及节点字段布局。
 - `VulStaticQueue`：表示静态队列定义。
 - `instantiateModule(...)`：声明模块实例化入口。
@@ -305,7 +319,7 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 |---|---|
 | `instantiate.cpp` | `instantiateModule`；求值参数、配置和局部类型，按原顺序编排各静态化阶段；拒绝流水线函数及用户代码引用生成器保留的内部存储名称。 |
 | `transactions.cpp` | `staticalizeReqServ`、`staticalizeTransactions`、`staticalizeTicks`；匹配 Service／QUERY 声明与实现，要求 QUERY 返回类型匹配且具有唯一实现；保留逻辑块编号与 priority。 |
-| `resources.cpp` | `staticalizeResources`；静态化 LINKEDLIST 并合并两端的默认值与覆盖属性，检查容量和端口数。静态化 Register、Wire、Queue、BRAM、ROM、SET / MAP 系列及 PIPELINE，检查组数、路数、读写端口数、整数哈希类型并展平键值字段；求值流水线延迟和输入端口数，沿类型别名检查端点必须为非数组类型，边界寄存器只登记一次。 |
+| `resources.cpp` | `staticalizeResources` 求值寄存器、连线、存储组件和流水线的参数。检查容量、组路数、端口数、替换与调度策略，合并链表两端的属性。`keyed` 统一校验 KeyHash 并展平键值字段。检查流水线延迟和端点类型，登记边界寄存器。 |
 | `children.cpp` | `staticalizeChildren`；子实例维度与统一 PARAM 赋值，`PARAM(name)=COORD(dim)` 降低为坐标绑定。 |
 | `connections.cpp` | `staticalizeConnections`；连接索引解析、通配边界连接与子接口引出；QUERY 支持多通配，记录返回值外层形状与逐实例槽位。 |
 | `call_analysis.cpp` | `detectRequestCallInLogicBlocks`；`joinCode`、`transactionCallIndices`、`activeConstexprCode` 供调度阶段提取静态有效调用并保留诊断偏移。 |
@@ -327,9 +341,9 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 
 **文件功能**：发现和校验预制件目录与 ZIP 包，管理解包目录的生命周期，并复制后端清单中的文件。
 
-- `load(...)`：按路径去重，处理库目录，解析清单并构建模块名索引。
-- `parseTempModule(...)` 位于 `src/vulcpp/module_parser.cpp`，复用普通模块接口解析和实现校验，并支持预制件的独立 `interface.vul`。
-- `previewComponent(...)` 和 `writeComponent(...)` 为 `vul-comp-creater` 校验向导草稿、预览并写出预制件模板。
+- `package.hpp` / `package.cpp` 的 `load(...)` 按路径去重，处理库目录，解析清单并构建模块名索引。
+- `parseTempModule(...)` 位于 `src/vulcpp/module_parser.cpp`，复用普通模块接口解析和实现校验，并支持独立的预制件接口定义。
+- `creator.hpp` / `creator.cpp` 的 `previewComponent(...)` 和 `writeComponent(...)` 校验预制件向导草稿、预览并写出预制件模板。
 - 工程解析按包划分仿真模块查找范围，仿真生成复用普通模块流程，RTL 生成只使用公开接口和独立 RTL 实现。
 
 ## src/project.h
@@ -338,6 +352,10 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 
 **主要类型**
 - `VulStaticProject`：保存顶层模块、全局配置、全局 bundle、全局 helper、测试模块、预制件索引和 ZIP 临时目录。
+
+## src/resource_utils.hpp
+
+**文件功能**：`findShallowestProjectResource` 在工程目录中查找匹配资源，优先选择目录层级最浅的文件。
 
 ## src/rtlgen.h
 
@@ -363,12 +381,13 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 | `registers.cpp` | `_procRegisters`；寄存器端口、RTL 实例、零初始化及用户复位块；流水线输入保留仲裁和复位，输出每周期采样，仅流水线驱动 D。输出复位字面量占位符由 RTLZZ 报告回填。 |
 | `transactions.cpp` | `_procRequests`、`_procServicesAndTicks`、`_procQueries`；事务端口、逻辑入口及 priority。 |
 | `connections.cpp` | `_procChildrenAndConnection`；子模块线网、Service／Query 引出与转发；通配 QUERY 生成非模板快照 helper，逐实例解包到返回数组。 |
+| `schedulers.cpp` | `_procSchedulers` 为 PRIORITYQUEUE / PRIORITYMAP 配置原始键保留、排序位宽与可选值端口，生成编号池实例和连线。 |
 | `linked_lists.cpp` | `_procLinkedLists` 生成 VulLinkedList 实例、读写请求、返回数据、插入确认、清空和计数端口。 |
-| `maps.cpp` | `_procMaps` 为四类组相联表生成读写端口数组、逐端口缺省驱动及参数化 VulMap 实例。 |
+| `maps.cpp` | `_procMaps` 为四类组相联表生成读写端口数组、逐端口缺省驱动及参数化 VulMap 实例，按哈希宽度和组件类型选择短标签和值存储。 |
 | `queues.cpp` | `_procQueues`；Queue／QueueMP 端口及 RTL 实例，计数输入使用硬件计数位宽。 |
 | `memories.cpp` | `_procBRAMAndROM`；存储器端口、实例及 ROM 资源文件。 |
 | `verilator.cpp` | `genVerilatorTestMainCpp`；测试绑定、数组事务与复位，宽端口按 Verilator 存储布局转换。 |
-| `common.hpp` / `common.cpp` | `ArgPort`、端口命名、字段表达式和参数展平。`addArrayPort` 为链表与组相联表生成 HLS 数组、初始化及 RTL 连线，声明在 `detail.hpp`。 |
+| `common.hpp` / `common.cpp` | `ArgPort`、端口命名、字段表达式和参数展平。`addArrayPort` 为链表、组相联表、优先队列和编号池生成 HLS 数组、初始化及 RTL 连线，声明在 `detail.hpp`。 |
 | `detail.hpp` | `rtlgen::detail::RTLGenContext`、内部处理阶段；集中持有代码缓冲区和调试映射。 |
 
 **顺序约束**：先收集事务／连接／资源逻辑并检查 Register API 使用情况，再处理寄存器；API inline 完成后插入寄存器复位计算。文件级全局端口与方向 pragma 的 ABI 保持一致。RTLZZ 接入仍由根目录的 `rtlgen_rtlzz.cpp` 和 `rtlzz_bridge.cpp` 实现。
@@ -416,7 +435,7 @@ VUL 用户源码：全局定义 `.uh`（`header.uh` 或 `header/**/*.uh`）、�
 | `headers.cpp` | `genStaticConfigHeaderCode`、`genStaticBundle`、`genStaticBundleHeaderCode`、`genStaticGlobalHelperHeaderCode`、`genStaticProjectHeaderCode`。 |
 | `module.cpp` | `genStaticModuleCodeHpp`；局部声明、Tick／helper、功能阶段编排及最终声明／实现组装；在模块自身执行节点调用隔离的流水线计算作用域，读取旧缓冲队尾，提交阶段推进 `latency−1` 级数据和 valid 缓冲。输入全部复位后执行一次组合函数，设置输出复位值并填满所有缓冲；构造和再次复位均无条件执行。有 valid 时跳过无效输入计算和无效数据搬移，valid 在全部数据搬移后推进，无需填充计数。 |
 | `transactions.cpp` | `emitTransactions`；Request、Service、Query 包装及边界 Service 转发。 |
-| `resources.cpp` | `emitResources` 为 LINKEDLIST 生成节点池实例、复位和周期提交，为 SET / MAP 系列生成逐字段键比较、KeyHash 和带独立读写端口数的 VulMap 模板实例，并处理状态组件、复位值零初始化、用户复位、周期提交与资源清单；为流水线端点声明独立底层存储和半寄存器包装，输入加入常规复位，输出复位交由流水线计算函数设置。 |
+| `resources.cpp` | `emitResources` 生成状态组件实例、复位代码、周期提交和资源清单。`keyTraits` 为组相联表和优先级组件生成哈希函数，为组相联表生成完整键比较。流水线端点使用独立存储和半寄存器包装，输出由流水线计算函数复位。 |
 | `hierarchy.cpp` | `emitHierarchy`；具体子实例类型、坐标模板、请求连接与子接口引出；通配 QUERY 生成无参快照函数，以通配维度嵌套返回 std::array。 |
 | `tracing.cpp` | `emitTracing`；trace 注册、阵列坐标过滤和周期采样；流水线端点直接追踪底层存储，避免向用户开放输入读接口。 |
 | `harness.cpp` | `genStaticTestHarnessCodeHpp`、`genStaticTestHarnessHpp`、`genStaticTestMainHpp`；测试绑定、trace／断点集成及 main。 |
@@ -489,7 +508,7 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 - `identifierReplace(...)`：声明标识符替换工具。
 - `isBasicVulType(...)`：声明基础类型判断工具。
 
-## src/validate.cpp
+## src/validate.cpp / src/validate.hpp
 
 **文件功能**：校验模块和全局符号、接口与连接；流水线名称和端点参加模块级重名及全局名称冲突检查。
 
@@ -497,8 +516,8 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 
 **文件功能**：保留工程解析公共入口。
 
-- `parseVcppStaticProject(...)`：转调 `vulcpp/project_parser.cpp` 中的 `parseVcppStaticProjectImpl(...)`。
-- 模块／测试宏处理器分别位于 `vulcpp/module_handlers.*` 和 `vulcpp/test_handlers.*`。
+- `parseVcppStaticProject(...)`：转调 `src/vulcpp/project_parser.cpp` 中的 `parseVcppStaticProjectImpl(...)`。
+- 模块／测试宏处理器分别位于 `src/vulcpp/module_handlers.cpp` 和 `src/vulcpp/test_handlers.cpp`。
 
 ## src/vcpp.hpp
 
@@ -511,6 +530,10 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 
 **文件功能**：声明解析共享工具；识别顶层赋值、右侧 COORD 标记及方括号维度列表。
 
+## src/vulcpp/context.cpp / context.hpp
+
+**文件功能**：维护模块与测试入口的解析上下文，记录声明和源码位置。
+
 ## src/vulcpp/declaration_args.cpp / declaration_args.hpp
 
 **文件功能**：声明 API 的共享参数规格与归一化入口。
@@ -519,81 +542,49 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 - 规范化 PIPELINE 必需的 name/latency 属性；嵌套端点由 `module_handlers.cpp` 解析后复用声明属性规则。
 - `PARAM(name)=COORD(dim)` 按参数名去重，使普通赋值与坐标绑定互斥。
 - 全局 header、模块、版本化接口／实现、测试入口与 TOP／PROJECT 路径扫描共享该入口；`common.cpp` 负责顶层赋值识别与方括号维度列表校验。
-- 用户语法以 `doc/userguide/0-declarations.md` 为参数表；`vullib/defhelper.hpp` 仅覆盖基础位置写法的编辑期类型辅助。
-- `regression/declaration_api.py` 验证参数语法、移除诊断及 C++20 编辑期声明；`regression/generator_declaration_api.py` 验证完整生成流程。
 
 ## src/vulcpp/module_handlers.cpp / module_handlers.hpp
 
-**文件功能**：`VCPPModuleLinkedList` 收集默认和分端口属性并登记实例名。处理模块声明，将坐标 PARAM 降低为坐标绑定模型。检查 PIPELINE 端点种类、用户复位块限制、valid 配对和模块级名称唯一性；IREG／OREG 禁止 dims，OREG 禁止 ports；仅允许在模块实现及选定 VERSION 声明流水线。
+**文件功能**：处理模块声明，登记实例名，将坐标 PARAM 转换为坐标绑定。
 
-## src/vulcpp/project_parser.cpp
+- `parseKeyHash` 解析组相联表与优先级组件共用的单行哈希声明。
+- `VCPPModulePriorityQueue` 区分纯键和键值两种声明。`VCPPModuleIDPool` 登记编号池属性。
+- `VCPPModuleLinkedList` 收集链表的默认配置和头尾两端的覆盖属性。
+- PIPELINE 仅可在模块实现及选定的 VERSION 中声明。检查端点种类、用户复位块限制、valid 配对和模块级名称唯一性。IREG、OREG 禁止 dims，OREG 禁止 ports。
+
+## src/vulcpp/module_parser.cpp / module_parser.hpp
+
+**文件功能**：`scanModuleProjectPath` 扫描工程路径，`parseTempModule` 解析模块声明与实现。
+
+## src/vulcpp/project_parser.cpp / project_parser.hpp
 
 **文件功能**：读取 VULC++ 工程、递归实例化模块，并建立仿真 harness 与顶层的连接。
 
-- header 按命令行项目目录 → Main PROJECT → Top 文件级 PROJECT → Top 所在目录回退；全缺失时警告并跳过。`VulStaticProject::project_dir_path` 保存最终目录，供子模块和工具资源复制共用。`module_parser.cpp` 在全局 header 解析前扫描文件级 PROJECT，并在 VERSION 选择前移除该元数据。`regression/generator_project_paths.py` 验证搜索优先级、回退、无 header 警告和两个工具的可运行输出。
+- header 按命令行项目目录 → Main PROJECT → Top 文件级 PROJECT → Top 所在目录回退；全缺失时警告并跳过。`VulStaticProject::project_dir_path` 保存最终目录，供子模块和工具资源复制共用。`module_parser.cpp` 在全局 header 解析前扫描文件级 PROJECT，并在 VERSION 选择前移除该元数据。
 - `parseVcppStaticProjectImpl(...)`：解析工程并逐坐标展开具体实例，落实 `PARAM(name)=COORD(dim)` 坐标绑定和普通参数覆盖，保留声明路径用于共享模板文件；构建用于更新顺序分析的 TestMain；子 Request 驱动的顶层内部 Service 不添加虚构的外部调用源。
+
+## src/vulcpp/source_files.hpp
+
+**文件功能**：集中定义用户源码的扩展名、大小写敏感的角色校验、旧头文件识别及 VUL include 分类。工程入口和低层模块／测试解析入口均在读取内容前校验文件角色。
+
+- `project_parser.cpp` 收集工程头文件并递归搜索同名模块；旧 header 报迁移错误，旧模块仅用于缺失文件诊断。
+- `test_parser.cpp` 过滤引号／尖括号中的 VUL include，避免将用户源码路径写入生成的 C++。
+
+## src/vulcpp/test_handlers.cpp / test_handlers.hpp
+
+**文件功能**：定义并注册测试入口的宏处理器，收集工程绑定、事务和仿真代码。
+
+## src/vulcpp/test_parser.cpp / test_parser.hpp
+
+**文件功能**：`scanTestModuleBindingPaths` 扫描顶层与工程路径，`parseTestModule` 构建测试模块。
+
+## src/vulcpp/versioning.cpp / versioning.hpp
+
+**文件功能**：解析接口与实现版本，校验接口声明并保留嵌套宏的原始位置。
 
 ## src/vullib.hpp
 
 **文件功能**：定义生成输出时需要复制的 VUL runtime 文件清单。
 
 **主要函数/类型**
-- `VulLibFiles` 和 `VulRTLLibFiles` 分别列出 C++ 和 RTL 运行库，包括 `map.hpp`、`map.sv`、`linkedlist.hpp` 和 `linkedlist.sv`。
-
-## tools/vulrtlgen.cpp
-
-**文件功能**：RTL 生成命令行入口；实现去重签名包含流水线端点、延迟、源码与复位配置，保存各独立编译单元的调试产物，release 清理覆盖全部产物。
-
-
-## src/vulcpp/source_files.hpp
-
-**文件功能**：集中定义 `.uh/.vul/.utb`、大小写敏感的角色校验、旧头文件识别及 VUL include 分类。工程入口和低层模块／测试解析入口均在读取内容前校验文件角色。
-
-- `project_parser.cpp` 只收集 `.uh` 和递归搜索同名 `.vul`；旧 header 报迁移错误，旧模块仅用于缺失文件诊断。
-- `test_parser.cpp` 过滤引号／尖括号中的 VUL include，避免带路径的 `.uh` 等进入生成 C++。
-- `regression/generator_source_extensions.py` 验证新后缀、角色错误、include、生成链路、debug map 和发布副本；`regression/generator_project_paths.py` 验证公共解析入口、全局 header 依赖及工程路径规则。
-- `doc/migrations/vul-extensions-files.tsv` 保存全部静态 VUL 文件的旧／新路径；`doc/migrations/vul-extensions.md` 记录迁移边界、审计和验证结果。
-
-## SET / MAP 运行库、回归与示例
-
-声明入口为 `src/vulcpp/declaration_args.cpp` 和 `src/vulcpp/module_handlers.cpp`。临时声明与静态布局分别保存在 `src/module.h` 的 `VulTempMap` 和 `VulStaticMap`。四个关键字共用上述生成流程。
-
-| 文件 | 职责 |
-| --- | --- |
-| `vullib/map.hpp` | `VulMap` 的 C++ 周期模型，按端口保存请求和结果，按编号提交写入并更新替换顺序。 |
-| `vullib/map.sv` | 同名 SystemVerilog 组件，逐组按写端口编号计算下一状态，按读端口独立生成组合或同步响应。 |
-| `regression/generator_maps.py` | 对两个生成器检查非法尺寸、端口数、策略、读写模式和 KeyHash 诊断，验证读写端口越界会在编译期报错。 |
-| `regression/maps/header.uh` | 组相联表回归的工程头，导入编辑器宏。 |
-| `regression/maps/Maps.vul` | 并行驱动四类表，覆盖结构体、宽哈希、两种同步优先级和三种替换策略。 |
-| `regression/maps/Main.utb` | 用有序列表和直接映射参考表进行 30,000 周期随机对拍，包括中途复位。 |
-| `regression/maps_mp/header.uh` | 多端口回归工程头，导入编辑器宏。 |
-| `regression/maps_mp/Ports.vul` | 以三读两写驱动四类表，逆序调用端口以验证优先级。 |
-| `regression/maps_mp/Main.utb` | 按键记录时间戳，逐周期验证端口返回、同组替换、清空和复位。 |
-| `example/map_cache/header.uh` | Cache 示例的工程头，导入编辑器宏。 |
-| `example/map_cache/Cache.vul` | 两路组相联写穿透 Cache 和后备存储，使用两读两写端口并行处理 `prefetch` 和 `access_word`。 |
-| `example/map_cache/Main.utb` | 检查并行回填、同地址预取与写入冲突、冷缺失、更新、LRU 驱逐、回填与组间隔离。 |
-| `doc/userguide/11-map.md` | 声明、接口、时序、替换规则和运行命令。 |
-
-## 集合与链表联合回归
-
-| 文件 | 职责 |
-| --- | --- |
-| `regression/collections/header.uh` | 联合回归工程头，导入编辑器宏。 |
-| `regression/collections/Collections.vul` | 从双向链表两端取出结构体，通过嵌套调用写入同一 SYNCMAP 的不同端口。 |
-| `regression/collections/Main.utb` | 逐周期验证混合优先级、零值命中、有符号键的选组、同键覆盖、空闲端口和复位。 |
-
-## LINKEDLIST 运行库、回归与示例
-
-| 文件 | 职责 |
-| --- | --- |
-| `vullib/linkedlist.hpp` | `VulLinkedList` 的 C++ 模型，维护双向节点池、空闲链、分端口请求和同步结果，按配置提交。 |
-| `vullib/linkedlist.sv` | 同名 RTL 模块，依次处理读优先端、两端插入、写优先端，再寄存节点状态和端口响应。 |
-| `vullib/defhelper.hpp` | `LINKEDLIST` 宏与 `VulIDELinkedList` 提供编辑器类型和模板方法提示。 |
-| `regression/generator_linkedlist.py` | 两种生成器的非法容量、端口配置、优先级、禁用端口和越界调用检查。 |
-| `regression/linkedlist/header.uh` | 链表回归的工程头，导入编辑器宏。 |
-| `regression/linkedlist/Lists.vul` | 并行驱动四种配置，覆盖混合优先级、结构体、单节点、单向 FIFO 与写优先。 |
-| `regression/linkedlist/Main.utb` | 用四个独立的 `std::deque` 模型逐周期核对节点值、有效位、插入确认、长度及空满状态。 |
-| `example/work_list/header.uh` | 任务调度示例工程头，导入编辑器宏。 |
-| `example/work_list/WorkList.vul` | 紧急任务头插，普通任务尾插，本地执行单元和空闲执行单元从两端取走任务。 |
-| `example/work_list/Main.utb` | 核对争用最后一个任务、两端并行操作、满表拒绝和重试。 |
-| `doc/userguide/12-linkedlist.md` | 声明、端口、三阶段冲突顺序、边界示例和运行方法。 |
+- `VulLibFiles` 和 `VulRTLLibFiles` 分别列出 C++ 仿真和 RTL 生成需要复制的运行库文件。

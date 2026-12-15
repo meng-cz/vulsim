@@ -39,11 +39,15 @@ class VulMap {
     static unsigned index(const Key &key) {
         if constexpr (Sets == 1) return 0;
         const Int<Traits::width> bits(Traits::hash(key));
-        if constexpr (Traits::width <= 64) return bits.template to<uint64_t>() % Sets;
-        uint64_t rem = 0;
-        for (unsigned i = Traits::width; i > 0; --i)
-            rem = (2 * rem + bool(bits.pick(i - 1))) % Sets;
-        return rem;
+        if constexpr (Traits::width <= 64) {
+            return bits.template to<uint64_t>() % Sets;
+        } else {
+            // The wide-bit pick API has no index bits for Int<1>.
+            uint64_t rem = 0;
+            for (unsigned i = Traits::width; i > 0; --i)
+                rem = (2 * rem + bool(bits.pick(i - 1))) % Sets;
+            return rem;
+        }
     }
     static unsigned find(const Row &row, const Key &key) {
         for (unsigned i = 0; i < Ways; ++i)

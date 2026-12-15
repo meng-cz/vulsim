@@ -47,6 +47,13 @@ int main() {
                "mode=write_first, read_ports=1, write_ports=2);");
     equivalent("SYNCSET(t, Word, read_ports=3, write_ports=2);",
                "SYNCSET(write_ports=2, name=t, read_ports=3, key=Word);");
+    equivalent("PRIORITYQUEUE(q, Word, 5, 2, 3, 4, min_first, write_first);",
+               "PRIORITYQUEUE(key=Word, name=q, read_ports=2, write_ports=3, depth=5, "
+               "mode=write_first, order=min_first, priority_bits=4);");
+    equivalent("PRIORITYMAP(q, Tag, Word, 3, KeyHash(Int<9>, key.id), order=min_first);",
+               "PRIORITYMAP(key=Tag, value=Word, depth=3, name=q, order=min_first, hash=KeyHash(Int<9>, key.id));");
+    equivalent("IDPOOL(t, 7, 2, 3, round_robin, alloc_first);",
+               "IDPOOL(mode=alloc_first, size=7, name=t, policy=round_robin, free_ports=3, alloc_ports=2);");
     equivalent("LINKEDLIST(l, Word, 5, 2, 1, write_first, head_mode=read_first);",
                "LINKEDLIST(name=l, head_mode=read_first, depth=5, type=Word, read_ports=2, mode=write_first, write_ports=1);");
     equivalent("QUEUE(q, uint8_t, 8, 2, 3);", "QUEUE(type=uint8_t, name=q, deq_width=3, depth=8, enq_width=2);");
@@ -146,6 +153,16 @@ static_assert(std::is_same_v<decltype(cache.readnext<2>(0)), void>);
 static_assert(std::is_same_v<decltype(cache.hit<2>()), bool>);
 static_assert(std::is_same_v<decltype(cache.value<2>()), Word>);
 static_assert(std::is_same_v<decltype(cache.writenext<1>(0, 0)), void>);
+PRIORITYQUEUE(ready, Word, N, priority_bits=4, read_ports=2);
+static_assert(std::is_same_v<decltype(ready.pushnext(1)), void>);
+static_assert(std::is_same_v<decltype(ready.key<1>()), Word>);
+PRIORITYMAP(tasks, uint8_t, Word, N, KeyHash(uint8_t, key));
+static_assert(std::is_same_v<decltype(tasks.pushnext(1, 2)), void>);
+static_assert(std::is_same_v<decltype(tasks.key()), uint8_t>);
+static_assert(std::is_same_v<decltype(tasks.value()), Word>);
+IDPOOL(tags, N, alloc_ports=2);
+static_assert(std::is_same_v<decltype(tags.id<1>()), uint32_t>);
+static_assert(std::is_same_v<decltype(tags.freed()), bool>);
 LINKEDLIST(work, Word, N, head_read_ports=2, tail_write_ports=3);
 static_assert(std::is_same_v<decltype(work.pop_head_next<1>()), void>);
 static_assert(std::is_same_v<decltype(work.head_value<1>()), Word>);

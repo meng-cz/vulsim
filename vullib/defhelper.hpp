@@ -121,6 +121,35 @@ inline constexpr int64_t clog2(int64_t value) {
 #define BRAM(...) \
     VUL_IDE_BRAM_SELECT(__VA_ARGS__, VUL_IDE_BRAM_6, VUL_IDE_BRAM_5, VUL_IDE_BRAM_4, VUL_IDE_BRAM_3)(__VA_ARGS__)
 #define ROM(name, data_width, size, read_ports, init) VulROM<data_width, size, read_ports> name(init);
+template<class K, class V, bool HasValue>
+struct VulIDEPriorityQueue {
+    uint32_t size() const;
+    bool empty() const;
+    bool full() const;
+    void clrnext();
+    template<unsigned P = 0> void peeknext();
+    template<unsigned P = 0> void popnext();
+    template<unsigned P = 0> bool valid() const;
+    template<unsigned P = 0> K key() const;
+    template<unsigned P = 0> V value() const requires HasValue;
+    template<unsigned P = 0> void pushnext(const K &) requires (!HasValue);
+    template<unsigned P = 0> void pushnext(const K &, const V &) requires HasValue;
+    template<unsigned P = 0> bool accepted() const;
+};
+#define PRIORITYQUEUE(name, key, depth, ...) VulIDEPriorityQueue<key, bool, false> name;
+#define PRIORITYMAP(name, key, value, depth, ...) VulIDEPriorityQueue<key, value, true> name;
+
+struct VulIDEIDPool {
+    uint32_t available() const;
+    void clrnext();
+    template<unsigned P = 0> void allocnext();
+    template<unsigned P = 0> bool allocated() const;
+    template<unsigned P = 0> uint32_t id() const;
+    template<unsigned P = 0> void freenext(uint32_t);
+    template<unsigned P = 0> bool freed() const;
+};
+#define IDPOOL(name, size, ...) VulIDEIDPool name;
+
 template<class T>
 struct VulIDELinkedList {
     uint32_t size() const;

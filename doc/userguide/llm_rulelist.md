@@ -62,6 +62,9 @@ REGISTER(name, type, ports=portnum, dims=[size]) { reset_loop_or_assignments }
 WIRE(name, type) { init_each_cycle }
 QUEUE(name, type, depth);
 QUEUE(name, type, depth, enq_width=enqwidth, deq_width=deqwidth);
+PRIORITYQUEUE(name, key, depth, read_ports=2, order=max_first);
+PRIORITYMAP(name, key, value, depth, write_ports=2, mode=write_first);
+IDPOOL(name, size, alloc_ports=2, free_ports=1, policy=round_robin);
 LINKEDLIST(name, type, depth, head_read_ports=2, tail_write_ports=2);
 SET(name, key, ways=2, sets=4);
 MAP(name, key, value, read_ports=2, write_ports=1);
@@ -190,7 +193,7 @@ SIMULATION() {
 - 运算位宽：`+ -> Int<max(A,B)+1>`，`- -> Int<max(A,B)>`，`* -> Int<A+B>`，移位结果保持左侧宽度。
 - `& | ^ == !=` 通常要求等宽无符号 `Int/Ref`；`< <= > >=` 可混合 `.sint()`。当前无 `/`、`%`。
 
-## 8. Queue、LINKEDLIST 和 SET / MAP
+## 8. 队列、链表、集合、映射与编号池
 
 - `QUEUE(q,T,D)`：`enqready()`、`enqnext(v)`、`deqvalid()`、`front()`、`deqnext()`、`clrnext()`。
 - 调用前先检查：`enqready()` 为真才能 `enqnext`；`deqvalid()` 为真才能 `front/deqnext`。
@@ -198,6 +201,18 @@ SIMULATION() {
 - `front()` 不出队；`deqnext()` 不返回数据且下周期才生效。
 - 提交顺序：clear 最先；然后 dequeue；然后 enqueue。`enqready()` 不考虑本周期尚未提交的 dequeue。
 - `QUEUE(q, T, D, enq_width=EW, deq_width=DW)`：`enqreqdy()` 返回本周期可入队数；`deqvalid()` 返回可出队数；`front(num)` 返回长度 `DW` 的数组且只有前 `deqvalid()` 项有效；`enqnext(values,num)`、`deqnext(num)` 前保证 num 合法。
+
+### [PRIORITYQUEUE / PRIORITYMAP](13-priorityqueue.md)
+
+- `PRIORITYQUEUE` 用 `pushnext<P>(key)` 入队，`PRIORITYMAP` 用 `pushnext<P>(key, value)`。下周期查 `accepted<P>()`。
+- `peeknext<P>()` 查看，`popnext<P>()` 出队，两者共用读端口。下周期 `valid<P>()` 为真时查 `key<P>()`，仅 `PRIORITYMAP` 另有 `value<P>()`。
+- 非整数键必须提供 `KeyHash(整数类型, 单行表达式)`。按键或哈希的无符号位模式排序，可用 `priority_bits` 选择低位。返回完整键。默认 `max_first`，可选 `min_first`，重复键与同级项先入先出。
+- 默认 `read_first`，可选 `write_first`。同类请求按端口编号递增执行。
+
+### [IDPOOL](14-idpool.md)
+
+- `allocnext<P>()` 申请编号，下周期 `allocated<P>()` 为真时读取 `id<P>()`。`freenext<P>(id)` 归还，下周期查 `freed<P>()`。`available()` 返回当前空闲数。
+- 默认 `lowest` 选择最小空闲编号，可选 `round_robin`。默认 `free_first` 允许当周期复用，`alloc_first` 延迟一周期。只能归还原已占用的编号，同号并发归还时低号端口优先。
 
 ### [LINKEDLIST](12-linkedlist.md)
 

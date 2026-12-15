@@ -144,6 +144,7 @@ RTLGenResult genModuleRTL(
     _procQueries(ctx);
     _procServicesAndTicks(ctx);
     _procChildrenAndConnection(ctx);
+    _procSchedulers(ctx);
     _procLinkedLists(ctx);
     _procMaps(ctx);
     _procQueues(ctx);

@@ -24,7 +24,8 @@ namespace apiinline {
 namespace {
 
 InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const VulStaticBundleLib &lib, InlineCode code) {
-    if (module.maps.empty() && module.linked_lists.empty()) return code;
+    if (module.maps.empty() && module.linked_lists.empty() &&
+        module.priority_queues.empty() && module.id_pools.empty()) return code;
     const string source = joinLines(code.lines);
     const auto start = findLogicSubmoduleFunctionStart(source);
     if (start == string::npos) return code;
@@ -44,6 +45,16 @@ InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const Vul
                              prefix + tokens[method].spelling});
         }
     };
+    for (const auto &q : module.priority_queues) {
+        const string prefix = "__vul_pq_" + q.name + "_";
+        helpers += priorityQueueHelpers(q, lib, prefix);
+        rewrite(q.name, prefix);
+    }
+    for (const auto &pool : module.id_pools) {
+        const string prefix = "__vul_pool_" + pool.name + "_";
+        helpers += idPoolHelpers(pool, prefix);
+        rewrite(pool.name, prefix);
+    }
     for (const auto &m : module.maps) {
         const string prefix = "__vul_map_" + m.name + "_";
         helpers += mapHelpers(m, lib, prefix);

@@ -1,0 +1,96 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(step, ARG(uint8_t) cmd, ARG(uint8_t) id, ARG(uint8_t) probe, ARG(uint64_t) x, ARG(uint64_t) y,
+            RESP(uint32_t) status, RESP(uint64_t) owner, RESP(uint64_t) hi, RESP(uint64_t) lo,
+            RESP(uint64_t) recent_hi, RESP(uint64_t) recent_lo, RESP(uint64_t) old_hi, RESP(uint64_t) old_lo);
+}
+
+STRUCT(Tag) {
+    uint64_t owner;
+    uint8_t band;
+};
+STRUCT(Line) {
+    uint64_t hi;
+    uint64_t lo;
+};
+
+// Only bits above 63 distinguish the ranks. Retain the original tag and line.
+PRIORITYMAP(jobs, Tag, Line, 5, KeyHash(Int<72>, Int<72>(key.band) << 64));
+PRIORITYQUEUE(ordering, Tag, 5, KeyHash(Int<72>, Int<72>(key.band) << 64));
+PRIORITYQUEUE(ranks, Int<72>, 5);
+// The reversed hash has the same width as the key. Reading must still return the ID.
+PRIORITYQUEUE(inverted, uint8_t, 5, KeyHash(uint8_t, 3U - (key & 3U)), order=min_first);
+// Some tags in a set have identical hashes. A match must check the complete tag.
+SET(active, Tag, ways=4, sets=2, KeyHash(Int<1>, key.band));
+MAP(current, Tag, Line, ways=4, sets=2, KeyHash(Int<1>, key.band));
+SYNCSET(pending, Tag, ways=4, sets=2, KeyHash(Int<2>, key.band), mode=write_first);
+SYNCMAP(history, Tag, Line, ways=4, sets=2, KeyHash(Int<2>, key.band), mode=write_first);
+
+SERVICE(step, ARG(uint8_t) cmd, ARG(uint8_t) id, ARG(uint8_t) probe, ARG(uint64_t) x, ARG(uint64_t) y,
+        RESP(uint32_t) status, RESP(uint64_t) owner, RESP(uint64_t) hi, RESP(uint64_t) lo,
+        RESP(uint64_t) recent_hi, RESP(uint64_t) recent_lo, RESP(uint64_t) old_hi, RESP(uint64_t) old_lo) {
+    Tag k = {};
+    k.owner = uint64_t(id) << 56;
+    k.band = id & 3U;
+    Tag r = {};
+    r.owner = uint64_t(probe) << 56;
+    r.band = probe & 3U;
+    if (cmd & 8U) {
+        jobs.clrnext();
+        ordering.clrnext();
+        ranks.clrnext();
+        inverted.clrnext();
+        active.clrnext();
+        current.clrnext();
+        pending.clrnext();
+        history.clrnext();
+    } else if (cmd & 1U) {
+        Line payload = {};
+        payload.hi = x;
+        payload.lo = y;
+        jobs.pushnext(k, payload);
+        ordering.pushnext(k);
+        ranks.pushnext(Int<72>(k.band) << 64);
+        inverted.pushnext(id);
+        active.writenext(k);
+        current.writenext(k, payload);
+        pending.writenext(k);
+        history.writenext(k, payload);
+    } else if (cmd & 16U) {
+        active.erasenext(k);
+        current.erasenext(k);
+        pending.erasenext(k);
+        history.erasenext(k);
+    }
+    if (cmd & 2U) { jobs.popnext(); ordering.popnext(); ranks.popnext(); inverted.popnext(); }
+    else if (cmd & 4U) { jobs.peeknext(); ordering.peeknext(); ranks.peeknext(); inverted.peeknext(); }
+
+    bool in_set = active.read(r);
+    bool in_map = current.read(r);
+    pending.readnext(r);
+    history.readnext(r);
+    Tag top = jobs.key();
+    Tag mirror = ordering.key();
+    Int<72> rank = ranks.key();
+    Line data = jobs.value();
+    Line prev = current.value();
+    Line recent = history.value();
+    status = jobs.size() | (jobs.valid() ? 8U : 0U) | (jobs.accepted() ? 16U : 0U)
+           | (uint32_t(top.band) << 16) | (in_set ? 128U : 0U) | (in_map ? 256U : 0U)
+           | (pending.hit() ? 512U : 0U) | (history.hit() ? 1024U : 0U)
+           | ((mirror.owner != top.owner || mirror.band != top.band || ordering.valid() != jobs.valid()
+              || ordering.accepted() != jobs.accepted() || ordering.size() != jobs.size()) ? 2048U : 0U)
+           | ((rank != (Int<72>(top.band) << 64) || ranks.valid() != jobs.valid()
+              || ranks.accepted() != jobs.accepted() || ranks.size() != jobs.size()) ? 4096U : 0U)
+           | (((uint64_t(inverted.key()) << 56) != top.owner || inverted.valid() != jobs.valid()
+              || inverted.accepted() != jobs.accepted() || inverted.size() != jobs.size()) ? 8192U : 0U);
+    owner = top.owner;
+    hi = data.hi;
+    lo = data.lo;
+    recent_hi = recent.hi;
+    recent_lo = recent.lo;
+    old_hi = prev.hi;
+    old_lo = prev.lo;
+}
