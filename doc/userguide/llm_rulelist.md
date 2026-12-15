@@ -62,6 +62,11 @@ REGISTER(name, type, ports=portnum, dims=[size]) { reset_loop_or_assignments }
 WIRE(name, type) { init_each_cycle }
 QUEUE(name, type, depth);
 QUEUE(name, type, depth, enq_width=enqwidth, deq_width=deqwidth);
+LINKEDLIST(name, type, depth, head_read_ports=2, tail_write_ports=2);
+SET(name, key, ways=2, sets=4);
+MAP(name, key, value, read_ports=2, write_ports=1);
+SYNCSET(name, key, mode=read_first);
+SYNCMAP(name, key, value, mode=write_first);
 BRAM(name, datatype, size, read_ports=readports, write_ports=writeports);
 BRAM(name, datatype, size, mode=1rw);
 ROM(name, datawidth, size, read_ports=readports, init=path/without/quotes);
@@ -185,7 +190,7 @@ SIMULATION() {
 - 运算位宽：`+ -> Int<max(A,B)+1>`，`- -> Int<max(A,B)>`，`* -> Int<A+B>`，移位结果保持左侧宽度。
 - `& | ^ == !=` 通常要求等宽无符号 `Int/Ref`；`< <= > >=` 可混合 `.sint()`。当前无 `/`、`%`。
 
-## 8. Queue
+## 8. Queue、LINKEDLIST 和 SET / MAP
 
 - `QUEUE(q,T,D)`：`enqready()`、`enqnext(v)`、`deqvalid()`、`front()`、`deqnext()`、`clrnext()`。
 - 调用前先检查：`enqready()` 为真才能 `enqnext`；`deqvalid()` 为真才能 `front/deqnext`。
@@ -193,6 +198,19 @@ SIMULATION() {
 - `front()` 不出队；`deqnext()` 不返回数据且下周期才生效。
 - 提交顺序：clear 最先；然后 dequeue；然后 enqueue。`enqready()` 不考虑本周期尚未提交的 dequeue。
 - `QUEUE(q, T, D, enq_width=EW, deq_width=DW)`：`enqreqdy()` 返回本周期可入队数；`deqvalid()` 返回可出队数；`front(num)` 返回长度 `DW` 的数组且只有前 `deqvalid()` 项有效；`enqnext(values,num)`、`deqnext(num)` 前保证 num 合法。
+
+### [LINKEDLIST](12-linkedlist.md)
+
+- `LINKEDLIST(name, T, depth, read_ports=1, write_ports=1)` 两端各自继承端口数，用 `head_read_ports`、`head_write_ports`、`tail_read_ports` 和 `tail_write_ports` 单独覆盖。
+- `peek_head_next<P>()` 和 `pop_head_next<P>()` 共用读端口。下周期用 `head_valid<P>()` 和 `head_value<P>()` 取结果。`push_head_next<P>(v)` 下周期用 `head_accepted<P>()` 确认。尾部将 `head` 换为 `tail`。
+- 根据 `head_mode` 和 `tail_mode` 先执行读优先端的读和删除，再插入，最后执行写优先端的读和删除。同阶段按 `end_priority` 和端口号递增顺序执行。`clrnext()` 取消同周期所有请求。
+
+### [SET / MAP](11-map.md)
+
+- `SET(name, key, ways=1, sets=1, policy=fifo)` 只存键，`MAP` 在 key 后增加 value 类型。内置整数、`Int<N>` 及其标量别名以外的键须提供 `KeyHash(整数类型, 单行表达式)`，表达式用 `key`。
+- `read(k)` 当周期返回命中位，组合映射先发起读请求再取值。带 `SYNC` 前缀时调用 `readnext(k)`，下周期用 `hit()`。映射用 `value()` 取值。
+- `read_ports` 和 `write_ports` 都是正整数常量，默认各 1。接口的模板参数指定端口号，省略时为 0。例如 `readnext<1>(k)` 对应下一周期的 `hit<1>()` 和 `value<1>()`。
+- 每个读端口一周期最多发起一次读。每个写端口每周期在 `writenext<P>(k[, v])`、`erasenext<P>(k)`、`clrnext<P>()` 中最多调用一次。写端口按编号递增提交，同键写入以高号端口为准。
 
 ## 9. BRAM / ROM
 

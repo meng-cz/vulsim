@@ -1,0 +1,42 @@
+#include <cstdio>
+#include <cstdlib>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Collections.vul");
+PROJECT(".");
+REQUEST(step, ARG(uint8_t) op, ARG(uint8_t) id, ARG(uint8_t) value,
+        RESP(uint32_t) status, RESP(uint8_t) result);
+
+SIMULATION() {
+    constexpr unsigned push = 1, head = 2, tail = 4, read = 8;
+    constexpr unsigned hit = 1, popped_head = 2, popped_tail = 4, accepted = 8, one = 16;
+    unsigned cycle = 0;
+    auto check = [&](unsigned op, unsigned id, unsigned data, unsigned expected, unsigned value) {
+        uint32_t status = 0;
+        uint8_t result = 0;
+        step(op, id, data, status, result);
+        if (status != expected || result != value) {
+            std::printf("cycle %u status %u/%u data %u/%u\n", cycle, status, expected, result, value);
+            std::exit(1);
+        }
+        sim_nextcycle();
+        ++cycle;
+    };
+    // The tail cannot take an arriving node. The head can.
+    check(push | head | tail, 255, 0, 0, 0);
+    check(read, 255, 0, accepted | popped_head, 0);
+    check(push, 0, 37, hit, 0);  // Zero payload is a hit.
+    check(push | head | tail, 0, 99, accepted | one, 0);
+    check(read, 0, 0, accepted | popped_head | popped_tail, 0);
+    check(read, 255, 0, hit, 37); // Tail port overrides head port.
+    // The 8-bit pattern of -1 is 255. Both 255 and 0 select set 0.
+    check(read, 0, 0, 0, 0);
+    check(0, 0, 0, hit, 37);
+    check(0, 0, 0, 0, 0);
+    sim_reset();
+    check(read, 0, 0, 0, 0);
+    check(0, 0, 0, 0, 0);
+    std::printf("collection integration passed\n");
+}

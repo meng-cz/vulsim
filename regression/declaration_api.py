@@ -40,6 +40,15 @@ int main() {
     equivalent("SERVICE(s, true, [], -1, (1 < 2 && 3 >= 2), ARG(uint32_t) x) {}",
                "SERVICE(name=s, priority=-1, ready=(1 < 2 && 3 >= 2), dims=[], handshake=true, ARG(uint32_t) x) {}");
     equivalent("ROM(r, 32, 8, 2, \"a=b.hex\");", "ROM(init=\"a=b.hex\", size=8, name=r, read_ports=2, data_width=32);");
+    equivalent("MAP(t, Word, Word, ways=2, sets=3, KeyHash(uint32_t, key >> 1));",
+               "MAP(name=t, value=Word, key=Word, sets=3, ways=2, hash=KeyHash(uint32_t, key >> 1));");
+    equivalent("SYNCMAP(t, Word, Word, 2, 3, lru, KeyHash(uint32_t, key), write_first, 1, 2);",
+               "SYNCMAP(t, Word, Word, ways=2, sets=3, policy=lru, hash=KeyHash(uint32_t, key), "
+               "mode=write_first, read_ports=1, write_ports=2);");
+    equivalent("SYNCSET(t, Word, read_ports=3, write_ports=2);",
+               "SYNCSET(write_ports=2, name=t, read_ports=3, key=Word);");
+    equivalent("LINKEDLIST(l, Word, 5, 2, 1, write_first, head_mode=read_first);",
+               "LINKEDLIST(name=l, head_mode=read_first, depth=5, type=Word, read_ports=2, mode=write_first, write_ports=1);");
     equivalent("QUEUE(q, uint8_t, 8, 2, 3);", "QUEUE(type=uint8_t, name=q, deq_width=3, depth=8, enq_width=2);");
     equivalent("BRAM(r, uint32_t, 8, 1, 1, 1rw);", "BRAM(name=r, type=uint32_t, size=8, mode=1rw, read_ports=1, write_ports=1);");
     equivalent("CHILD_INSTANCE(Node, n, [2], PARAM(W)=8, PARAM(ROW)=COORD(0));",
@@ -129,6 +138,19 @@ CONNECT_CR_CS(a, out, b, in);
 CONNECT_CR_S(a, out, in);
 CONNECT_CR_R(a, out, exposed);
 CONNECT_S_CS(in, b, in);
+SET(keys, Word, ways=2);
+MAP(table, Word, Word, sets=3, KeyHash(uint32_t, key >> 1));
+SYNCSET(pending, Word, mode=write_first);
+SYNCMAP(cache, Word, Word, policy=lru, read_ports=3, write_ports=2);
+static_assert(std::is_same_v<decltype(cache.readnext<2>(0)), void>);
+static_assert(std::is_same_v<decltype(cache.hit<2>()), bool>);
+static_assert(std::is_same_v<decltype(cache.value<2>()), Word>);
+static_assert(std::is_same_v<decltype(cache.writenext<1>(0, 0)), void>);
+LINKEDLIST(work, Word, N, head_read_ports=2, tail_write_ports=3);
+static_assert(std::is_same_v<decltype(work.pop_head_next<1>()), void>);
+static_assert(std::is_same_v<decltype(work.head_value<1>()), Word>);
+static_assert(std::is_same_v<decltype(work.push_tail_next<2>(0)), void>);
+static_assert(std::is_same_v<decltype(work.tail_accepted<2>()), bool>);
 QUEUE(q, Word, N);
 QUEUE(mp, Word, N, 2, 3);
 BRAM(ram, Word, N);

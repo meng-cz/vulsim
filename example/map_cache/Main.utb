@@ -1,0 +1,38 @@
+#include <cstdio>
+#include <cstdlib>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Cache.vul");
+PROJECT(".");
+REQUEST(prefetch, ARG(uint32_t) addr);
+REQUEST(access_word, ARG(uint32_t) addr, ARG(bool) store, ARG(uint32_t) data,
+        RESP(bool) hit, RESP(uint32_t) result);
+
+SIMULATION() {
+    auto check = [&](unsigned addr, bool store, unsigned data, bool expected_hit, unsigned expected) {
+        bool hit = false;
+        uint32_t result = 0;
+        access_word(addr, store, data, hit, result);
+        std::printf("%s %u %s -> %u\n", store ? "store" : "load", addr, hit ? "hit" : "miss", result);
+        if (hit != expected_hit || result != expected) std::exit(1);
+        sim_nextcycle();
+    };
+    prefetch(8);
+    check(24, true, 55, false, 55); // Two distinct fills in the same set.
+    check(8, false, 0, true, 0);
+    check(24, false, 0, true, 55);
+    prefetch(12);
+    check(12, true, 99, false, 99); // Both miss. Store overrides stale prefetch.
+    check(12, false, 0, true, 99);
+    check(0, false, 0, false, 0);
+    check(0, true, 11, true, 11);
+    check(16, true, 22, false, 22);
+    check(4, true, 44, false, 44);
+    check(0, false, 0, true, 11);   // Promote address 0 in set 0.
+    check(32, true, 33, false, 33); // Evict 16.
+    check(16, false, 0, false, 22); // Refill from backing storage.
+    check(16, false, 0, true, 22);
+    check(4, false, 0, true, 44);   // Unrelated set was untouched.
+}

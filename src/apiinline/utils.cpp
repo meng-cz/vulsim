@@ -29,6 +29,17 @@ struct ClangString {
 
 } // namespace
 
+string packedSlice(const string &root, const FlatField &field) {
+    return uintExtractExpr(root, field.offset + field.width - 1, field.offset);
+}
+
+string packPort(const string &port, unsigned width, const vector<FlatField> &fields, const string &index) {
+    string code = "  Int<" + std::to_string(width) + "> packed_" + port + " = 0;\n";
+    for (const auto &f : fields)
+        code += "  " + packedSlice("packed_" + port, f) + " = " + packFlatFieldValueExpr(f.name, f) + ";\n";
+    return code + "  " + port + "[" + index + "] = packed_" + port + ";\n";
+}
+
 string joinLines(const vector<string> &lines) {
     string out;
     for (const auto &line : lines) {

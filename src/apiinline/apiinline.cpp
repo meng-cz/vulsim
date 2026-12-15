@@ -21,6 +21,45 @@
 
 namespace apiinline {
 
+namespace {
+
+InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const VulStaticBundleLib &lib, InlineCode code) {
+    if (module.maps.empty() && module.linked_lists.empty()) return code;
+    const string source = joinLines(code.lines);
+    const auto start = findLogicSubmoduleFunctionStart(source);
+    if (start == string::npos) return code;
+    const auto tokens = tokenizeWithLibclang(source);
+    string helpers;
+    vector<Replacement> edits;
+    auto rewrite = [&](const string &name, const string &prefix) {
+        for (size_t i = 0; i + 3 < tokens.size(); ++i) {
+            if (tokens[i].start < start || tokens[i].spelling != name ||
+                tokens[i+1].spelling != ".") continue;
+            size_t method = i + 2;
+            if (tokens[method].spelling == "template") ++method;
+            if (method + 1 >= tokens.size() ||
+                (tokens[method+1].spelling != "(" && tokens[method+1].spelling != "<")) continue;
+            // Preserve the arguments, including any nested resource calls.
+            edits.push_back({tokens[i].start, tokens[method].end,
+                             prefix + tokens[method].spelling});
+        }
+    };
+    for (const auto &m : module.maps) {
+        const string prefix = "__vul_map_" + m.name + "_";
+        helpers += mapHelpers(m, lib, prefix);
+        rewrite(m.name, prefix);
+    }
+    for (const auto &l : module.linked_lists) {
+        const string prefix = "__vul_list_" + l.name + "_";
+        helpers += linkedListHelpers(l, lib, prefix);
+        rewrite(l.name, prefix);
+    }
+    edits.push_back({uint32_t(start), uint32_t(start), helpers});
+    return applyReplacementsWithDebug(code.lines, code.debug, std::move(edits));
+}
+
+} // namespace
+
 vector<string> inlineAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,
@@ -36,6 +75,7 @@ InlineCode inlineAPIs(
     const VulDebugLocs &logic_hls_debug
 ) {
     InlineCode codes = inlineRegisterAPIs(module, bundlelib, logic_hls_codes, logic_hls_debug);
+    codes = inlineCollectionAPIs(module, bundlelib, std::move(codes));
     codes = inlineQueueAPIs(module, bundlelib, codes.lines, codes.debug);
     codes = inlineMemoryAPIs(module, bundlelib, codes.lines, codes.debug);
     codes = inlineRequestAPIs(module, bundlelib, codes.lines, codes.debug);

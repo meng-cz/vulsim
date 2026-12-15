@@ -20,6 +20,9 @@
 
 namespace apiinline {
 
+string mapHelpers(const VulStaticMap &m, const VulStaticBundleLib &lib, const string &fn);
+string linkedListHelpers(const VulStaticLinkedList &list, const VulStaticBundleLib &lib, const string &fn);
+
 vector<string> inlineAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,

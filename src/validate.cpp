@@ -106,6 +106,8 @@ void checkModuleSymbols(
     for (const auto &wire : module.wires) declare_local(wire.name, "WIRE");
     for (const auto &bram : module.brams) declare_local(bram.name, "BRAM");
     for (const auto &rom : module.roms) declare_local(rom.name, "ROM");
+    for (const auto &list : module.linked_lists) declare_local(list.name, "LINKEDLIST");
+    for (const auto &table : module.maps) declare_local(table.name, "map/set");
     for (const auto &queue : module.queues) declare_local(queue.name, "QUEUE");
     for (const auto &[name, _] : module.instances) declare_local(name, "CHILD_INSTANCE");
     std::unordered_set<std::string> child_service_aliases;

@@ -28,6 +28,11 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 | `BRAM` | `name, type, size, read_ports=1, write_ports=1, mode=generic` |
 | `ROM` | `name, data_width, size, read_ports=1, init` |
 | `QUEUE` | `name, type, depth, enq_width=1, deq_width=1` |
+| `LINKEDLIST` | `name, type, depth, read_ports=1, write_ports=1, mode=read_first, head_read_ports, head_write_ports, tail_read_ports, tail_write_ports, head_mode, tail_mode, end_priority=head_first`，各端专属属性可省略 |
+| `SET` | `name, key, ways=1, sets=1, policy=fifo, hash=KeyHash(...), read_ports=1, write_ports=1` |
+| `MAP` | `name, key, value, ways=1, sets=1, policy=fifo, hash=KeyHash(...), read_ports=1, write_ports=1` |
+| `SYNCSET` | 同 `SET`，在 `read_ports` 前增加 `mode=read_first` |
+| `SYNCMAP` | 同 `MAP`，在 `read_ports` 前增加 `mode=read_first` |
 | `CONNECT_CR_CS` | `srcchild, srcreq, dstchild, dstserv` |
 | `CONNECT_CR_S` | `srcchild, srcreq, dstserv` |
 | `CONNECT_CR_R` | `srcchild, srcreq, dstreq` |
@@ -42,12 +47,14 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 
 `HELPER()`、`INTERFACE()`、`TICK_IMPL()`、`GLOBAL()`、`SIMULATION()` 无参数。各宏的允许作用域与原有规则一致；测试入口与模块使用相同的声明参数规则。
 
-## 维度、事务和子实例
+## 维度、事务、子实例和内置组件
 
 - 维度必须写成 `dims=[N0,N1,...]`。显式空列表 `[]` 表示标量；数组维度必须是正整数常量表达式。省略普通声明的 dims 表示标量；省略子接口引出的 dims 则按通配实例推断。
 - 事务业务参数使用 `ARG(T) x`、`RESP(T) y`，位于所有属性之后，按源码顺序形成调用签名。可以不提供任何业务参数。
 - `handshake` 接受 `true/false` 或 `1/0`。SERVICE 的 `ready=条件` 隐含握手；与显式 `handshake=false` 冲突。握手 SERVICE 实现必须有 ready 条件，前置声明不能有 ready。
 - 子模块参数统一使用 `PARAM(name)=value`：普通值为常量表达式，坐标绑定使用 `PARAM(name)=COORD(dim)`。每个参数只允许赋值一次。
+- [LINKEDLIST](12-linkedlist.md) 两端分别继承默认端口数与读写模式，可单独覆盖。端口数设为 0 会关闭对应端口组，两端合计至少保留一读一写。
+- [SET / MAP 系列](11-map.md) 的 `hash=KeyHash(整数类型, 单行表达式)` 可简写为 `KeyHash(整数类型, 单行表达式)`。内置整数、`Int<N>` 及其标量别名可省略哈希，其他键须指定哈希。
 - BRAM 的 mode 只接受 `generic`、`1rw`；1rw 模式要求 read_ports 和 write_ports 求值后均为 1。
 
 ```cpp

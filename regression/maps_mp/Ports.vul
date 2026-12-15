@@ -1,0 +1,89 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(step, ARG(uint8_t) a, ARG(uint8_t) b, ARG(uint8_t) c,
+            ARG(uint8_t) op0, ARG(uint8_t) k0, ARG(uint8_t) v0,
+            ARG(uint8_t) op1, ARG(uint8_t) k1, ARG(uint8_t) v1,
+            RESP(uint32_t) out0, RESP(uint32_t) out1, RESP(uint32_t) out2);
+}
+
+CONFIG(NRead, 3);
+CONFIG(NWrite, NRead - 1);
+SET(tags, uint8_t, ways=3, sets=3, policy=lru, read_ports=NRead, write_ports=NWrite);
+MAP(lines, uint8_t, uint8_t, ways=3, sets=3, policy=lru, read_ports=NRead, write_ports=NWrite);
+SYNCSET(old_tags, uint8_t, ways=3, sets=3, policy=lru, read_ports=NRead, write_ports=NWrite);
+SYNCMAP(new_lines, uint8_t, uint8_t, ways=3, sets=3, policy=lru, mode=write_first,
+        read_ports=NRead, write_ports=NWrite);
+
+SERVICE(step, ARG(uint8_t) a, ARG(uint8_t) b, ARG(uint8_t) c,
+        ARG(uint8_t) op0, ARG(uint8_t) k0, ARG(uint8_t) v0,
+        ARG(uint8_t) op1, ARG(uint8_t) k1, ARG(uint8_t) v1,
+        RESP(uint32_t) out0, RESP(uint32_t) out1, RESP(uint32_t) out2) {
+    // Deliberately issue requests in reverse order. Port number determines priority.
+    if (op1 == 1) {
+        tags.writenext<1>(k1);
+        lines.writenext<1>(k1, v1);
+        old_tags.writenext<1>(k1);
+        new_lines.writenext<1>(k1, v1);
+    } else if (op1 == 2) {
+        tags.erasenext<1>(k1);
+        lines.erasenext<1>(k1);
+        old_tags.erasenext<1>(k1);
+        new_lines.erasenext<1>(k1);
+    } else if (op1 == 3) {
+        tags.clrnext<1>();
+        lines.clrnext<1>();
+        old_tags.clrnext<1>();
+        new_lines.clrnext<1>();
+    }
+    if (op0 == 1) {
+        tags.writenext<0>(k0);
+        lines.writenext<0>(k0, v0);
+        old_tags.writenext<0>(k0);
+        new_lines.writenext<0>(k0, v0);
+    } else if (op0 == 2) {
+        tags.erasenext<0>(k0);
+        lines.erasenext<0>(k0);
+        old_tags.erasenext<0>(k0);
+        new_lines.erasenext<0>(k0);
+    } else if (op0 == 3) {
+        tags.clrnext<0>();
+        lines.clrnext<0>();
+        old_tags.clrnext<0>();
+        new_lines.clrnext<0>();
+    }
+
+    uint32_t r2 = (old_tags.hit<2>() ? 4U : 0U) | (new_lines.hit<2>() ? 8U : 0U)
+                | (uint32_t(new_lines.value<2>()) << 16);
+    if (c != 255) {
+        old_tags.readnext<2>(c);
+        new_lines.readnext<2>(c);
+        bool t2 = tags.read<2>(c);
+        bool l2 = lines.read<2>(c);
+        r2 = r2 | (t2 ? 1U : 0U) | (l2 ? 2U : 0U) | (uint32_t(lines.value<2>()) << 8);
+    }
+    out2 = r2;
+
+    uint32_t r1 = (old_tags.hit<1>() ? 4U : 0U) | (new_lines.hit<1>() ? 8U : 0U)
+                | (uint32_t(new_lines.value<1>()) << 16);
+    if (b != 255) {
+        old_tags.readnext<1>(b);
+        new_lines.readnext<1>(b);
+        bool t1 = tags.read<1>(b);
+        bool l1 = lines.read<1>(b);
+        r1 = r1 | (t1 ? 1U : 0U) | (l1 ? 2U : 0U) | (uint32_t(lines.value<1>()) << 8);
+    }
+    out1 = r1;
+
+    uint32_t r0 = (old_tags.hit<0>() ? 4U : 0U) | (new_lines.hit<0>() ? 8U : 0U)
+                | (uint32_t(new_lines.value<0>()) << 16);
+    if (a != 255) {
+        old_tags.readnext<0>(a);
+        new_lines.readnext<0>(a);
+        bool t0 = tags.read<0>(a);
+        bool l0 = lines.read<0>(a);
+        r0 = r0 | (t0 ? 1U : 0U) | (l0 ? 2U : 0U) | (uint32_t(lines.value<0>()) << 8);
+    }
+    out0 = r0;
+}

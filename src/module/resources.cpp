@@ -144,6 +144,93 @@ void staticalizeResources(InstantiationContext &ctx) {
         instance.roms.push_back(std::move(static_rom));
     }
 
+    for (const auto &decl : temp.linked_lists) {
+        VulErrorContextGuard guard{"Processing LINKEDLIST '" + decl.name + "'"};
+        VulStaticLinkedList list;
+        list.name = decl.name;
+        list.type = parseTypeSignature(decl.type, local_config_lib);
+        flatten_type_signature(list.type, ctx.local_config_library, "value", list.width, list.fields);
+        if (!list.width) throw VulException("Empty LINKEDLIST element");
+        const auto depth = calculateConstexprValue(decl.depth, local_config_lib);
+        if (depth < 1 || depth > INT32_MAX) throw VulException("LINKEDLIST depth must be positive");
+        list.depth = depth;
+        auto ports = [&](const string &expr) -> uint32_t {
+            const auto n = calculateConstexprValue(expr, local_config_lib);
+            if (n < 0 || n > INT32_MAX) throw VulException("LINKEDLIST port count must be nonnegative");
+            return n;
+        };
+        const auto default_reads = ports(decl.read_ports);
+        const auto default_writes = ports(decl.write_ports);
+        list.head_reads = decl.head_reads.empty() ? default_reads : ports(decl.head_reads);
+        list.tail_reads = decl.tail_reads.empty() ? default_reads : ports(decl.tail_reads);
+        list.head_writes = decl.head_writes.empty() ? default_writes : ports(decl.head_writes);
+        list.tail_writes = decl.tail_writes.empty() ? default_writes : ports(decl.tail_writes);
+        const auto reads = list.head_reads + list.tail_reads;
+        const auto writes = list.head_writes + list.tail_writes;
+        if (!reads || !writes || reads > INT32_MAX || writes > INT32_MAX)
+            throw VulException("LINKEDLIST needs positive total read and write port counts fitting a signed int");
+        auto write_first = [](const string &mode) {
+            if (mode != "read_first" && mode != "write_first")
+                throw VulException("LINKEDLIST mode must be read_first or write_first");
+            return mode == "write_first";
+        };
+        const bool default_mode = write_first(decl.mode);
+        list.head_write_first = decl.head_mode.empty() ? default_mode : write_first(decl.head_mode);
+        list.tail_write_first = decl.tail_mode.empty() ? default_mode : write_first(decl.tail_mode);
+        if (decl.end_priority != "head_first" && decl.end_priority != "tail_first")
+            throw VulException("LINKEDLIST end_priority must be head_first or tail_first");
+        list.tail_first = decl.end_priority == "tail_first";
+        instance.linked_lists.push_back(std::move(list));
+    }
+
+    for (const auto &decl : temp.maps) {
+        VulErrorContextGuard guard{"Processing map/set '" + decl.name + "'"};
+        VulStaticMap table;
+        table.name = decl.name;
+        table.sync = decl.sync;
+        table.has_value = !decl.value.empty();
+        table.key = parseTypeSignature(decl.key, local_config_lib);
+        table.value = parseTypeSignature(table.has_value ? decl.value : "bool", local_config_lib);
+        table.hash = decl.hash_type.empty() ? table.key : parseTypeSignature(decl.hash_type, local_config_lib);
+        table.hash_expr = decl.hash_expr.empty() ? "key" : decl.hash_expr;
+        auto integer = [&](VulStaticTypeSignature type) {
+            for (size_t i = 0; i <= ctx.local_config_library.size(); ++i) {
+                if (type.uint_length > 0 || isBasicVulType(type.type)) return true;
+                const auto &lib = ctx.local_config_library;
+                auto it = std::find_if(lib.begin(), lib.end(), [&](const auto &b) { return b.name == type.type; });
+                if (it == lib.end() || !it->is_alias || it->members.empty() || !it->members[0].dims.empty()) break;
+                type = it->members[0].type;
+            }
+            return false;
+        };
+        if (!integer(table.hash)) throw VulException("KeyHash with integer or Int<N> type required");
+        const auto ways = calculateConstexprValue(decl.ways, local_config_lib);
+        const auto sets = calculateConstexprValue(decl.sets, local_config_lib);
+        if (ways < 1 || sets < 1 || ways > 2147483647 / sets)
+            throw VulException("ways and sets must be positive and capacity must fit a signed int");
+        const auto reads = calculateConstexprValue(decl.read_ports, local_config_lib);
+        const auto writes = calculateConstexprValue(decl.write_ports, local_config_lib);
+        if (reads < 1 || writes < 1 || reads > INT32_MAX || writes > INT32_MAX)
+            throw VulException("read_ports and write_ports must be positive 32-bit integers");
+        table.read_ports = reads;
+        table.write_ports = writes;
+        table.ways = ways;
+        table.sets = sets;
+        if (decl.policy == "fifo") table.policy = VulStaticMap::FIFO;
+        else if (decl.policy == "lru") table.policy = VulStaticMap::LRU;
+        else if (decl.policy == "mru") table.policy = VulStaticMap::MRU;
+        else throw VulException("Expected policy=fifo, lru or mru");
+        if (decl.mode != "read_first" && decl.mode != "write_first")
+            throw VulException("Expected mode=read_first or write_first");
+        table.write_first = decl.mode == "write_first";
+        vector<FlatField> hash_fields;
+        flatten_type_signature(table.hash, ctx.local_config_library, "hash", table.hash_width, hash_fields);
+        flatten_type_signature(table.key, ctx.local_config_library, "key", table.key_width, table.key_fields);
+        flatten_type_signature(table.value, ctx.local_config_library, "value", table.value_width, table.value_fields);
+        if (!table.key_width || !table.value_width) throw VulException("Empty map key or value");
+        instance.maps.push_back(std::move(table));
+    }
+
     // queues
     for (const auto &queue : temp.queues) {
         VulErrorContextGuard _err{"Processing queue '" + queue.name + "'"};

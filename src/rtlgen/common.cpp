@@ -12,12 +12,30 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "detail.hpp"
 #include "common.hpp"
 #include "apiinline/utils.hpp"
 #include <cctype>
 
 namespace rtlgen {
 namespace detail {
+void addArrayPort(RTLGenContext &ctx, string &inst, const string &prefix, unsigned count,
+                  const string &name, unsigned width, bool input) {
+    const string wire = prefix + name;
+    const string size = std::to_string(count);
+    const string element = width ? "Int<" + std::to_string(width) + ">" : "bool";
+    const string type = "std::array<" + element + ", " + size + ">";
+    const string range = width ? "[" + std::to_string(width - 1) + ":0] " : "";
+    ctx.hls_arguments.push_back(input ? "const " + type + " " + wire : type + " &" + wire);
+    if (!input) {
+        for (unsigned i = 0; i < count; ++i)
+            ctx.hls_init.push_back(wire + "[" + std::to_string(i) + "] = 0;\n");
+    }
+    ctx.rtl_decl.push_back("wire " + range + wire + "[" + size + "];\n");
+    ctx.rtl_logicports.push_back("." + wire + "(" + wire + ")");
+    inst += ",\n  ." + name + "(" + wire + ")";
+}
+
 string uintExtractExpr(const string &var, uint32_t high, uint32_t low) {
     return var + ".at<" + std::to_string(high) + ", " + std::to_string(low) + ">()";
 }

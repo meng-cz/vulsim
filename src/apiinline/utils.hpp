@@ -39,6 +39,9 @@ struct InlineCode {
     VulDebugLocs debug;
 };
 
+string packedSlice(const string &root, const FlatField &field);
+string packPort(const string &port, unsigned width, const vector<FlatField> &fields, const string &index = "P");
+
 string joinLines(const vector<string> &lines);
 
 vector<string> splitLinesKeepEnds(const string &code);

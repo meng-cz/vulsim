@@ -44,6 +44,8 @@ VULIDE、自动化测试、IP核库、更多示例项目等正在规划中。
 - [8. VulCPP 阵列化子实例](./doc/userguide/8-arrayization.md)
 - [9. VulCPP 波形追踪与调试](./doc/userguide/9-debugging.md)
 - [10. 导入预制件](./doc/userguide/10-components.md)
+- [11. VulCPP 组相联集合与映射 SET / MAP / SYNCSET / SYNCMAP](./doc/userguide/11-map.md)
+- [12. VulCPP 多端口双向链表 LINKEDLIST](./doc/userguide/12-linkedlist.md)
 
 介绍PPT：[Vul（泺源）项目介绍与工作整理](./doc/LuoYuan20260708-FULL.pdf)
 

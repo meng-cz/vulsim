@@ -58,7 +58,7 @@ INTERFACE() {
 
 如果定义了 `INTERFACE()` 但没有定义 `USE_VERSION(...)`，这是合法的；此时不能再定义任何 `VERSION(...)`，`INTERFACE()` 后面的顶层宏整体构成默认实现版本。
 
-实现版本中可以包含具体实现，例如 `CONFIG`、`STRUCT`、`REGISTER`、`WIRE`、`BRAM`、`QUEUE`、`CHILD_INSTANCE`、`CONNECT_*`、`SERVICE(...) { ... }` 和 `TICK_IMPL() { ... }`。无论是默认实现还是 `VERSION(name)`，都不能重新声明 `PARAMETER` 或 `REQUEST`；`SERVICE` 和 `QUERY` 必须提供代码块，并且必须对应 `INTERFACE` 中已经声明过的同名接口。所选实现必须实现全部 QUERY 声明，且返回类型必须匹配。
+实现版本中可以包含具体实现，例如 `CONFIG`、`STRUCT`、`REGISTER`、`WIRE`、`BRAM`、`QUEUE`、`LINKEDLIST`、`MAP`、`CHILD_INSTANCE`、`CONNECT_*`、`SERVICE(...) { ... }` 和 `TICK_IMPL() { ... }`。无论是默认实现还是 `VERSION(name)`，都不能重新声明 `PARAMETER` 或 `REQUEST`；`SERVICE` 和 `QUERY` 必须提供代码块，并且必须对应 `INTERFACE` 中已经声明过的同名接口。所选实现必须实现全部 QUERY 声明，且返回类型必须匹配。
 
 解析时，工具会把 `INTERFACE()` 的内容和所选实现内容按顺序拼接后送入普通模块解析流程。因此接口中的 `SERVICE` 声明和实现中的 `SERVICE` 实现仍遵循普通前置声明规则：`ARG/RESP` 的数量、类型和名字、`dims`、`handshake` 必须一致；如果声明中显式写了 `priority=`，实现也必须写同样的 priority 值。嵌套域中的错误位置和 RTL debug 信息仍保留用户源文件中的原始行号。
 
@@ -651,6 +651,29 @@ QUEUE(q, uint32_t, 8, enq_width=3, deq_width=2);
 ```
 
 普通队列默认单 enq / 单 deq。显式设置 `enq_width` 或 `deq_width` 大于 1 时表示多端口队列。
+
+### LINKEDLIST(name, type, depth, ...)
+
+[多端口双向链表](12-linkedlist.md) 支持头尾两端同步查看、删除和插入。下面的链表在头部配置两个读端口，尾部配置两个写端口，其他端口组沿用默认的一个端口。
+
+```cpp
+LINKEDLIST(jobs, uint32_t, 16, head_read_ports=2, tail_write_ports=2,
+           head_mode=read_first, tail_mode=write_first, end_priority=head_first);
+```
+
+`jobs.pop_head_next<1>()` 请求取出头节点，下周期用 `jobs.head_valid<1>()` 和 `jobs.head_value<1>()` 读取结果。`jobs.push_tail_next<0>(v)` 请求尾插，下周期用 `jobs.tail_accepted<0>()` 确认是否成功。
+
+### SET、MAP、SYNCSET 和 SYNCMAP
+
+组相联表可只保存键，也可同时保存值。组合读当周期返回，同步读下一周期返回。所有写入在下一周期生效。详见[组相联集合与映射](11-map.md)。
+
+```cpp
+MAP(lines, uint32_t, uint64_t, ways=2, sets=16, policy=lru,
+    read_ports=2, write_ports=2);
+SYNCSET(pending, Int<16>, ways=4, mode=write_first);
+```
+
+四种表均可像 BRAM 一样配置 `read_ports` 和 `write_ports`，各至少为 1，默认均为 1。用 `lines.read<1>(k)` 和 `lines.value<1>()` 访问读端口 1。省略模板参数时使用端口 0。
 
 ## 3.10 流水线块 PIPELINE
 

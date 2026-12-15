@@ -146,6 +146,41 @@ void emitResources(ModuleGenContext &ctx) {
         impl_commit_field.push_back(CodeTab + rom.name + "." + ApplyTickFunctionName + "();\n");
     }
 
+    for (const auto &l : mod.linked_lists) {
+        const string type = "VulLinkedList<" + l.type.toString() + ", " + std::to_string(l.depth) + ", " +
+            std::to_string(l.head_reads) + ", " + std::to_string(l.tail_reads) + ", " +
+            std::to_string(l.head_writes) + ", " + std::to_string(l.tail_writes) + ", " +
+            std::to_string(l.head_write_first) + ", " + std::to_string(l.tail_write_first) + ", " +
+            std::to_string(l.tail_first) + ">";
+        decl_private_field.push_back(type + " " + l.name + ";\n");
+        impl_sys_reset_field.push_back(l.name + ".reset();\n");
+        impl_commit_field.push_back(CodeTab + l.name + "." + ApplyTickFunctionName + "();\n");
+    }
+
+    for (const auto &table : mod.maps) {
+        const string key = table.key.toString();
+        const string traits = "__vul_map_traits_" + table.name;
+        const string width = std::to_string(table.hash_width);
+        string equal = "true";
+        for (const auto &field : table.key_fields) {
+            const string suffix = field.name.substr(3); // remove the "key" root
+            equal += " && a" + suffix + " == b" + suffix;
+        }
+        decl_private_field.push_back("struct " + traits + " {\n"
+            "  static constexpr unsigned width = " + width + ";\n"
+            "  static " + table.hash.toString() + " hash(const " + key + " &key) { return (" +
+            table.hash_expr + "); }\n"
+            "  static bool equal(const " + key + " &a, const " + key + " &b) { return " + equal + "; }\n};\n");
+        const string type = "VulMap<" + key + ", " + table.value.toString() + ", " + traits + ", " +
+            std::to_string(table.sets) + ", " + std::to_string(table.ways) + ", " +
+            std::to_string(table.policy) + ", " + std::to_string(table.sync) + ", " +
+            std::to_string(table.write_first) + ", " + std::to_string(table.has_value) + ", " +
+            std::to_string(table.read_ports) + ", " + std::to_string(table.write_ports) + ">";
+        decl_private_field.push_back(type + " " + table.name + ";\n");
+        impl_sys_reset_field.push_back(table.name + " = " + type + "{};\n");
+        impl_commit_field.push_back(CodeTab + table.name + "." + ApplyTickFunctionName + "();\n");
+    }
+
     // generate queues
     for (const auto &queue : mod.queues) {
         VulErrorContextGuard context_guard("processing queue " + queue.name);

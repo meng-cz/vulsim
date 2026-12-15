@@ -1,0 +1,98 @@
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Lists.vul");
+PROJECT(".");
+REQUEST(step, ARG(uint32_t) cmd, ARG(uint8_t) a, ARG(uint8_t) b, ARG(uint8_t) c,
+        RESP(uint64_t) mixed, RESP(uint64_t) single, RESP(uint64_t) fifo, RESP(uint64_t) bypass);
+
+SIMULATION() {
+    struct Model {
+        unsigned capacity;
+        std::deque<unsigned> q;
+        uint64_t reply = 0;
+
+        void check(unsigned cycle, uint64_t actual) {
+            uint64_t expected = reply | q.size() | (q.empty() ? 16 : 0) | (q.size() == capacity ? 32 : 0);
+            if (actual != expected) {
+                std::printf("cycle %u depth %u got %llx expected %llx\n", cycle, capacity,
+                            (unsigned long long)actual, (unsigned long long)expected);
+                std::exit(1);
+            }
+            reply = 0;
+        }
+        void push(unsigned lane, bool tail, unsigned value, unsigned cmd) {
+            if (!(cmd & (64U << lane)) || q.size() == capacity) return;
+            if (tail) q.push_back(value);
+            else q.push_front(value);
+            reply |= 512U << lane;
+        }
+        void read(unsigned lane, unsigned cmd) {
+            unsigned op = (cmd >> (lane * 2)) & 3;
+            if (!op || q.empty()) return;
+            bool tail = lane == 2;
+            reply |= 64U << lane;
+            reply |= uint64_t(tail ? q.back() : q.front()) << (16 * (lane + 1));
+            if (op & 2) {
+                if (tail) q.pop_back();
+                else q.pop_front();
+            }
+        }
+    };
+    Model mixed{5}, single{1}, fifo{3}, bypass{6};
+    auto clear = [&]() {
+        for (auto model : {&mixed, &single, &fifo, &bypass}) {
+            model->q.clear();
+            model->reply = 0;
+        }
+    };
+    // Empty bypass, fill, overflow, simultaneous pops, clear with requests, idle.
+    const unsigned directed[] = {511, 448, 448, 448, 448, 511, 42, 21, 42, 0, 1023, 0};
+    uint32_t seed = 0x20261215;
+    auto random = [&]() { seed = seed * 1664525U + 1013904223U; return seed >> 8; };
+    for (unsigned cycle = 0; cycle <= 30000; ++cycle) {
+        if (cycle == 15000) { sim_reset(); clear(); }
+        unsigned cmd = random() & 511;
+        if (cycle % 199 == 198) cmd |= 512;
+        if (cycle < sizeof(directed) / sizeof(directed[0])) cmd = directed[cycle];
+        if (cycle == 30000) cmd = 0;
+        unsigned a = random() & 255, b = random() & 255, c = random() & 255;
+        uint64_t m = 0, s = 0, f = 0, w = 0;
+        step(cmd, a, b, c, m, s, f, w);
+        mixed.check(cycle, m);
+        single.check(cycle, s);
+        fifo.check(cycle, f);
+        bypass.check(cycle, w);
+        if (cmd & 512) {
+            clear();
+        } else {
+            // Explicit linearizations, independent of the implementation's node pool.
+            mixed.read(0, cmd);
+            mixed.read(1, cmd);
+            mixed.push(1, true, b, cmd);
+            mixed.push(2, true, c | 256, cmd);
+            mixed.push(0, false, a | 256, cmd);
+            mixed.read(2, cmd);
+
+            single.read(2, cmd);
+            single.read(0, cmd);
+            single.push(1, true, b, cmd);
+            single.push(0, false, a, cmd);
+
+            fifo.push(1, true, b, cmd);
+            fifo.read(0, cmd);
+
+            bypass.push(0, false, a, cmd);
+            bypass.push(2, false, c, cmd);
+            bypass.push(1, true, b, cmd);
+            bypass.read(0, cmd);
+            bypass.read(2, cmd);
+        }
+        sim_nextcycle();
+    }
+    std::printf("LINKEDLIST passed 30000 cycles plus drain\n");
+}

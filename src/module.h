@@ -303,6 +303,20 @@ struct VulTempDigitalROM {
     string init_path;
 };
 
+struct VulTempLinkedList {
+    string name, type, depth;
+    string read_ports = "1", write_ports = "1", mode = "read_first";
+    string head_reads, tail_reads, head_writes, tail_writes;
+    string head_mode, tail_mode, end_priority = "head_first";
+};
+
+struct VulTempMap {
+    string name, key, value, hash_type, hash_expr;
+    string read_ports = "1", write_ports = "1";
+    string ways = "1", sets = "1", policy = "fifo", mode = "read_first";
+    bool sync;
+};
+
 struct VulTempQueue {
     string name;
     string type;
@@ -329,6 +343,8 @@ struct VulTempModule {
     vector<VulTempWire> wires;
     vector<VulTempBRAM> brams;
     vector<VulTempDigitalROM> roms;
+    vector<VulTempLinkedList> linked_lists;
+    vector<VulTempMap> maps;
     vector<VulTempQueue> queues;
     vector<VulTempInstance> instances;
     vector<VulTempTickBlock> tick_blocks;
@@ -530,6 +546,25 @@ struct VulStaticDigitalROM {
     string init_path;
 };
 
+struct VulStaticLinkedList {
+    string name;
+    VulStaticTypeSignature type;
+    uint32_t depth, head_reads, tail_reads, head_writes, tail_writes;
+    bool head_write_first, tail_write_first, tail_first;
+    uint32_t width = 0;
+    vector<FlatField> fields;
+};
+
+struct VulStaticMap {
+    string name, hash_expr;
+    VulStaticTypeSignature key, value, hash;
+    bool sync, has_value, write_first;
+    enum Policy { FIFO = 0, LRU = 1, MRU = 2 } policy;
+    uint32_t read_ports, write_ports;
+    uint32_t ways, sets, key_width = 0, value_width = 0, hash_width = 0;
+    vector<FlatField> key_fields, value_fields;
+};
+
 struct VulStaticQueue {
     InstanceName name;
     VulStaticTypeSignature type;
@@ -679,6 +714,8 @@ struct VulStaticModuleInstance {
     vector<VulStaticWire> wires;
     vector<VulStaticBRAM> brams;
     vector<VulStaticDigitalROM> roms;
+    vector<VulStaticLinkedList> linked_lists;
+    vector<VulStaticMap> maps;
     vector<VulStaticQueue> queues;
 
     unordered_map<ReqServName, VulLogicBlock> serv_logic_blocks;

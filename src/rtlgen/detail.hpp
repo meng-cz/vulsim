@@ -62,6 +62,8 @@ struct RTLGenContext {
     vector<string> resource_files;
 };
 
+void addArrayPort(RTLGenContext &ctx, string &inst, const string &prefix, unsigned count,
+                  const string &name, unsigned width, bool input = false);
 void _procConstAndBundle(RTLGenContext &ctx);
 void _procWires(RTLGenContext &ctx);
 void _procRegisters(RTLGenContext &ctx);
@@ -69,6 +71,8 @@ void _procRequests(RTLGenContext &ctx);
 void _procServicesAndTicks(RTLGenContext &ctx);
 void _procQueries(RTLGenContext &ctx);
 void _procChildrenAndConnection(RTLGenContext &ctx);
+void _procLinkedLists(RTLGenContext &ctx);
+void _procMaps(RTLGenContext &ctx);
 void _procQueues(RTLGenContext &ctx);
 void _procBRAMAndROM(RTLGenContext &ctx);
 

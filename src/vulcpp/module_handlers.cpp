@@ -607,6 +607,77 @@ public:
     }
 };
 
+class VCPPModuleLinkedList : public VCPPModuleHandler {
+public:
+    string name() const override { return "LINKEDLIST"; }
+    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
+        if (entry.has_body) throw VulException("LINKEDLIST does not accept a body");
+        VulTempLinkedList list;
+        list.name = entry.args[0];
+        context.declareName(list.name, name(), entry);
+        list.type = entry.args[1];
+        list.depth = entry.args[2];
+        for (size_t i = 3; i < entry.args.size(); ++i) {
+            const auto [key, value] = parseKeyValueArg(entry.args[i]).value();
+            if (key == "read_ports") list.read_ports = value;
+            else if (key == "write_ports") list.write_ports = value;
+            else if (key == "mode") list.mode = value;
+            else if (key == "head_read_ports") list.head_reads = value;
+            else if (key == "tail_read_ports") list.tail_reads = value;
+            else if (key == "head_write_ports") list.head_writes = value;
+            else if (key == "tail_write_ports") list.tail_writes = value;
+            else if (key == "head_mode") list.head_mode = value;
+            else if (key == "tail_mode") list.tail_mode = value;
+            else if (key == "end_priority") list.end_priority = value;
+        }
+        context.temp.linked_lists.push_back(std::move(list));
+    }
+};
+
+static VCPPModuleAutoRegisterHandler<VCPPModuleLinkedList> register_linked_list;
+
+template<bool Sync, bool HasValue>
+class VCPPModuleMap : public VCPPModuleHandler {
+public:
+    string name() const override {
+        return Sync ? (HasValue ? "SYNCMAP" : "SYNCSET") : (HasValue ? "MAP" : "SET");
+    }
+    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
+        if (entry.has_body) throw VulException(name() + " does not accept a body");
+        VulTempMap table;
+        table.sync = Sync;
+        table.name = entry.args[0];
+        context.declareName(table.name, name(), entry);
+        table.key = entry.args[1];
+        if (HasValue) table.value = entry.args[2];
+        for (size_t i = HasValue ? 3 : 2; i < entry.args.size(); ++i) {
+            const auto [key, value] = parseKeyValueArg(entry.args[i]).value();
+            if (key == "ways") table.ways = value;
+            else if (key == "sets") table.sets = value;
+            else if (key == "read_ports") table.read_ports = value;
+            else if (key == "write_ports") table.write_ports = value;
+            else if (key == "policy") table.policy = value;
+            else if (key == "mode") table.mode = value;
+            else if (key == "hash") {
+                if (!value.starts_with("KeyHash(") || value.back() != ')' ||
+                    value.find_first_of("\n\r;") != string::npos)
+                    throw VulException("Expected single-line KeyHash(integer_type, expression)");
+                const auto hash = parseMacroFragment(value, entry.pos);
+                if (hash.args.size() != 2 || hash.args[0].empty() || hash.args[1].empty() || hash.has_body)
+                    throw VulException("Expected KeyHash(integer_type, expression)");
+                table.hash_type = hash.args[0];
+                table.hash_expr = hash.args[1];
+            }
+        }
+        context.temp.maps.push_back(std::move(table));
+    }
+};
+
+static VCPPModuleAutoRegisterHandler<VCPPModuleMap<false, false>> register_set;
+static VCPPModuleAutoRegisterHandler<VCPPModuleMap<false, true>> register_map;
+static VCPPModuleAutoRegisterHandler<VCPPModuleMap<true, false>> register_syncset;
+static VCPPModuleAutoRegisterHandler<VCPPModuleMap<true, true>> register_syncmap;
+
 class VCPPModuleQUEUE : public VCPPModuleHandler {
 public:
     virtual string name() const { return "QUEUE"; }

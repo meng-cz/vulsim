@@ -1,0 +1,76 @@
+#pragma once
+#include "header.uh"
+#include <defhelper.hpp>
+
+INTERFACE() {
+    SERVICE(step, ARG(uint8_t) r, ARG(uint8_t) w, ARG(uint8_t) op, ARG(uint32_t) data,
+            RESP(uint32_t) flags, RESP(uint32_t) early, RESP(uint32_t) late, RESP(uint32_t) direct_data);
+}
+
+STRUCT(Tag) {
+    uint8_t page;
+    uint8_t offset;
+};
+STRUCT(Line) {
+    uint32_t data;
+    bool valid;
+};
+CONFIG(NWays, 3);
+SET(seen, Int<8>, ways=NWays, sets=3);
+MAP(lines, Tag, Line, ways=NWays, sets=3, policy=lru, KeyHash(Int<2>, key.offset));
+SYNCSET(recent, uint8_t, ways=NWays, sets=3, policy=mru, mode=read_first);
+SYNCMAP(buffered, uint8_t, uint32_t, ways=NWays, sets=3, policy=lru, mode=write_first);
+
+// Opposite priorities, single-way defaults and a hash wider than 64 bits.
+SYNCSET(single, unsigned int, mode=write_first);
+SYNCMAP(direct, uint8_t, uint32_t, sets=3, hash=KeyHash(Int<72>, Int<72>(key) << 64));
+
+SERVICE(step, ARG(uint8_t) r, ARG(uint8_t) w, ARG(uint8_t) op, ARG(uint32_t) data,
+        RESP(uint32_t) flags, RESP(uint32_t) early, RESP(uint32_t) late, RESP(uint32_t) direct_data) {
+    Tag rd = {};
+    rd.page = r >> 2;
+    rd.offset = r & 3;
+    Tag wr = {};
+    wr.page = w >> 2;
+    wr.offset = w & 3;
+    bool a = seen.read(r);
+    bool b = lines.read(rd);
+    if (op != 4) {
+        single.readnext(r);
+        direct.readnext(r);
+        recent.readnext(r);
+        buffered.readnext(r);
+    }
+    Line line = lines.value();
+    flags = (a ? 1U : 0U) | (b ? 2U : 0U) | (recent.hit() ? 4U : 0U)
+          | (buffered.hit() ? 8U : 0U) | (line.valid ? 16U : 0U);
+    flags = flags | (single.hit() ? 32U : 0U) | (direct.hit() ? 64U : 0U);
+    direct_data = direct.value();
+    early = line.data;
+    late = buffered.value();
+    if (op == 1) {
+        Line next = {};
+        next.data = data;
+        next.valid = true;
+        seen.writenext(w);
+        lines.writenext(wr, next);
+        single.writenext(w);
+        direct.writenext(w, data);
+        recent.writenext(w);
+        buffered.writenext(w, data);
+    } else if (op == 2) {
+        seen.erasenext(w);
+        lines.erasenext(wr);
+        single.erasenext(w);
+        direct.erasenext(w);
+        recent.erasenext(w);
+        buffered.erasenext(w);
+    } else if (op == 3) {
+        seen.clrnext();
+        lines.clrnext();
+        single.clrnext();
+        direct.clrnext();
+        recent.clrnext();
+        buffered.clrnext();
+    }
+}

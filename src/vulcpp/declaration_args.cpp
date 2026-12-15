@@ -53,6 +53,13 @@ const std::map<string, Spec> specs = {
     {"USE_CHILD_QUERY", {{"instance", "query", "alias", "type", "dims"}, 4, {"instance", "query", "alias", "type"}}},
     {"BRAM", {{"name", "type", "size", "read_ports", "write_ports", "mode"}, 3, {"name", "type", "size"}}},
     {"ROM", {{"name", "data_width", "size", "read_ports", "init"}, 3, {"name", "data_width", "size", "init"}}},
+    {"LINKEDLIST", {{"name", "type", "depth", "read_ports", "write_ports", "mode",
+                     "head_read_ports", "head_write_ports", "tail_read_ports", "tail_write_ports",
+                     "head_mode", "tail_mode", "end_priority"}, 3, {"name", "type", "depth"}}},
+    {"SET", {{"name", "key", "ways", "sets", "policy", "hash", "read_ports", "write_ports"}, 2, {"name", "key"}}},
+    {"MAP", {{"name", "key", "value", "ways", "sets", "policy", "hash", "read_ports", "write_ports"}, 3, {"name", "key", "value"}}},
+    {"SYNCSET", {{"name", "key", "ways", "sets", "policy", "hash", "mode", "read_ports", "write_ports"}, 2, {"name", "key"}}},
+    {"SYNCMAP", {{"name", "key", "value", "ways", "sets", "policy", "hash", "mode", "read_ports", "write_ports"}, 3, {"name", "key", "value"}}},
     {"QUEUE", {{"name", "type", "depth", "enq_width", "deq_width"}, 3, {"name", "type", "depth"}}},
     {"CONNECT_CR_CS", {{"srcchild", "srcreq", "dstchild", "dstserv"}, 4, {"srcchild", "srcreq", "dstchild", "dstserv"}}},
     {"CONNECT_CR_S", {{"srcchild", "srcreq", "dstserv"}, 3, {"srcchild", "srcreq", "dstserv"}}},
@@ -137,6 +144,15 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
             continue;
         }
         if (business) fail("attributes must precede ARG/RESP parameters");
+        // At the hash slot, keep KeyHash positional so mode and port counts
+        // can follow it. Elsewhere it is shorthand for the named hash attribute.
+        if (arg.starts_with("KeyHash(") &&
+            std::find(spec.keys.begin(), spec.keys.end(), "hash") != spec.keys.end() &&
+            (named || positional >= spec.keys.size() || spec.keys[positional] != "hash")) {
+            if (!values.emplace("hash", arg).second) fail("duplicate KeyHash");
+            named = true;
+            continue;
+        }
         auto attr = parseKeyValueArg(arg);
         string key, value;
         if (attr) {

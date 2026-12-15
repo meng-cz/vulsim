@@ -83,6 +83,20 @@ string identifierReplace(const string &s, const string &old_name, const string &
 }
 
 
+uint32_t nativeIntegerWidth(const string &type) {
+    if (type == "bool") return 1;
+    string base = type;
+    if (base == "signed" || base == "unsigned") return sizeof(int) * 8;
+    if (base.starts_with("signed ")) base.erase(0, 7);
+    else if (base.starts_with("unsigned ")) base.erase(0, 9);
+    if (base == "char") return 8;
+    if (base == "short" || base == "short int") return sizeof(short) * 8;
+    if (base == "int") return sizeof(int) * 8;
+    if (base == "long" || base == "long int") return sizeof(long) * 8;
+    if (base == "long long" || base == "long long int") return sizeof(long long) * 8;
+    return 0;
+}
+
 /**
  * Check if the given type is a valid VulSim Basic Data Type.
  *  @param type The type string to check.
@@ -101,6 +115,6 @@ bool isBasicVulType(const string &type) {
         "int8_t", "int16_t", "int32_t", "int64_t", "int128_t",
         "bool"
     };
-    return std::find(validTypes.begin(), validTypes.end(), type) != validTypes.end();
+    return nativeIntegerWidth(type) || std::find(validTypes.begin(), validTypes.end(), type) != validTypes.end();
 }
 

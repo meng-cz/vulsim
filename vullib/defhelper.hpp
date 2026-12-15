@@ -121,6 +121,43 @@ inline constexpr int64_t clog2(int64_t value) {
 #define BRAM(...) \
     VUL_IDE_BRAM_SELECT(__VA_ARGS__, VUL_IDE_BRAM_6, VUL_IDE_BRAM_5, VUL_IDE_BRAM_4, VUL_IDE_BRAM_3)(__VA_ARGS__)
 #define ROM(name, data_width, size, read_ports, init) VulROM<data_width, size, read_ports> name(init);
+template<class T>
+struct VulIDELinkedList {
+    uint32_t size() const;
+    bool empty() const;
+    bool full() const;
+    void clrnext();
+    template<unsigned P = 0> void peek_head_next();
+    template<unsigned P = 0> void pop_head_next();
+    template<unsigned P = 0> bool head_valid() const;
+    template<unsigned P = 0> T head_value() const;
+    template<unsigned P = 0> void push_head_next(const T &);
+    template<unsigned P = 0> bool head_accepted() const;
+    template<unsigned P = 0> void peek_tail_next();
+    template<unsigned P = 0> void pop_tail_next();
+    template<unsigned P = 0> bool tail_valid() const;
+    template<unsigned P = 0> T tail_value() const;
+    template<unsigned P = 0> void push_tail_next(const T &);
+    template<unsigned P = 0> bool tail_accepted() const;
+};
+#define LINKEDLIST(name, type, depth, ...) VulIDELinkedList<type> name;
+
+template<class K, class V, bool Sync, bool HasValue>
+struct VulIDEMap {
+    template<unsigned P = 0> bool read(const K &) requires (!Sync);
+    template<unsigned P = 0> void readnext(const K &) requires Sync;
+    template<unsigned P = 0> bool hit() const requires Sync;
+    template<unsigned P = 0> V value() const requires HasValue;
+    template<unsigned P = 0> void writenext(const K &) requires (!HasValue);
+    template<unsigned P = 0> void writenext(const K &, const V &) requires HasValue;
+    template<unsigned P = 0> void erasenext(const K &);
+    template<unsigned P = 0> void clrnext();
+};
+#define SET(name, key, ...) VulIDEMap<key, bool, false, false> name;
+#define MAP(name, key, value, ...) VulIDEMap<key, value, false, true> name;
+#define SYNCSET(name, key, ...) VulIDEMap<key, bool, true, false> name;
+#define SYNCMAP(name, key, value, ...) VulIDEMap<key, value, true, true> name;
+
 #define VUL_IDE_QUEUE_SELECT(_1, _2, _3, _4, _5, macro, ...) macro
 #define VUL_IDE_QUEUE_3(name, type, depth) VulQueue<type, depth> name;
 #define VUL_IDE_QUEUE_4(name, type, depth, enq_width) VUL_IDE_QUEUE_5(name, type, depth, enq_width, 1)

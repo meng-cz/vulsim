@@ -144,6 +144,8 @@ RTLGenResult genModuleRTL(
     _procQueries(ctx);
     _procServicesAndTicks(ctx);
     _procChildrenAndConnection(ctx);
+    _procLinkedLists(ctx);
+    _procMaps(ctx);
     _procQueues(ctx);
     _procBRAMAndROM(ctx);
     vector<string> usage_lines = ctx.hls_blocks;
