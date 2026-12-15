@@ -37,7 +37,7 @@ struct ZipReader {
 std::shared_ptr<const fs::path> extract(const fs::path &file) {
     ZipReader archive;
     auto &zip = archive.zip;
-    if (!mz_zip_reader_init_file(&zip, file.c_str(), 0))
+    if (!mz_zip_reader_init_file(&zip, file.string().c_str(), 0))
         throw VulException("Cannot open component ZIP: " + file.string());
 
     struct Entry { fs::path path; bool directory; };
@@ -83,7 +83,7 @@ std::shared_ptr<const fs::path> extract(const fs::path &file) {
             fs::create_directories(target);
         } else {
             fs::create_directories(target.parent_path());
-            if (!mz_zip_reader_extract_to_file(&zip, i, target.c_str(), 0))
+            if (!mz_zip_reader_extract_to_file(&zip, i, target.string().c_str(), 0))
                 throw VulException("Cannot extract component ZIP entry: " + entry.path.string());
         }
     }
