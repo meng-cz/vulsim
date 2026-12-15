@@ -1,0 +1,16 @@
+INTERFACE() {
+    SERVICE(write, ARG(Int<1>) index, ARG(Int<8>) word);
+    QUERY(latest, Int<8>);
+    QUERY(banks, Int<16>);
+}
+
+REGISTER(output, Int<8>);
+REGISTER(input, Int<8>, dims=[2]);
+
+SERVICE(write, ARG(Int<1>) index, ARG(Int<8>) word) {
+    output.setnext(word);
+    input.setnext<0>(index.to<uint32_t>(), word);
+}
+
+QUERY(latest, Int<8>) { return output.get(); }
+QUERY(banks, Int<16>) { return Cat(input[1], input[0]); }
