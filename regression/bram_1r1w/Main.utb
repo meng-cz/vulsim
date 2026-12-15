@@ -1,0 +1,22 @@
+#include <cstdio>
+#include <cstdlib>
+
+TOP("./Top.vul");
+PROJECT(".");
+REQUEST(access, ARG(bool) read, ARG(bool) write, ARG(Int<8>) data);
+QUERY(pair, Int<16>);
+
+SIMULATION() {
+    sim_reset();
+    access(false, true, Int<8>(53));
+    sim_nextcycle();
+    access(true, true, Int<8>(145));
+    sim_nextcycle();
+    if (pair() != Int<16>(0x3635)) std::abort();
+    sim_nextcycle();
+    if (pair() != Int<16>(0x3635)) std::abort();
+    access(true, false, Int<8>(0));
+    sim_nextcycle();
+    if (pair() != Int<16>(0x9291)) std::abort();
+    std::puts("BRAM_1R1W=PASS");
+}

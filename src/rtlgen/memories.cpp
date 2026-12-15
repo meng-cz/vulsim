@@ -41,7 +41,7 @@ void _procBRAMAndROM(RTLGenContext &ctx) {
             throw VulException("BRAM data width must be positive");
         }
 
-        if (bram.addr_size <= 1) {
+        if (bram.addr_size < 1 || (bram.addr_size == 1 && !bram.mode_1r1w)) {
             throw VulException("BRAM addr_size must be greater than 1");
         }
         if (bram.addr_width < 0) {
@@ -176,14 +176,16 @@ void _procBRAMAndROM(RTLGenContext &ctx) {
             ctx.rtl_logicports.push_back("." + port_s1_writeaddr + "(" + port_s1_writeaddr + ")");
             ctx.rtl_logicports.push_back("." + port_s1_writedata + "(" + port_s1_writedata + ")");
 
-            ctx.rtl_inst.push_back("VulBRAM #(\n");
+            ctx.rtl_inst.push_back(bram.mode_1r1w ? "VulBRAM1R1W #(\n" : "VulBRAM #(\n");
             ctx.rtl_inst.push_back("  .DataWidth(" + data_width_str + "),\n");
             ctx.rtl_inst.push_back("  .AddrWidth(" + addr_width_str + "),\n");
             ctx.rtl_inst.push_back("  .ReadPorts(" + read_ports_str + "),\n");
-            ctx.rtl_inst.push_back("  .WritePorts(" + write_ports_str + ")\n");
+            ctx.rtl_inst.push_back("  .WritePorts(" + write_ports_str + (bram.mode_1r1w ? "),\n" : ")\n"));
+            if (bram.mode_1r1w)
+                ctx.rtl_inst.push_back("  .Depth(" + std::to_string(bram.addr_size) + ")\n");
             ctx.rtl_inst.push_back(") " + bram_name + "__inst (\n");
             ctx.rtl_inst.push_back("  .clk(clk),\n");
-            ctx.rtl_inst.push_back("  .rstn(rstn),\n");
+            if (!bram.mode_1r1w) ctx.rtl_inst.push_back("  .rstn(rstn),\n");
             ctx.rtl_inst.push_back("  .s1_readreq(" + port_s1_readreq + "),\n");
             ctx.rtl_inst.push_back("  .s1_readaddr(" + port_s1_readaddr + "),\n");
             ctx.rtl_inst.push_back("  .s2_readdata(" + port_s2_readdata + "),\n");
