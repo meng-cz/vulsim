@@ -94,12 +94,13 @@ public:
     }
 };
 
-template <typename DataT, uint64_t Size, uint32_t ReadPorts, uint32_t WritePorts>
+template <typename DataT, uint64_t Size, uint32_t ReadPorts, uint32_t WritePorts, bool HoldReadData = false>
 class VulBRAM {
 public:
 
-    static_assert(Size > 1, "Size must be greater than 1");
-    static constexpr uint32_t AddrWidth = log2ceil(Size);
+    static_assert(Size > 1 || (HoldReadData && Size == 1), "Invalid BRAM depth");
+    static_assert(!HoldReadData || (ReadPorts == 1 && WritePorts == 1), "1r1w requires one port of each kind");
+    static constexpr uint32_t AddrWidth = Size == 1 ? 1 : log2ceil(Size);
     static_assert(AddrWidth < 64, "AddrWidth must be less than 64");
     static_assert(ReadPorts > 0, "ReadPorts must be greater than 0");
     static_assert(WritePorts > 0, "WritePorts must be greater than 0");
@@ -144,7 +145,8 @@ public:
     template <uint32_t PortIndex>
     const DataT& readdata() const {
         static_assert(PortIndex < ReadPorts, "Read port index out of range");
-        assert(read_data_valid_[PortIndex] && "VulBRAM::readdata() is only valid in the cycle after a read request on that port");
+        assert((HoldReadData || read_data_valid_[PortIndex]) &&
+               "VulBRAM::readdata() is only valid in the cycle after a read request on that port");
         return read_data_[PortIndex];
     }
 

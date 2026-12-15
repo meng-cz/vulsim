@@ -628,7 +628,10 @@ CONNECT_CR_CS(mesh[$][?], right_out, mesh[$+1][?+1], left_in);
 BRAM(data_array, uint32_t, 1024);
 BRAM(data_array, uint32_t, 1024, read_ports=2, write_ports=1);
 BRAM(data_array, uint32_t, 1024, mode=1rw);
+BRAM(data_array, uint32_t, 1024, mode=1r1w);
 ```
+
+`mode=1r1w` 提供独立同步读写端口及 READ_FIRST 冲突行为。有效的访问受声明深度限制，允许深度为 1。读数据在没有有效读请求时保持上次值，存储阵列与读出寄存器均不复位。此模式要求读写端口数量均为 1。
 
 `mode=generic` 使用显式读写端口数；`mode=1rw` 使用单读写口 BRAM 语义，`read_ports` 和 `write_ports` 均必须为 1。
 
