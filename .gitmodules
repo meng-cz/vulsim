@@ -5,3 +5,7 @@
 	path = fase-rv64
 	url = https://github.com/meng-cz/fase-rv64.git
 	branch = vul
+[submodule "rvcorevul"]
+	path = rvcorevul
+	url = https://github.com/meng-cz/rvcorevul.git
+	branch = main
