@@ -132,15 +132,24 @@ cmake ..
 make -j8
 ```
 
-或直接在项目目录下启动构建+测试脚本：
+也可以在项目根目录运行回归脚本。脚本会先配置并构建工具。
+
+- **开发中每次修改后运行 `lite`**。这是默认级别，快速检查生成路径和各原语的关键配置。
+- **每个版本提交前运行 `full`**。完整回归包含冒烟测试、语法与诊断检查、集成测试和关键组件的长周期正确性测试。
 
 ```bash
-# 默认：构建工具，运行完整回归
+# 默认运行 lite，等价于 bash regression.sh lite
 bash regression.sh
 
-# 关闭所有 CIRCT 后端的测试
+# 每个版本提交前运行完整回归
+bash regression.sh full
+
+# 本地未安装 CIRCT 时，两级都可以跳过该后端
 bash regression.sh --no-circt
+bash regression.sh full --no-circt
 ```
+
+两级默认都验证 C++ 仿真、原生 RTL 和 CIRCT RTL。版本提交前请使用启用全部后端的 `full`。覆盖范围、日志和单项复现方法见[回归测试说明](regression/README.md)。
 
 构建完成后会在 `build` 目录下生成如下文件：
 - `vulsimgen`：VulCPP 仿真代码生成工具，用于将 VulCPP 项目转换为可执行的仿真代码

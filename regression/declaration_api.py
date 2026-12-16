@@ -33,6 +33,17 @@ void rejected(const std::string &source, const std::string &message) {
 int main() {
     equivalent("CONFIG(width, (4 < 5 ? 8 : 16));", "CONFIG(value=(4 < 5 ? 8 : 16), name=width);");
     equivalent("CONFIG(width, 2<3);", "CONFIG(name=width, value=2<3);");
+    equivalent("PARAMETER(N, 2);", "PARAMETER(value=2, name=N);");
+    equivalent("STRUCT(Tag) { bool flag; };", "STRUCT(name=Tag) { bool flag; };");
+    equivalent("ENUM(State) { Idle, Busy };", "ENUM(name=State) { Idle, Busy };");
+    equivalent("WIRE(w, Word) {}", "WIRE(type=Word, name=w) {}");
+    equivalent("QUERY(status, Word);", "QUERY(type=Word, name=status);");
+    equivalent("PIPELINE(p, 2, IREG(x, Word), OREG(y, Word)) { y=x; }",
+               "PIPELINE(latency=2, name=p, IREG(x, Word), OREG(y, Word)) { y=x; }");
+    equivalent("IREG(x, Word, 2);", "IREG(type=Word, ports=2, name=x);");
+    equivalent("OREG(y, Word);", "OREG(type=Word, name=y);");
+    equivalent("IVALID(v, 2);", "IVALID(ports=2, name=v);");
+    equivalent("OVALID(v);", "OVALID(name=v);");
     equivalent("ALIAS(M, uint32_t, [2,clog2(9)]);", "ALIAS(type=uint32_t, dims=[2,clog2(9)], name=M);");
     equivalent("REGISTER(r, uint32_t, 2, [4]);", "REGISTER(name=r, dims=[4], type=uint32_t, ports=2);");
     equivalent("REQUEST(send, true, [2,3], ARG(uint32_t) x, RESP(bool) y);",
@@ -40,6 +51,8 @@ int main() {
     equivalent("SERVICE(s, true, [], -1, (1 < 2 && 3 >= 2), ARG(uint32_t) x) {}",
                "SERVICE(name=s, priority=-1, ready=(1 < 2 && 3 >= 2), dims=[], handshake=true, ARG(uint32_t) x) {}");
     equivalent("ROM(r, 32, 8, 2, \"a=b.hex\");", "ROM(init=\"a=b.hex\", size=8, name=r, read_ports=2, data_width=32);");
+    equivalent("SET(t, Tag, 2, 3, mru, KeyHash(uint8_t, key.id), 2, 1);",
+               "SET(key=Tag, name=t, sets=3, ways=2, policy=mru, read_ports=2, write_ports=1, hash=KeyHash(uint8_t, key.id));");
     equivalent("MAP(t, Word, Word, ways=2, sets=3, KeyHash(uint32_t, key >> 1));",
                "MAP(name=t, value=Word, key=Word, sets=3, ways=2, hash=KeyHash(uint32_t, key >> 1));");
     equivalent("SYNCMAP(t, Word, Word, 2, 3, lru, KeyHash(uint32_t, key), write_first, 1, 2);",
@@ -115,7 +128,15 @@ int main() {
     rejected("CHILD_INSTANCE(N, n, PARAM(ROW)=COORD(0)+1);", "without trailing expressions");
     rejected("CHILD_INSTANCE(N, n, PARAM(ROW)=COORD(0,1));", "exactly one dimension expression");
     rejected("SERVICE(s, ARG(uint32_t) x, ready=true) {}", "attributes must precede");
-    rejected("HELPER(1) {}", "too many positional");
+    for (const auto &macro : {"HELPER", "INTERFACE", "TICK_IMPL", "GLOBAL", "SIMULATION"}) {
+        check(parse(std::string(macro) + "() {}").args.empty(), "unexpected arguments");
+        rejected(std::string(macro) + "(1) {}", "too many positional");
+    }
+    rejected("QUERY(result, Word, dims=[1]);", "unknown attribute");
+    rejected("PIPELINE(p, IREG(x, Word), OREG(y, Word)) {}", "requires parameter 'latency'");
+    rejected("OREG(y, Word, ports=1);", "unknown attribute");
+    rejected("IVALID(v, dims=[]);", "unknown attribute");
+    rejected("PRIORITYMAP(q, Word, Word, 3, KeyHash(int, key), KeyHash(int, key));", "duplicate KeyHash");
     rejected("REGISTER(r,);", "empty argument");
 }
 '''

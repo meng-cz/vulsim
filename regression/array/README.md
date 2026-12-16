@@ -46,7 +46,7 @@ Main 的同一套测试同时用于 C++ 仿真与 RTL/Verilator 仿真：
 生成器的参数绑定、结构变化与错误诊断专项测试另见
 `regression/generator_array_instances.py`。
 
-运行全部回归：`./regression.sh`。
+运行 `./regression.sh full` 可执行本项目的完整仿真。默认的 `lite` 只使用本工程检查阵列和跟踪代码的生成。
 
 单独运行本项目：
 
