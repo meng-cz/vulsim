@@ -1,3 +1,7 @@
 [submodule "rtlzz"]
 	path = rtlzz
 	url = https://github.com/meng-cz/RTLzz.git
+[submodule "fase-rv64"]
+	path = fase-rv64
+	url = https://github.com/meng-cz/fase-rv64.git
+	branch = vul
