@@ -110,6 +110,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
         emitPorts(child.requests, false);
         emitPorts(child.services, true);
         for (const auto &[queryname, query] : child.queries) {
+            if (!ctx.emitsQuery(query)) continue;
             const string signal = queryPort(childQuerySignalBase(name, queryname));
             uint32_t width = 0; vector<FlatField> fields;
             flatten_type_signature(query.ret_type, ctx.local_bundlelib, "value", width, fields);
@@ -300,6 +301,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
         if (query_iter == target_child.queries.end()) {
             throw VulException("Query " + group.front().query_name + " not found in child " + target_child.module_name);
         }
+        if (!ctx.emitsQuery(query_iter->second)) continue;
         if (!(group.front().ret_type == query_iter->second.ret_type)) {
             throw VulException("USE_CHILD_QUERY return type mismatch for alias " + alias_name);
         }

@@ -168,4 +168,8 @@ QUERY(snapshot, OffsetRelayWord) {
 
 QUERY 为输出 `<port>__query__`。结构体字段按声明顺序从低位向高位打包。事务数组用展开后的非打包数组维度表示，索引与 VULC++ 展平规则一致。辅助 SystemVerilog 模块名应在整个综合工程中唯一。
 
-普通 RTL 后端和 `--circt` 均直接例化包中模块。工具递归发现 RTL 入口所在目录下的 `.sv`、`.svh` 和 `.vh`，并复制到 `components/<模块名>/`。输出根目录的 `components.f` 先按包内路径排序列出辅助 `.sv`，再列出入口源码，并提供包根目录的包含路径。Verilator 脚本自动读取此文件。对 `--release` 生成的目录，可从输出根目录将此文件加入综合工具的源码清单，并加入工程生成的其他 RTL。
+普通 RTL 后端和 `--circt` 均直接例化包中模块。工具递归发现 RTL 入口所在目录下的 `.sv`、`.svh` 和 `.vh`，并复制到 `components/<模块名>/`。
+
+普通模式在输出根目录生成 `components.f`，供 Verilator 脚本自动读取。文件中用 `+incdir+` 指定包根目录，先按包内路径排序列出辅助 `.sv`，再列出入口源码。
+
+`--release` 模式只保留 RTL 源码和头文件，将同样的包含路径和源码顺序打印到终端。运行综合工具时，从输出根目录按打印顺序加入预制件源码，再加入其余工程 RTL。例如，`OffsetRelay` 需要将 `components/OffsetRelay` 加入包含路径，编译 `components/OffsetRelay/rtl/OffsetRelay.sv`。

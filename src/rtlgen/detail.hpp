@@ -24,18 +24,25 @@ struct RTLGenContext {
     const VulStaticConfigLib &local_configlib;
     const VulStaticBundleLib &local_bundlelib;
     const vector<string> &global_helper_codes;
+    const bool release;
     apiinline::RegisterAPIUsageMap register_api_usage;
 
     RTLGenContext(
         const VulStaticModuleInstance &module,
         const VulStaticConfigLib &local_configlib,
         const VulStaticBundleLib &local_bundlelib,
-        const vector<string> &global_helper_codes
+        const vector<string> &global_helper_codes,
+        bool release
     )
         : module(module),
           local_configlib(local_configlib),
           local_bundlelib(local_bundlelib),
-          global_helper_codes(global_helper_codes) {}
+          global_helper_codes(global_helper_codes),
+          release(release) {}
+
+    bool emitsQuery(const VulStaticQuery &query) const {
+        return !release || !query.debug;
+    }
 
     vector<string> hls_header; // 文件开头的常量和结构体声明
     VulDebugLocs hls_header_debug;
@@ -75,6 +82,6 @@ void _procSchedulers(RTLGenContext &ctx);
 void _procLinkedLists(RTLGenContext &ctx);
 void _procMaps(RTLGenContext &ctx);
 void _procQueues(RTLGenContext &ctx);
-void _procBRAMAndROM(RTLGenContext &ctx);
+void _procBRAMAndROM(RTLGenContext &ctx, const string &project_dir);
 
 } // namespace rtlgen::detail

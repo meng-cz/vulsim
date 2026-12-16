@@ -427,6 +427,7 @@ void _procQueries(RTLGenContext &ctx) {
     for (const auto &entry : ctx.module.queries) {
         const string &query_name = entry.first;
         const auto &query = entry.second;
+        if (!ctx.emitsQuery(query)) continue;
 
         auto iter = ctx.module.query_logic_blocks.find(query_name);
         if (iter == ctx.module.query_logic_blocks.end()) {

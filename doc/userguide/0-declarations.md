@@ -21,7 +21,7 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 | `WIRE` | `name, type` |
 | `REQUEST` | `name, handshake=false, dims=[]`，末尾业务参数序列 |
 | `SERVICE` | `name, handshake=false, dims=[], priority=0, ready=statement`，末尾业务参数序列 |
-| `QUERY` | `name, type` |
+| `QUERY` | `name, type, debug=false` |
 | `CHILD_INSTANCE` | `module, name, dims=[]`，末尾参数覆盖和坐标绑定 |
 | `USE_CHILD_SERVICE` | `instance, service, alias, dims`，末尾业务参数序列；dims 可省略以推断通配形状 |
 | `USE_CHILD_QUERY` | `instance, query, alias, type, dims`；dims 可省略以推断返回值的通配形状 |
@@ -55,6 +55,7 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 - 维度必须写成 `dims=[N0,N1,...]`。显式空列表 `[]` 表示标量；数组维度必须是正整数常量表达式。省略普通声明的 dims 表示标量；省略子接口引出的 dims 则按通配实例推断。
 - 事务业务参数使用 `ARG(T) x`、`RESP(T) y`，位于所有属性之后，按源码顺序形成调用签名。可以不提供任何业务参数。
 - `handshake` 接受 `true/false` 或 `1/0`。SERVICE 的 `ready=条件` 隐含握手；与显式 `handshake=false` 冲突。握手 SERVICE 实现必须有 ready 条件，前置声明不能有 ready。
+- `QUERY` 的 `debug` 接受 `true/false` 或 `1/0`。设为 `true` 时，`vulrtlgen --release` 省略该查询的输出端口和实现。C++ 仿真和普通 RTL 生成保留该查询。
 - 子模块参数统一使用 `PARAM(name)=value`：普通值为常量表达式，坐标绑定使用 `PARAM(name)=COORD(dim)`。每个参数只允许赋值一次。
 - [PRIORITYQUEUE / PRIORITYMAP](13-priorityqueue.md) 按无符号排序键取最大或最小项。排序键默认使用完整的整数键或 `KeyHash` 结果，`priority_bits` 可指定参与比较的低位数。同级按入队顺序取出。
 - [IDPOOL](14-idpool.md) 分配和归还 `[0, size)` 内的编号。支持 `lowest`、`round_robin` 两种策略及 `free_first`、`alloc_first` 两种复用时序。

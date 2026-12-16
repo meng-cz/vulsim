@@ -15,6 +15,7 @@ def generate(tool, out, *args, error=None):
             raise AssertionError(f"{tool}: expected {error!r}\n{result.stdout[-4000:]}")
     elif result.returncode:
         raise RuntimeError(f"{tool} {args}: exit {result.returncode}\n{result.stdout[-4000:]}")
+    return result.stdout
 
 
 def check_headers(base):
@@ -66,10 +67,16 @@ with tempfile.TemporaryDirectory(prefix="vul-smoke-") as tmp:
         raise AssertionError("incomplete DMA simulation")
 
     release = base / "release"
-    generate("vulrtlgen", release, "-t", "example/component_relay/Top.vul",
-             "--component-lib", "example-component", "--release")
+    log = generate("vulrtlgen", release, "-t", "example/component_relay/Top.vul",
+                   "--component-lib", "example-component", "--release")
     relay = "components/OffsetRelay/rtl/OffsetRelay.sv"
-    if (not (release / relay).is_file() or relay not in (release / "components.f").read_text()
+    if (not (release / relay).is_file() or relay not in log or "+incdir+components/OffsetRelay" not in log
             or "OffsetRelay" not in (release / "top.sv").read_text()):
         raise AssertionError("missing component in the released RTL")
+    sources = [p for p in release.rglob("*") if p.is_file()]
+    for file in sources:
+        if file.suffix not in (".sv", ".svh", ".vh"):
+            raise AssertionError(f"unexpected release file {file}")
+    subprocess.run(["verilator", "--lint-only", "--top-module", "Top_top", "+incdir+components/OffsetRelay",
+                    *(file for file in sources if file.suffix == ".sv")], cwd=release, check=True)
     print("Smoke generation passed: headers, versions, array traces, DMA scheduling and component release")

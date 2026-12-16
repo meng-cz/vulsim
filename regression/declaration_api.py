@@ -38,6 +38,7 @@ int main() {
     equivalent("ENUM(State) { Idle, Busy };", "ENUM(name=State) { Idle, Busy };");
     equivalent("WIRE(w, Word) {}", "WIRE(type=Word, name=w) {}");
     equivalent("QUERY(status, Word);", "QUERY(type=Word, name=status);");
+    equivalent("QUERY(status, Word, true);", "QUERY(debug=true, type=Word, name=status);");
     equivalent("PIPELINE(p, 2, IREG(x, Word), OREG(y, Word)) { y=x; }",
                "PIPELINE(latency=2, name=p, IREG(x, Word), OREG(y, Word)) { y=x; }");
     equivalent("IREG(x, Word, 2);", "IREG(type=Word, ports=2, name=x);");
@@ -159,6 +160,7 @@ REQUEST(ping);
 REQUEST(plain, false, RESP(Word) value);
 SERVICE(receive, ARG(Word) value) { count.setnext(value); }
 QUERY(status, Word) { return count.get(); }
+QUERY(snapshot, Word, debug=true) { return count.get(); }
 CHILD_INSTANCE(Node, node);
 USE_CHILD_SERVICE(node, receive, child_receive, ARG(Word) value);
 USE_CHILD_QUERY(node, status, child_status, Word);

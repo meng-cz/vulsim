@@ -251,6 +251,7 @@ struct VulTempServ : public VulTempReqServBase {
 
 struct VulTempQuery {
     bool is_declaration = false;
+    std::optional<bool> debug;
     VulDebugLoc source_loc;
     string name;
     string ret_type;
@@ -524,6 +525,7 @@ VulStaticReqServ staticalizeReqServ(const VulTempReqServBase &item, const VulSta
 struct VulStaticQuery {
     ReqServName name;
     VulStaticTypeSignature ret_type;
+    bool debug = false;
 };
 
 struct VulStaticRegister {

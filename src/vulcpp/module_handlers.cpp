@@ -340,12 +340,10 @@ class VCPPModuleQUERY : public VCPPModuleHandler {
 public:
     virtual string name() const { return "QUERY"; }
     virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
-        if (entry.args.size() != 2) {
-            throw VulException("QUERY requires exactly 2 arguments at " + context.getOriginalPosition(entry.pos));
-        }
         VulTempQuery query;
         query.name = entry.args[0];
         query.ret_type = entry.args[1];
+        if (entry.args.size() == 3) query.debug = parseBoolAttribute("debug", entry.args[2]);
         query.is_declaration = !entry.has_body;
         query.source_loc = context.toDebugLoc(entry.pos);
         context.declareLogicName(query.name, "QUERY", query.is_declaration, entry);

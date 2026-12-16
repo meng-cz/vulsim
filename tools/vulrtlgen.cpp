@@ -433,7 +433,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
         .help("maximum concurrent module processes (default: 1)")
         .default_value(std::string("1"));
     parser.add_argument("-r", "--release")
-        .help("emit RTL without intermediate C++ or debug files")
+        .help("emit only hardware RTL, embedding ROM data and omitting debug QUERY ports and logic")
         .default_value(false)
         .implicit_value(true);
     parser.add_argument("--circt")
@@ -521,7 +521,12 @@ static int runVulRTLGen(int argc, char * argv[]) {
             for (const auto &file : package->rtl->sources)
                 file_list.push_back("\"" + (package->outputPath() / file).generic_string() + "\"");
         }
-        writeLinesToFile(file_list, (out_path / "components.f").string());
+        if (release) {
+            std::cout << "[vulrtlgen] Component compilation order and include paths relative to the output directory:\n";
+            for (const auto &line : file_list) std::cout << line << '\n';
+        } else {
+            writeLinesToFile(file_list, (out_path / "components.f").string());
+        }
     }
 
     std::map<string, vector<ArrayRTLVariant>> array_variants;
@@ -540,7 +545,8 @@ static int runVulRTLGen(int argc, char * argv[]) {
             *mod_instance,
             project.global_configlib,
             project.global_bundlelib,
-            project.global_helper_codes
+            project.global_helper_codes,
+            release, proj_dir
         );
         string implementation = mod_instance->rtlConcreteClassName();
         bool duplicate_implementation = false;
@@ -673,13 +679,17 @@ static int runVulRTLGen(int argc, char * argv[]) {
         if (!std::filesystem::exists(lib_path) || !std::filesystem::is_directory(lib_path)) {
             throw VulException("Library directory does not exist: " + lib_dir);
         }
-        for (const auto &filename : VulRTLLibFiles) {
+        auto copy_library_file = [&](std::string_view filename) {
             std::filesystem::path src_file = lib_path / filename;
             if (!std::filesystem::exists(src_file) || !std::filesystem::is_regular_file(src_file)) {
                 throw VulException("Runtime library file does not exist: " + src_file.string());
             }
             std::filesystem::path dst_file = out_path / filename;
             std::filesystem::copy_file(src_file, dst_file);
+        };
+        for (auto file : VulRTLLibFiles) copy_library_file(file);
+        if (!release) {
+            for (auto file : VulRTLDriverHeaders) copy_library_file(file);
         }
     }
 

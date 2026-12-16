@@ -122,6 +122,8 @@ ROM(inst_rom, 32, 1024, read_ports=1, init=data/program.hex);
 - `ROM(...)` 宏内部会把 `init_path` 字符串化，因此参数写路径标记即可，不要再额外加双引号。
 - 默认按十六进制文本格式加载（等价于 `$readmemh` 风格）。
 
+普通 RTL 生成会复制初始化文件，由 `VulROM` 使用 `$readmemh` 加载。`vulrtlgen --release` 在生成时读取文件，将数据写入 SystemVerilog 常量数组，未指定的地址填零。发布目录无需携带初始化文件。修改初值后需重新生成发布版 RTL。
+
 初始化文件规则（ROM）：
 - 支持空白分隔的 token，支持空行。
 - 支持注释：`//` 与 `#`。

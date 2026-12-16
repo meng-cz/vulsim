@@ -76,11 +76,12 @@ def test_generation(work, archive):
         assert EXPECTED_RELAY in run("bash", circt / "run.sh")
 
     release = work / "release"
-    run(ROOT / "build/vulrtlgen", "-t", RELAY_MAIN.with_name("Top.vul"),
-        "--release", "--component", archive, "-o", release)
+    log = run(ROOT / "build/vulrtlgen", "-t", RELAY_MAIN.with_name("Top.vul"),
+              "--release", "--component", archive, "-o", release)
     assert (release / "components/OffsetRelay/rtl/OffsetRelay.sv").is_file()
     assert (release / "components/OffsetRelay/rtl/offset_relay_math.svh").is_file()
-    assert "components/OffsetRelay/rtl/OffsetRelay.sv" in (release / "components.f").read_text()
+    assert "components/OffsetRelay/rtl/OffsetRelay.sv" in log
+    assert not (release / "components.f").exists()
     assert not list(release.rglob("*adder*"))
 
     sim_only = work / "sim-only"

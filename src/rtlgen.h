@@ -71,7 +71,9 @@ RTLGenResult genModuleRTL(
     const VulStaticModuleInstance &module,
     const VulStaticConfigLib &configlib,
     const VulStaticBundleLib &bundlelib,
-    const vector<string> &global_helper_codes
+    const vector<string> &global_helper_codes,
+    bool release = false,
+    const string &project_dir = "."
 );
 
 LogicRTLResult appendLogicRTL(

@@ -444,7 +444,7 @@ SERVICE(recv, handshake=1, ready=q.deqvalid(), ARG(uint8_t) data) {
 
 ## 3.6 QUERY 与周期行为
 
-### QUERY(name, type) { ... }
+### QUERY(name, type, debug=false) { ... }
 
 定义只读查询接口：
 
@@ -467,6 +467,28 @@ QUERY(status, Status) {
 QUERY 始终是普通无参函数，不接受 `dims` 或调用模板坐标。返回数组时，通过 ALIAS 定义数组返回类型。
 
 `QUERY` 不参与 `CONNECT` 连接，没有 `ARG/RESP` 参数，代表当前周期稳定状态下的一次无副作用观测。`QUERY` 中只应读取本模块状态、组合线网、内置组件 query 或已引入的子实例 query。
+
+#### 仅用于调试的查询
+
+若只在仿真和调试时需要观测内部状态，可在接口声明中写 `debug=true`。例如，下面的模块对外提供就绪信号，调试时还可以读取完整计数值。
+
+```cpp
+INTERFACE() {
+    QUERY(ready, bool);
+    QUERY(cycle_count, uint32_t, debug=true);
+}
+
+REGISTER(cycle, uint32_t);
+TICK_IMPL() { cycle.setnext(cycle.get() + 1U); }
+QUERY(ready, bool) { return cycle.get() >= 4U; }
+QUERY(cycle_count, uint32_t) { return cycle.get(); }
+```
+
+`vulsimgen` 和普通的 `vulrtlgen` 都保留这两个查询。`vulrtlgen -r`（`--release`）只生成 `ready` 查询，省略 `cycle_count` 的端口和查询逻辑。两种 RTL 后端的行为相同。
+
+`debug` 默认为 `false`。前置声明和实现可以只在一处指定，若两处都写，取值必须一致。没有前置声明时，可直接写 `QUERY(cycle_count, uint32_t, debug=true) { ... }`。
+
+若父模块通过 `USE_CHILD_QUERY` 引出调试查询，发布模式也会省略对应的连线和别名。调用该别名的父模块查询也应标记为 `debug=true`。发布时保留的逻辑不能依赖调试查询。
 
 ### TICK_IMPL() { ... }
 

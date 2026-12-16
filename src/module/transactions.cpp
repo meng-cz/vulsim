@@ -106,6 +106,7 @@ static VulStaticQuery staticalizeQuery(const VulTempQuery &item, const VulStatic
     VulStaticQuery query;
     query.name = item.name;
     query.ret_type = parseTypeSignature(item.ret_type, config_lib);
+    query.debug = item.debug.value_or(false);
     return query;
 }
 
@@ -204,7 +205,7 @@ void staticalizeTransactions(InstantiationContext &ctx) {
 
     // A QUERY declaration fixes the return type; only its implementation
     // owns a logic block. This also applies to forward declarations outside INTERFACE.
-    struct QueryDeclaration { VulStaticQuery signature; VulDebugLoc location; };
+    struct QueryDeclaration { VulStaticQuery signature; const VulTempQuery &source; };
     unordered_map<string, QueryDeclaration> query_declarations;
     std::unordered_set<string> query_implementations;
     for (const auto &query : temp.queries) {
@@ -212,12 +213,18 @@ void staticalizeTransactions(InstantiationContext &ctx) {
                                  query.source_loc.file + ":" + std::to_string(query.source_loc.line)};
         auto signature = staticalizeQuery(query, local_config_lib);
         if (query.is_declaration && !temp.is_opaque_rtl) {
-            query_declarations.emplace(query.name, QueryDeclaration{signature, query.source_loc});
+            query_declarations.emplace(query.name, QueryDeclaration{signature, query});
             continue;
         }
         auto declaration = query_declarations.find(query.name);
-        if (declaration != query_declarations.end() && declaration->second.signature.ret_type != signature.ret_type)
-            throw VulException("QUERY implementation for '" + query.name + "' does not match its forward declaration: return type differs");
+        if (declaration != query_declarations.end()) {
+            const auto &decl = declaration->second;
+            if (decl.signature.ret_type != signature.ret_type)
+                throw VulException("QUERY implementation for '" + query.name + "' does not match its forward declaration: return type differs");
+            if (decl.source.debug && query.debug && decl.source.debug != query.debug)
+                throw VulException("QUERY implementation for '" + query.name + "' does not match its forward declaration: debug differs");
+            signature.debug = query.debug.value_or(decl.signature.debug);
+        }
         query_implementations.insert(query.name);
         instance.queries[query.name] = signature;
         VulLogicBlock lb;
@@ -231,7 +238,7 @@ void staticalizeTransactions(InstantiationContext &ctx) {
     for (const auto &[name, declaration] : query_declarations) {
         if (!query_implementations.contains(name))
             throw VulException("QUERY forward declaration for '" + name + "' has no matching implementation at " +
-                               declaration.location.file + ":" + std::to_string(declaration.location.line));
+                               declaration.source.source_loc.file + ":" + std::to_string(declaration.source.source_loc.line));
     }
 
 }

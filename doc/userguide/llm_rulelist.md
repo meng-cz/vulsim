@@ -321,6 +321,7 @@ SIMULATION() {
 ## QUERY 声明和通配规则
 
 - 有 INTERFACE 时，所有 QUERY 必须先声明在 INTERFACE 内，并在默认实现或所选 VERSION 中提供同名、同返回类型的实现。QUERY 不接受 dims、ARG/RESP 或模板坐标。
+- `QUERY(name, T, debug=true)` 只在 `vulrtlgen --release` 时省略。普通查询和功能逻辑不能依赖调试查询或它的子实例别名。
 - `USE_CHILD_QUERY(instance, query, alias, T, dims=[...])` 的 T 是子 QUERY 的元素返回类型。无通配保持 T；多个通配依次在 T 外层嵌套 std::array。dims 省略时从通配形状推断，显式指定时必须逐维相同。
 - 使用 `auto values=alias(); values[i][j]` 访问通配 QUERY 快照；禁止旧的 `alias<...>()` 写法。子返回类型已有的数组维度在更内层保留，每次调用返回独立值副本。
 

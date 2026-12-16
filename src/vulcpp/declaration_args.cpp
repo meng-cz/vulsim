@@ -47,7 +47,7 @@ const std::map<string, Spec> specs = {
     {"WIRE", {{"name", "type"}, 2, {"name", "type"}}},
     {"REQUEST", {{"name", "handshake", "dims"}, 1, {"name"}, true}},
     {"SERVICE", {{"name", "handshake", "dims", "priority", "ready"}, 1, {"name"}, true}},
-    {"QUERY", {{"name", "type"}, 2, {"name", "type"}}},
+    {"QUERY", {{"name", "type", "debug"}, 3, {"name", "type"}}},
     {"CHILD_INSTANCE", {{"module", "name", "dims"}, 2, {"module", "name"}, false, true}},
     {"USE_CHILD_SERVICE", {{"instance", "service", "alias", "dims"}, 3, {"instance", "service", "alias"}, true}},
     {"USE_CHILD_QUERY", {{"instance", "query", "alias", "type", "dims"}, 4, {"instance", "query", "alias", "type"}}},

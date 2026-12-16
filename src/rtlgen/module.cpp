@@ -110,7 +110,9 @@ RTLGenResult genModuleRTL(
     const VulStaticModuleInstance &original,
     const VulStaticConfigLib &configlib,
     const VulStaticBundleLib &bundlelib,
-    const vector<string> &global_helper_codes
+    const vector<string> &global_helper_codes,
+    bool release,
+    const string &project_dir
 ) {
     const auto module = concreteGenerationView(original);
     VulStaticConfigLib local_configlib = configlib;
@@ -136,7 +138,7 @@ RTLGenResult genModuleRTL(
         }
     }
 
-    RTLGenContext ctx(module, local_configlib, local_bundlelib, global_helper_codes);
+    RTLGenContext ctx(module, local_configlib, local_bundlelib, global_helper_codes, release);
 
     _procConstAndBundle(ctx);
     _procWires(ctx);
@@ -148,7 +150,7 @@ RTLGenResult genModuleRTL(
     _procLinkedLists(ctx);
     _procMaps(ctx);
     _procQueues(ctx);
-    _procBRAMAndROM(ctx);
+    _procBRAMAndROM(ctx, project_dir);
     vector<string> usage_lines = ctx.hls_blocks;
     usage_lines.insert(usage_lines.end(), ctx.hls_body.begin(), ctx.hls_body.end());
     usage_lines.insert(usage_lines.end(), ctx.hls_final.begin(), ctx.hls_final.end());

@@ -98,7 +98,7 @@ inline constexpr int64_t clog2(int64_t value) {
 #define VUL_IDE_SERVICE_1(name, handshake, ...) VUL_IDE_SERVICE_0(name, __VA_ARGS__)
 #define SERVICE(name, ...) \
     VUL_IDE_CAT(VUL_IDE_SERVICE_, VUL_IDE_IS_HS(VUL_IDE_FIRST(__VA_ARGS__)))(name __VA_OPT__(,) __VA_ARGS__)
-#define QUERY(name, type) type name()
+#define QUERY(name, type, ...) type name()
 #define TICK_IMPL() void tick()
 
 // Child aliases are supplied with their declared business signature for editor

@@ -15,10 +15,54 @@
 #include "detail.hpp"
 #include "common.hpp"
 #include "apiinline/utils.hpp"
+#include "cppparse.hpp"
+#include "resource_utils.hpp"
+#include <charconv>
+#include <sstream>
 
 namespace rtlgen {
 namespace detail {
-void _procBRAMAndROM(RTLGenContext &ctx) {
+
+// Preserve sparse @address directives and the low bits of arbitrarily wide words.
+// Only validated hex digits are interpolated into the SystemVerilog initializer.
+static void emitROMData(vector<string> &rtl, const VulStaticDigitalROM &rom, const string &project_dir,
+                        const string &parameter) {
+    const auto path = vulresource::findShallowestProjectResource(project_dir, rom.init_path);
+    const auto input = cppparse::stripComments(cppparse::readFileLines(path.string()));
+    std::map<uint64_t, string> words;
+    uint64_t address = 0;
+    for (const auto &line : input.lines) {
+        std::istringstream tokens(line.substr(0, line.find('#')));
+        for (string token; tokens >> token;) {
+            const bool jump = token.front() == '@';
+            if (jump) token.erase(0, 1);
+            if (token.starts_with("0x") || token.starts_with("0X")) token.erase(0, 2);
+            std::erase(token, '_');
+            if (jump) {
+                const char *end = token.data() + token.size();
+                const auto parsed = std::from_chars(token.data(), end, address, 16);
+                if (parsed.ec != std::errc{} || parsed.ptr != end)
+                    throw VulException("Invalid ROM address in " + path.string() + ": @" + token);
+            }
+            if (address >= static_cast<uint64_t>(rom.addr_size))
+                throw VulException("ROM address out of range in " + path.string() + ": " + std::to_string(address));
+            if (jump) continue;
+            if (token.empty() || token.find_first_not_of("0123456789abcdefABCDEFxXzZ") != string::npos)
+                throw VulException("Invalid ROM data in " + path.string() + ": " + token);
+            words[address++] = std::move(token);
+        }
+    }
+    // Size the pattern before binding it to a parameterized child port.
+    rtl.push_back("localparam logic [" + std::to_string(rom.data_width - 1) + ":0] " + parameter +
+                  " [0:(1 << " + std::to_string(rom.addr_width) + ")-1] = '{\n");
+    for (const auto &[index, value] : words) {
+        rtl.push_back("    " + std::to_string(index) + ": " + std::to_string(rom.data_width) +
+                      "'(" + std::to_string(value.size() * 4) + "'h" + value + "),\n");
+    }
+    rtl.push_back("    default: '0};\n");
+}
+
+void _procBRAMAndROM(RTLGenContext &ctx, const string &project_dir) {
     auto escape_verilog_string = [](const string &s) -> string {
         string out;
         out.reserve(s.size());
@@ -210,8 +254,6 @@ void _procBRAMAndROM(RTLGenContext &ctx) {
             throw VulException("ROM read_ports must be positive");
         }
 
-        ctx.resource_files.push_back(rom.init_path);
-
         const uint32_t data_width = static_cast<uint32_t>(rom.data_width);
         const uint32_t addr_width = static_cast<uint32_t>(rom.addr_width);
         const uint32_t read_ports = static_cast<uint32_t>(rom.read_ports);
@@ -222,7 +264,6 @@ void _procBRAMAndROM(RTLGenContext &ctx) {
         const string addr_width_str = std::to_string(addr_width);
         const string addr_width_m1_str = std::to_string(addr_width - 1);
         const string read_ports_str = std::to_string(read_ports);
-        const string init_path_escaped = escape_verilog_string(rom.init_path);
 
         const string proxy_class_name = "__ROMProxy__" + rom_name;
         const string port_s1_readreq = "rom_" + rom_name + "__s1_readreq";
@@ -259,7 +300,14 @@ void _procBRAMAndROM(RTLGenContext &ctx) {
         ctx.rtl_inst.push_back("  .DataWidth(" + data_width_str + "),\n");
         ctx.rtl_inst.push_back("  .AddrWidth(" + addr_width_str + "),\n");
         ctx.rtl_inst.push_back("  .ReadPorts(" + read_ports_str + "),\n");
-        ctx.rtl_inst.push_back("  .ReadMemHPath(\"" + init_path_escaped + "\")\n");
+        if (ctx.release) {
+            const string parameter = "rom_" + rom_name + "__init";
+            emitROMData(ctx.rtl_decl, rom, project_dir, parameter);
+            ctx.rtl_inst.push_back("  .InitData(" + parameter + ")\n");
+        } else {
+            ctx.resource_files.push_back(rom.init_path);
+            ctx.rtl_inst.push_back("  .ReadMemHPath(\"" + escape_verilog_string(rom.init_path) + "\")\n");
+        }
         ctx.rtl_inst.push_back(") " + rom_name + "__inst (\n");
         ctx.rtl_inst.push_back("  .clk(clk),\n");
         ctx.rtl_inst.push_back("  .rstn(rstn),\n");
