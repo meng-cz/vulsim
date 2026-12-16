@@ -18,6 +18,7 @@
 #include "errormsg.hpp"
 
 #include <deque>
+#include <set>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -143,13 +144,6 @@ bool samePortShapeIgnoringArray(
     return true;
 }
 
-bool hasWildcard(const std::vector<VulConnIndexExpr> &indices) {
-    for (const auto &idx : indices) {
-        if (idx.kind == VulConnIndexKind::Wildcard) return true;
-    }
-    return false;
-}
-
 bool compatibleConnection(
     const VulStaticReqServ &src,
     const VulStaticReqServ &dst,
@@ -184,33 +178,6 @@ std::string endpointText(const std::string &instance_name, const std::string &po
     return instance_name + "." + port_name;
 }
 
-const VulStaticModuleInstance *findChildModule(
-    const VulStaticModuleInstance &module,
-    const std::string &child_name
-) {
-    for (const auto &child : module.children) {
-        if (!child || child->instance_path.empty()) continue;
-        if (child->instance_path.back() == child_name) return child.get();
-    }
-    return nullptr;
-}
-
-const VulStaticModuleInstance &requireChildModule(
-    const VulStaticModuleInstance &module,
-    const std::string &child_name,
-    const std::string &context
-) {
-    auto inst_it = module.instances.find(child_name);
-    if (inst_it == module.instances.end()) {
-        throw VulException(context + ": child instance '" + child_name + "' does not exist");
-    }
-    const VulStaticModuleInstance *child = findChildModule(module, child_name);
-    if (child == nullptr) {
-        throw VulException(context + ": parsed child module for instance '" + child_name + "' does not exist");
-    }
-    return *child;
-}
-
 const VulStaticReqServ &requirePort(
     const std::unordered_map<ReqServName, VulStaticReqServ> &ports,
     const std::string &name,
@@ -228,14 +195,14 @@ bool hasServiceImplementation(const VulStaticModuleInstance &module, const std::
     return module.serv_logic_blocks.find(service_name) != module.serv_logic_blocks.end();
 }
 
-void validateModuleConnections(const VulStaticModuleInstance &original) {
-    const auto module = concreteGenerationView(original);
+void validateModuleConnections(const VulStaticModuleInstance &module) {
+    const ConcreteChildIndex children(module);
     const std::string scope = "in module " + instanceLabel(module);
     VulErrorContextGuard guard("validating transaction connectivity " + scope);
 
     std::unordered_map<std::string, const VulStaticReqServ *> alias_services;
     for (const auto &use : module.child_service_uses) {
-        const auto &child = requireChildModule(module, use.instance_name, scope);
+        const auto &child = *children.at(use.instance_name);
         const auto &service = requirePort(child.services, use.service_name, "child service", scope);
         auto [first, inserted] = alias_services.emplace(use.alias_name, &service);
         if (!inserted && !first->second->match(service))
@@ -243,7 +210,7 @@ void validateModuleConnections(const VulStaticModuleInstance &original) {
                                " at " + child.concatInstancePath("::", true) + "." + use.service_name);
     }
     for (const auto &use : module.child_query_uses) {
-        const auto &child = requireChildModule(module, use.instance_name, scope);
+        const auto &child = *children.at(use.instance_name);
         auto query = child.queries.find(use.query_name);
         if (query == child.queries.end())
             throw VulException("Child QUERY not found: " + child.concatInstancePath("::", true) + "." + use.query_name);
@@ -256,7 +223,8 @@ void validateModuleConnections(const VulStaticModuleInstance &original) {
     std::unordered_map<std::string, const VulStaticReqServ *> source_ports;
     std::unordered_set<std::string> forwarded_services;
 
-    for (const auto &conn : module.req_connections) {
+    std::set<std::pair<string, string>> connected_requests;
+    for (const auto &conn : module.concrete_connections) {
         VulErrorContextGuard conn_guard("validating transaction connection " + conn.toString() + " " + scope);
 
         const VulStaticReqServ *src = nullptr;
@@ -270,7 +238,8 @@ void validateModuleConnections(const VulStaticModuleInstance &original) {
             forwarded_services.insert(conn.req_name);
         } else {
             const std::string req_base = conn.req_instance_base.empty() ? conn.req_instance : conn.req_instance_base;
-            const auto &child = requireChildModule(module, req_base, scope);
+            const auto &child = *children.at(req_base);
+            connected_requests.emplace(req_base, conn.req_name);
             src = &requirePort(child.requests, conn.req_name, "source child request", scope);
             source_key = endpointKey(req_base, conn.req_indices, conn.req_name) + "[" + std::to_string(conn.req_port_index) + "]";
         }
@@ -293,7 +262,7 @@ void validateModuleConnections(const VulStaticModuleInstance &original) {
             dst = (req_it != module.requests.end()) ? &req_it->second : &serv_it->second;
         } else {
             const std::string serv_base = conn.serv_instance_base.empty() ? conn.serv_instance : conn.serv_instance_base;
-            const auto &child = requireChildModule(module, serv_base, scope);
+            const auto &child = *children.at(serv_base);
             dst = &requirePort(child.services, conn.serv_name, "destination child service", scope);
         }
 
@@ -340,20 +309,10 @@ void validateModuleConnections(const VulStaticModuleInstance &original) {
         }
     }
 
-    for (const auto &[child_name, _] : module.instances) {
-        VulErrorContextGuard child_guard("validating child request ports for '" + child_name + "' " + scope);
-        const auto &child = requireChildModule(module, child_name, scope);
-        for (const auto &[req_name, _req] : child.requests) {
-            VulErrorContextGuard req_guard("validating child request port '" + child_name + "." + req_name + "' " + scope);
-            bool connected = false;
-            for (const auto &conn : module.req_connections) {
-                const std::string req_base = conn.req_instance_base.empty() ? conn.req_instance : conn.req_instance_base;
-                if (req_base == child_name && conn.req_name == req_name) {
-                    connected = true;
-                    break;
-                }
-            }
-            if (!connected) {
+    for (const auto &child : module.children) {
+        const auto &child_name = child->instance_path.back();
+        for (const auto &[req_name, _req] : child->requests) {
+            if (!connected_requests.contains({child_name, req_name})) {
                 throw VulException(
                     scope + ": child request port '" + child_name + "." + req_name +
                     "' is not connected"

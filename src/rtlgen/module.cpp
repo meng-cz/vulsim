@@ -14,7 +14,6 @@
 
 #include "detail.hpp"
 #include "common.hpp"
-#include "instance_graph.h"
 #include "apiinline/apiinline.hpp"
 #include "apiinline/request.hpp"
 #include "apiinline/utils.hpp"
@@ -108,14 +107,13 @@ static void replaceHLSResetInitAnchor(
 } // namespace
 
 RTLGenResult genModuleRTL(
-    const VulStaticModuleInstance &original,
+    const VulStaticModuleInstance &module,
     const VulStaticConfigLib &configlib,
     const VulStaticBundleLib &bundlelib,
     const vector<string> &global_helper_codes,
     bool release,
     const string &project_dir
 ) {
-    const auto module = concreteGenerationView(original);
     VulStaticConfigLib local_configlib = configlib;
     for (const auto &entry : module.local_parameters) {
         local_configlib[entry.first] = entry.second;

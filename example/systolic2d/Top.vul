@@ -5,6 +5,7 @@
 #include "header.uh"
 
 INTERFACE() {
+    QUERY(snapshot, MeshState);
     REQUEST(print, dims=[HEI], ARG(uint32_t) data);
     REQUEST(spill, ARG(uint32_t) data);
     SERVICE(output, dims=[HEI], ARG(uint32_t) data);
@@ -32,18 +33,19 @@ SERVICE(output, dims=[HEI], ARG(uint32_t) data) {
 
 CHILD_INSTANCE(DiagNode, mesh, dims=[HEI, WID]);
 
+USE_CHILD_QUERY(mesh[*][*], value, values, uint32_t);
 USE_CHILD_SERVICE(mesh[*][0], left_in, mesh_in, ARG(uint32_t) data);
 
 CONNECT_CR_CS(mesh[$][?], right_out, mesh[$+1][?+1], left_in);
 CONNECT_CR_S(mesh[*][WID-1], right_out, output);
 CONNECT_CR_R(mesh[HEI-1][0], right_out, spill);
 
+QUERY(snapshot, MeshState) { return values(); }
+
 TICK_IMPL() {
-    if (cycle == 0) {
-        mesh_in<0>(1);
-        mesh_in<1>(10);
-    }
-    if (cycle == 1) {
+    mesh_in<0>(cycle.get() + 1);
+    mesh_in<1>(cycle.get() + 10);
+    if (cycle != 0) {
         print<0>(captured0);
         print<1>(captured1);
     }

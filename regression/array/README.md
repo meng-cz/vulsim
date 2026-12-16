@@ -7,7 +7,7 @@
 ## 硬件结构与接口
 
 - Top 通过 `CHILD_INSTANCE(PE, mesh, dims=[SIZE,SIZE])` 创建 16 个独立 PE，
-  并将两个实例维度分别绑定到 ROW、COL 参数。
+  行列坐标只用于连线。16 个 PE 的参数相同，仿真共用一个 C++ 类，RTL 共用一个模块定义。
 - `left`、`up` 是各含 4 路的边界 SERVICE，参数为 `{uint8_t data; bool valid;}`。
   A 从左边界向右传播，B 从上边界向下传播；水平和垂直连接使用 `$`、`?`
   规则展开。末列、末行的输出连接到父模块边界服务。
@@ -56,3 +56,18 @@ build/array-sim/run.sh
 build/vulrtlgen -m regression/array/Main.utb -f -o build/array-rtl
 build/array-rtl/run.sh
 ```
+
+## 相邻节点与环绕连接
+
+[neighbors/Top.vul](neighbors/Top.vul) 将 12 个相同的 [Node](neighbors/Node.vul) 排成 3 行 4 列。顶行与底行、左列与右列分别相邻。每个节点同时支持 7 条出边，合计 84 条有向连接。
+
+| 请求 | 目标 | 检查内容 |
+| --- | --- | --- |
+| `east` | 右邻 | 接收方可拒绝。接受时写入发送方的标记并返回本地标记，拒绝时接收寄存器保持原值 |
+| `west`、`north`、`south` | 左邻、上邻、下邻 | 同一对节点可以在同拍沿相反方向发送不同数据 |
+| `northwest` | 左上邻居 | 两个坐标同时变化，包括跨越行列边界 |
+| `bend`、`forward` | 先向右，再向下 | 中间节点把输入与本地标记异或后继续调用，下邻的响应经中间节点加上本地标记后在同拍返回起点 |
+
+[测试台](neighbors/Main.utb) 按接收端坐标从上一拍的命令推算期望值。先让每个节点逐一尝试各发送方向，再让全阵列同时发送并交替接受和拒绝握手，最后随机改变各节点的请求组合。测试期间还会省略输入调用以重复上拍的流量，并在传输中复位。共运行 2,048 拍，含复位后的检查共比较 196,896 个字段。
+
+从仓库根目录运行 `python3 regression/generator_mesh.py` 可单独执行两种阵列的完整专项。默认同时验证 C++、原生 RTL 和 CIRCT RTL。

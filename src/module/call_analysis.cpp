@@ -17,37 +17,6 @@
 #include <cctype>
 #include <regex>
 
-void detectRequestCallInLogicBlocks(VulStaticModuleInstance &module_instance) {
-    vector<std::pair<string, LogicBlockCall>> valid_function_names;
-    for (const auto &req_entry : module_instance.requests) {
-        LogicBlockCall call;
-        call.instance = "";
-        call.port = req_entry.first;
-        valid_function_names.push_back({req_entry.first, call});
-    }
-    for (const auto &use : module_instance.child_service_uses) {
-        LogicBlockCall call;
-        call.instance = use.instance_name;
-        call.port = use.service_name;
-        valid_function_names.push_back({use.alias_name, call});
-    }
-    for (auto &serv_entry: module_instance.serv_logic_blocks) {
-        auto &serv_lb = serv_entry.second;
-        for (auto &func_entry : valid_function_names) {
-            if (cppparse::codeblockContainsFunctionCall(serv_lb.codelines, func_entry.first)) {
-                serv_lb.call_requests.push_back(func_entry.second);
-            }
-        }
-    }
-    for (auto &tb: module_instance.tick_blocks) {
-        for (auto &func_entry : valid_function_names) {
-            if (cppparse::codeblockContainsFunctionCall(tb.codelines, func_entry.first)) {
-                tb.call_requests.push_back(func_entry.second);
-            }
-        }
-    }
-}
-
 namespace vulmodule::detail {
 
 namespace {
@@ -97,9 +66,11 @@ string maskQuotedText(string text) {
 vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name) {
     text = maskQuotedText(std::move(text));
     vector<std::pair<size_t, string>> out;
-    const std::regex identifier("\\b" + name + "\\b");
-    for (std::sregex_iterator it(text.begin(), text.end(), identifier), end; it != end; ++it) {
-        size_t position = it->position() + it->length();
+    if (name.empty()) return out;
+    for (size_t start = text.find(name); start != string::npos; start = text.find(name, start + name.size())) {
+        size_t position = start + name.size();
+        if ((start && isIdentChar(text[start-1])) ||
+            (position < text.size() && isIdentChar(text[position]))) continue;
         position = text.find_first_not_of(" \t\r\n", position);
         if (position == string::npos) continue;
         string expression;
@@ -116,7 +87,7 @@ vector<std::pair<size_t, string>> transactionCallIndices(string text, const stri
             if (expression.empty()) expression = " ";
             position = text.find_first_not_of(" \t\r\n", position + 1);
         }
-        if (position < text.size() && text[position] == '(') out.push_back({it->position(), expression});
+        if (position < text.size() && text[position] == '(') out.push_back({start, expression});
     }
     return out;
 }
@@ -153,7 +124,7 @@ size_t statementEnd(const string &text, size_t position) {
 } // namespace
 
 string activeConstexprCode(string text, const VulStaticConfigLib &config) {
-    const std::regex pattern(R"(\bif\s+constexpr\s*\()");
+    static const std::regex pattern(R"(\bif\s+constexpr\s*\()");
     const string searchable = maskQuotedText(text);
     std::smatch match;
     size_t search = 0;

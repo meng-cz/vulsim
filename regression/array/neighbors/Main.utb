@@ -1,0 +1,100 @@
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Top.vul");
+PROJECT(".");
+REQUEST(load, dims=[ROWS, COLS], ARG(Command) cmd);
+QUERY(snapshot, Board);
+
+SIMULATION() {
+    using Inputs = std::array<std::array<Command, COLS>, ROWS>;
+    constexpr uint32_t seed = 0x71209u;
+    std::mt19937 rng(seed);
+    Board expected{};
+    Inputs old{};
+    int checks = 0;
+    auto check = [&](int t) {
+        const Board got = snapshot();
+        for (int i = 0; i < ROWS; ++i) {
+            for (int j = 0; j < COLS; ++j) {
+                const auto &x = got[i][j];
+                const auto &y = expected[i][j];
+                auto compare = [&](const char *port, int actual, int reference) {
+                    ++checks;
+                    if (actual != reference) {
+                        printf("FAIL seed=%u cycle=%d mesh[%d][%d].%s got=%d expected=%d\n",
+                               seed, t, i, j, port, actual, reference);
+                        std::exit(1);
+                    }
+                };
+                compare("left", x.left, y.left);
+                compare("right", x.right, y.right);
+                compare("above", x.above, y.above);
+                compare("below", x.below, y.below);
+                compare("diagonal", x.diagonal, y.diagonal);
+                compare("bent", x.bent, y.bent);
+                compare("echo", x.echo, y.echo);
+                compare("reply", x.reply, y.reply);
+            }
+        }
+    };
+    // Derive incoming messages from the previous registered board at each
+    // destination. No arrival leaves the corresponding data register unchanged.
+    auto predict = [&]() {
+        for (int i = 0; i < ROWS; ++i) {
+            for (int j = 0; j < COLS; ++j) {
+                const int w = j ? j - 1 : COLS - 1;
+                const int e = j + 1 == COLS ? 0 : j + 1;
+                const int n = i ? i - 1 : ROWS - 1;
+                const int s = i + 1 == ROWS ? 0 : i + 1;
+                auto &v = expected[i][j];
+                const auto &me = old[i][j];
+                if ((old[i][w].mask & 1) && (me.mask & 64)) v.left = old[i][w].tag;
+                if (old[i][e].mask & 2) v.right = old[i][e].tag;
+                if (old[n][j].mask & 4) v.above = old[n][j].tag;
+                if (old[s][j].mask & 8) v.below = old[s][j].tag;
+                if (old[s][e].mask & 16) v.diagonal = old[s][e].tag;
+                if (old[n][w].mask & 32) v.bent = old[n][w].tag ^ old[n][j].tag;
+                v.echo = (me.mask & 1) && (old[i][e].mask & 64) ? old[i][e].tag : 0;
+                if (me.mask & 32) v.reply = uint8_t(old[s][e].tag + old[i][e].tag);
+            }
+        }
+    };
+    constexpr int sweep = ROWS * COLS * 6;
+    for (int t = 0; t < 2048; ++t) {
+        if (t == 0 || t == 513 || t == 1301) {
+            sim_reset();
+            old = {};
+            expected = {};
+            check(t);
+        }
+        Inputs next{};
+        for (int i = 0; i < ROWS; ++i) {
+            for (int j = 0; j < COLS; ++j) {
+                auto &cmd = next[i][j];
+                cmd.tag = uint8_t(1 + rng() % 255);
+                if (t < sweep) {
+                    cmd.mask = 64;
+                    if (i * COLS + j == t / 6) cmd.mask |= 1u << (t % 6);
+                } else if (t < sweep + 32) {
+                    cmd.mask = t % 2 ? 63 : 127; // all send, alternate rejection and acceptance
+                } else {
+                    cmd.mask = uint8_t(rng() & 127);
+                }
+            }
+        }
+        if (t >= sweep + 32 && t % 11 == 0) next = old; // skip load, repeat registered traffic
+        else load(next);
+        predict();
+        sim_nextcycle();
+        check(t);
+        old = next;
+    }
+    printf("mesh_neighbors PASS: 2048 cycles, %d checks\n", checks);
+}

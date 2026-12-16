@@ -1,0 +1,20 @@
+#pragma once
+#include <defhelper.hpp>
+
+CONFIG(ROWS, 3);
+CONFIG(COLS, 4);
+STRUCT(Command) {
+    uint8_t tag;
+    uint8_t mask;
+};
+STRUCT(State) {
+    uint8_t left;
+    uint8_t right;
+    uint8_t above;
+    uint8_t below;
+    uint8_t diagonal;
+    uint8_t bent;
+    uint8_t echo;
+    uint8_t reply;
+};
+ALIAS(Board, State, dims=[ROWS, COLS]);

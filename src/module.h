@@ -63,27 +63,11 @@ enum class VulConnIndexKind {
 struct VulConnIndexExpr {
     VulConnIndexKind kind = VulConnIndexKind::ConstantExpr;
     int32_t loop_dim = -1; // 0 for '$', 1 for '?'
-    int64_t offset = 0;
     string expr; // original constant/general expression or "*" for wildcard
 
-    inline string toString() const {
-        if (kind == VulConnIndexKind::Wildcard) {
-            return "*";
-        }
-        if (kind == VulConnIndexKind::LoopVar) {
-            string out = (loop_dim == 0 ? "$" : "?");
-            if (offset > 0) out += "+" + std::to_string(offset);
-            if (offset < 0) out += std::to_string(offset);
-            return out;
-        }
-        return expr;
-    }
+    const string &toString() const { return expr; }
+    bool operator==(const VulConnIndexExpr &) const = default;
 };
-
-inline bool operator==(const VulConnIndexExpr &a, const VulConnIndexExpr &b) {
-    return std::tie(a.kind, a.loop_dim, a.offset, a.expr) ==
-           std::tie(b.kind, b.loop_dim, b.offset, b.expr);
-}
 
 struct VulReqServConnection {
     InstanceName    req_instance;
@@ -393,19 +377,11 @@ using VulTempModuleCache = std::unordered_map<string, VulTempModule>; // map fro
 using VulInstanceID = uint32_t;
 using VulLogicBlockID = uint32_t;
 
-struct LogicBlockCall {
-    InstanceName instance; // empty if call is in the module itself
-    ReqServName port; // request port for self-call, or service port for child instance call
-    string index_expression;
-    VulDebugLoc source_location;
-};
-
 struct VulLogicBlock {
     vector<string> codelines;
     vector<string> cond_codelines;
     VulDebugLocs codelines_debug;
     VulDebugLocs cond_codelines_debug;
-    vector<LogicBlockCall> call_requests; // all transaction ports called within this block
     VulLogicBlockID block_id; // instance-unique block id, assigned during module tree construction
     int32_t priority; // only for service logic block, larger value means higher priority, default 0
     bool with_priority = false; // whether the priority is specified by user
@@ -414,7 +390,7 @@ struct VulLogicBlock {
 struct VulTickBlock {
     vector<string> codelines;
     VulDebugLocs codelines_debug;
-    vector<LogicBlockCall> call_requests; // all transaction ports called within this block
+    vector<ReqServName> external_requests; // synthetic TestMain sources, in declaration order
 };
 
 struct VulStaticInstanceDecl {
@@ -621,7 +597,9 @@ struct VulStaticQueue {
 };
 
 inline string concreteInstanceName(const string &name, const vector<ConfigRealValue> &indices) {
-    string out = indices.empty() ? name : "__vul_instance_" + name;
+    if (indices.empty()) return name;
+    // Rank separates a[0][1] from a__0[1] in the reserved generator namespace.
+    string out = "__vul_instance_" + std::to_string(indices.size()) + "d_" + name;
     for (auto index : indices) out += "__" + std::to_string(index);
     return out;
 }
@@ -712,40 +690,31 @@ struct VulStaticModuleInstance {
         return out;
     }
 
-    vector<ConfigRealValue> coordinateContext() const {
-        vector<ConfigRealValue> out = parent ? parent->coordinateContext() : vector<ConfigRealValue>{};
-        out.insert(out.end(), instance_array_indices.begin(), instance_array_indices.end());
-        return out;
+    // Assigned before code generation. A definition can serve many physical nodes.
+    size_t definition_variant = 0;
+    size_t preorder_index = 0;
+
+    bool inArray() const {
+        return !instance_array_indices.empty() || (parent && parent->inArray());
     }
-    string simConcreteClassName() const {
-        string out = simClassName();
-        const auto coords = coordinateContext();
-        if (!coords.empty()) {
-            out += "<";
-            for (size_t i = 0; i < coords.size(); ++i) {
-                if (i) out += ", ";
-                out += std::to_string(coords[i]);
-            }
-            out += ">";
-        }
-        return out;
+    string definitionSuffix() const {
+        return definition_variant ? "__v" + std::to_string(definition_variant) : "";
     }
-    string rtlConcreteClassName() const {
-        return simClassName() + (coordinateContext().empty() ? "" : "__v" + std::to_string(instance_id));
-    }
+    string simConcreteClassName() const { return simClassName() + definitionSuffix(); }
+    string rtlConcreteClassName() const { return simConcreteClassName(); }
     string rtlConcreteHlsPath() const {
         string out = rtlHlsPath();
-        if (!coordinateContext().empty()) out.insert(out.size() - 10, "__v" + std::to_string(instance_id));
+        out.insert(out.size() - 10, definitionSuffix());
         return out;
     }
     string rtlConcreteSvPath() const {
         string out = rtlSvPath();
-        if (!coordinateContext().empty()) out.insert(out.size() - 3, "__v" + std::to_string(instance_id));
+        out.insert(out.size() - 3, definitionSuffix());
         return out;
     }
-    std::map<string, size_t> parameter_coordinate_indices;
     // The concrete tree retains declaration names separately for generation identity.
     vector<VulReqServConnection> concrete_connections;
+    unordered_set<ReqServName> child_driven_ports; // local ports driven by a child REQUEST
     VulStaticConfigLib connection_config;
 
     VulStaticConfigLib local_parameters;
@@ -803,7 +772,6 @@ void instantiateModule(
     const VulStaticBundleLib &global_bundles
 );
 
-void detectRequestCallInLogicBlocks(VulStaticModuleInstance &module_instance);
 
 using ServiceEndpoint = std::pair<ReqServName, uint32_t>;
 struct ServiceCallback {
@@ -832,5 +800,3 @@ struct VulStaticTestHarnessModule {
     vector<string> globalCodes;
     VulDebugLocs globalCodes_debug;
 };
-
-void materializeConcreteConnections(const shared_ptr<VulStaticModuleInstance> &root);

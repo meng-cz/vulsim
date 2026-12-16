@@ -16,7 +16,7 @@
 
 #include "simgen.h"
 #include "rtlgen.h"
-#include <regex>
+#include "instance_graph.h"
 #include "debugmap.hpp"
 #include "argparse.hpp"
 #include "vullib.hpp"
@@ -332,85 +332,6 @@ inline static std::string joinNames(const std::vector<std::string> &names) {
     return out;
 }
 
-namespace {
-struct ArrayRTLVariant {
-    shared_ptr<VulStaticModuleInstance> module;
-    vector<string> ports;
-    string implementation;
-};
-string coordinateCondition(const VulStaticModuleInstance &module) {
-    string out;
-    const auto coords = module.coordinateContext();
-    for (size_t i = 0; i < coords.size(); ++i) {
-        if (i) out += " && ";
-        out += "__vul_idx_" + std::to_string(i) + " == " + std::to_string(coords[i]);
-    }
-    return out;
-}
-vector<string> arrayRTLWrapper(const vector<ArrayRTLVariant> &variants) {
-    const auto &first = *variants.front().module;
-    struct Port { string direction, high, name, length; bool packed = false; };
-    vector<vector<Port>> shapes;
-    const std::regex syntax(R"(^\s*(input|output)\s+(?:\[([^:]+):0\]\s+)?([A-Za-z_][A-Za-z_0-9]*)(?:\[([^\]]+)\])?\s*,?\s*$)");
-    for (const auto &variant : variants) {
-        vector<Port> ports;
-        for (const auto &line : variant.ports) {
-            std::smatch match;
-            if (!std::regex_match(line, match, syntax)) throw VulException("Cannot parameterize RTL port: " + line);
-            ports.push_back({match[1], match[2].matched ? match[2].str() : "0", match[3], match[4], match[2].matched});
-        }
-        if (!shapes.empty() && ports.size() != shapes.front().size()) throw VulException("Coordinate-dependent interface port names are inconsistent");
-        shapes.push_back(std::move(ports));
-    }
-    vector<string> out{"`timescale 1ns/1ps\n", "module " + first.simClassName() + " #(\n"};
-    const auto coords = first.coordinateContext();
-    for (size_t i = 0; i < coords.size(); ++i)
-        out.push_back("parameter int unsigned __vul_idx_" + std::to_string(i) + " = 0" + (i + 1 == coords.size() ? "" : ",") + "\n");
-    out.push_back(") (\n");
-    auto select = [&](size_t port, bool length) {
-        const string fallback = length ? shapes.back()[port].length : shapes.back()[port].high;
-        bool same = true;
-        for (const auto &shape : shapes) if ((length ? shape[port].length : shape[port].high) != fallback) same = false;
-        if (same) return fallback;
-        string expression = fallback;
-        for (size_t i = variants.size() - 1; i-- > 0;) {
-            const string value = length ? shapes[i][port].length : shapes[i][port].high;
-            expression = "((" + coordinateCondition(*variants[i].module) + ") ? " + value + " : " + expression + ")";
-        }
-        return expression;
-    };
-    for (size_t p = 0; p < shapes.front().size(); ++p) {
-        const auto &port = shapes.front()[p];
-        bool packed = false;
-        for (const auto &shape : shapes) {
-            if (shape[p].name != port.name || shape[p].direction != port.direction || shape[p].length.empty() != port.length.empty())
-                throw VulException("Coordinate-dependent interface shape is incompatible: " + port.name);
-            packed |= shape[p].packed;
-        }
-        out.push_back(port.direction + " " + (packed ? "[" + select(p, false) + ":0] " : "") + port.name
-            + (port.length.empty() ? "" : "[" + select(p, true) + "]") + (p + 1 == shapes.front().size() ? "" : ",") + "\n");
-    }
-    out.push_back(");\n");
-    for (const auto &[name, index] : first.parameter_coordinate_indices)
-        out.push_back("localparam " + name + " = __vul_idx_" + std::to_string(index) + ";\n");
-    string valid;
-    for (size_t v = 0; v < variants.size(); ++v) {
-        const string condition = coordinateCondition(*variants[v].module);
-        if (!valid.empty()) valid += " || ";
-        valid += "(" + condition + ")";
-        out.push_back("generate if (" + condition + ") begin : __vul_variant_" + std::to_string(v) + "\n");
-        out.push_back(variants[v].implementation + " __implementation (\n");
-        for (size_t p = 0; p < shapes.front().size(); ++p) {
-            const auto &name = shapes.front()[p].name;
-            out.push_back("." + name + "(" + name + ")" + (p + 1 == shapes.front().size() ? "" : ",") + "\n");
-        }
-        out.push_back(");\nend endgenerate\n");
-    }
-    out.push_back("initial begin if (!(" + valid + ")) $fatal(1, \"Invalid array coordinate parameters\"); end\nendmodule\n");
-    return out;
-}
-}
-
 static int runVulRTLGen(int argc, char * argv[]) {
 
     argparse::ArgumentParser parser("vulrtlgen", "Vul RTL Generator");
@@ -476,34 +397,21 @@ static int runVulRTLGen(int argc, char * argv[]) {
 
     // Determine the unique generated modules before launching workers so the
     // dashboard can display a stable total task count.
-    std::deque<shared_ptr<VulStaticModuleInstance>> bfs_queue;
-    std::unordered_set<std::string> generated_module_paths;
     std::unordered_set<std::string> copied_resources;
     std::vector<shared_ptr<VulStaticModuleInstance>> modules;
-    bfs_queue.push_back(project.top_module_instance);
-    while (!bfs_queue.empty()) {
-        auto mod_instance = bfs_queue.front();
-        bfs_queue.pop_front();
-        for (const auto &child : mod_instance->children) {
-            bfs_queue.push_back(child);
-        }
-
+    for (const auto &definition : groupModuleDefinitions(project.top_module_instance)) {
+        const auto &mod_instance = definition.instances.front();
         if (mod_instance->component) {
             if (!mod_instance->component->rtl)
                 throw VulException("Component " + mod_instance->module_name + " has no RTL implementation at " +
                     mod_instance->concatInstancePath("::"));
             continue;
         }
-        if (project.used_components.contains(mod_instance->simClassName()) ||
-            project.used_components.contains(mod_instance->rtlConcreteClassName()))
+        if (project.used_components.contains(mod_instance->rtlConcreteClassName()))
             throw VulException("Generated RTL name conflicts with component module at " +
                 mod_instance->concatInstancePath("::"));
 
-        const std::string hls_path = mod_instance->rtlConcreteHlsPath();
-        if (!generated_module_paths.insert(hls_path).second) {
-            continue;
-        }
-        modules.push_back(std::move(mod_instance));
+        modules.push_back(mod_instance);
     }
 
     std::filesystem::path out_path(out_dir);
@@ -529,16 +437,14 @@ static int runVulRTLGen(int argc, char * argv[]) {
         }
     }
 
-    std::map<string, vector<ArrayRTLVariant>> array_variants;
-    std::map<string, string> shared_implementations;
     ModuleTasks tasks(processes, static_cast<unsigned>(modules.size()));
     for (const auto &mod_instance : modules) {
         const std::string hls_path = mod_instance->rtlConcreteHlsPath();
 
-        VulErrorContextGuard _err("generating code for module instance: " + mod_instance->simClassName());
+        VulErrorContextGuard _err("generating code for module instance: " + mod_instance->rtlConcreteClassName());
 
         if (processes == 1) {
-            std::cout << "[vulrtlgen] module " << mod_instance->simClassName()
+            std::cout << "[vulrtlgen] module " << mod_instance->rtlConcreteClassName()
                       << ": generating RTL skeleton and API-inline logic\n";
         }
         auto codes = rtlgen::genModuleRTL(
@@ -548,41 +454,6 @@ static int runVulRTLGen(int argc, char * argv[]) {
             project.global_helper_codes,
             release, proj_dir
         );
-        string implementation = mod_instance->rtlConcreteClassName();
-        bool duplicate_implementation = false;
-        if (!mod_instance->coordinateContext().empty()) {
-            const std::regex own_logic("\\bLogicSubModule_" + implementation + "\\b");
-            const std::regex own_module("\\b" + implementation + "\\b");
-            string signature = mod_instance->rtlSvPath();
-            auto normalized = [&](const string &line) {
-                return std::regex_replace(std::regex_replace(line, own_logic, "__vul_logic"), own_module, "__vul_implementation");
-            };
-            for (const auto &line : codes.logic_hls_codes) signature += normalized(line);
-            for (const auto &unit : codes.pipelines) {
-                signature += unit.name + ":" + std::to_string(unit.latency);
-                for (const auto &line : unit.source) signature += normalized(identifierReplace(line, unit.top_function, "__vul_pipeline_" + unit.name));
-                for (const auto &line : unit.reset_source) signature += normalized(identifierReplace(line, unit.reset_top, "__vul_pipeline_reset_" + unit.name));
-            }
-            signature += "\n// Framework\n";
-            for (const auto &line : codes.rtl_skeleten_codes) signature += normalized(line);
-            auto [shared, inserted] = shared_implementations.emplace(signature, implementation);
-            duplicate_implementation = !inserted;
-            implementation = shared->second;
-        }
-        if (!mod_instance->coordinateContext().empty()) {
-            ArrayRTLVariant variant{mod_instance, {}, implementation};
-            bool in_ports = false;
-            for (const auto &line : codes.rtl_skeleten_codes) {
-                if (line.starts_with("module ")) { in_ports = true; continue; }
-                if (in_ports && line.starts_with(");")) break;
-                if (in_ports) {
-                    string port = line;
-                    while (!port.empty() && (port.back() == '\n' || port.back() == '\r')) port.pop_back();
-                    variant.ports.push_back(std::move(port));
-                }
-            }
-            array_variants[mod_instance->rtlSvPath()].push_back(std::move(variant));
-        }
         // Shared resources are copied only by the coordinator, once per path.
         for (const auto& resource : codes.resource_files) {
             if (!copied_resources.insert(resource).second) continue;
@@ -592,8 +463,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
             std::filesystem::create_directories(destination.parent_path());
             std::filesystem::copy_file(source, destination);
         }
-        tasks.launch(mod_instance->simClassName(), [&](TaskReporter &reporter) -> int {
-        if (duplicate_implementation) return 0;
+        tasks.launch(mod_instance->rtlConcreteClassName(), [&](TaskReporter &reporter) -> int {
         const auto hls_out_path = out_path / hls_path;
         // The frontend still needs a source file; remove it on every exit in release mode.
         struct IntermediateCleanup {
@@ -658,9 +528,6 @@ static int runVulRTLGen(int argc, char * argv[]) {
         }
         return 1;
     }
-
-    for (const auto &[path, variants] : array_variants)
-        writeLinesToFile(arrayRTLWrapper(variants), (out_path / path).string());
 
     std::cout << "[vulrtlgen] Summary:\n";
 

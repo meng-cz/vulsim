@@ -1,0 +1,19 @@
+#pragma once
+#include "header.uh"
+
+SERVICE(load, dims=[ROWS, COLS], ARG(Command) cmd);
+CHILD_INSTANCE(Node, mesh, dims=[ROWS, COLS]);
+CONNECT_S_CS(load, mesh[*][*], load);
+USE_CHILD_QUERY(mesh[*][*], state, states, State);
+
+// Both axes wrap around. Opposing links can carry independent messages.
+CONNECT_CR_CS(mesh[$][?], east, mesh[$][(?+1)%COLS], from_left);
+CONNECT_CR_CS(mesh[$][?], west, mesh[$][(?+COLS-1)%COLS], from_right);
+CONNECT_CR_CS(mesh[$][?], south, mesh[($+1)%ROWS][?], from_above);
+CONNECT_CR_CS(mesh[$][?], north, mesh[($+ROWS-1)%ROWS][?], from_below);
+CONNECT_CR_CS(mesh[$][?], northwest, mesh[($+ROWS-1)%ROWS][(?+COLS-1)%COLS], direct);
+
+// The relay turns eastbound traffic south in the same cycle.
+CONNECT_CR_CS(mesh[$][?], bend, mesh[$][(?+1)%COLS], relay);
+CONNECT_CR_CS(mesh[$][?], forward, mesh[($+1)%ROWS][?], finish);
+QUERY(snapshot, Board) { return states(); }

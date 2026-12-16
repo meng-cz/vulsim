@@ -1,0 +1,55 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(push, ARG(Vector8) column, ARG(Vector8) row, ARG(bool) first);
+    SERVICE(right_edge, dims=[SIDE], ARG(Token) value);
+    SERVICE(bottom_edge, dims=[SIDE], ARG(Token) value);
+    QUERY(snapshot, Matrix32);
+}
+
+CHILD_INSTANCE(PE, mesh, dims=[SIDE, SIDE]);
+CONNECT_CR_CS(mesh[$][?], right, mesh[$][?+1], left);
+CONNECT_CR_CS(mesh[$][?], down, mesh[$+1][?], up);
+CONNECT_CR_S(mesh[*][SIDE-1], right, right_edge);
+CONNECT_CR_S(mesh[SIDE-1][*], down, bottom_edge);
+USE_CHILD_SERVICE(mesh[*][0], left, feed_left, ARG(Token) value);
+USE_CHILD_SERVICE(mesh[0][*], up, feed_up, ARG(Token) value);
+USE_CHILD_QUERY(mesh[*][*], result, results, Int<32>);
+
+REGISTER(input_frame, Frame, ports=2);
+REGISTER(skew, Delays);
+
+SERVICE(push, ARG(Vector8) column, ARG(Vector8) row, ARG(bool) first) {
+    input_frame.setnext<0>(Frame{column, row, first, true});
+}
+SERVICE(right_edge, dims=[SIDE], ARG(Token) value) { }
+SERVICE(bottom_edge, dims=[SIDE], ARG(Token) value) { }
+
+TICK_IMPL() {
+    // Without a push, the next input frame is a bubble.
+    input_frame.setnext<1>(Frame{});
+    Edge horizontal{};
+    Edge vertical{};
+    Delays next{};
+    for (int slot = 1; slot < STAGES; ++slot) {
+        next[slot] = skew.get()[slot - 1];
+    }
+    for (int i = 0; i < SIDE; ++i) {
+        Lane lane{input_frame.get().column[i], input_frame.get().row[i],
+                  input_frame.get().first, input_frame.get().valid};
+        // Lane i has i delay registers, starting at triangular offset i*(i-1)/2.
+        if (i > 0) {
+            int start = i * (i - 1) / 2;
+            next[start] = lane;
+            lane = skew.get()[start + i - 1];
+        }
+        horizontal[i] = Token{lane.a, lane.first, lane.valid};
+        vertical[i] = Token{lane.b, lane.first, lane.valid};
+    }
+    skew.setnext(next);
+    feed_left(horizontal);
+    feed_up(vertical);
+}
+
+QUERY(snapshot, Matrix32) { return results(); }

@@ -18,6 +18,7 @@
 #include "test_parser.hpp"
 #include "source_files.hpp"
 #include "../configexpr.hpp"
+#include "../instance_graph.h"
 #include "../cppparse.hpp"
 #include "../stringop.hpp"
 #include "../toposort.hpp"
@@ -566,7 +567,6 @@ VulStaticProject parseVcppStaticProjectImpl(
             for (const auto &rom : instance_ptr->roms)
                 instance_ptr->simulation_package->simulationResourcePath(rom.init_path);
         }
-        detectRequestCallInLogicBlocks(*instance_ptr);
 
         instance_ptr->instance_id = instance_count++;
 
@@ -591,7 +591,6 @@ VulStaticProject parseVcppStaticProjectImpl(
                 auto overrides = decl.parameter_overrides;
                 for (const auto &[axis, name] : decl.coordinate_bindings) {
                     overrides[name] = coords.at(axis);
-                    child->parameter_coordinate_indices[name] = instance_ptr->coordinateContext().size() + axis;
                 }
                 instance_ptr->children.push_back(child);
                 todo_queue.push_back({child, overrides});
@@ -678,15 +677,9 @@ VulStaticProject parseVcppStaticProjectImpl(
     for (const auto &serv_entry: project.top_module_instance->services) {
         // CR-S services already have a hardware caller inside the top module.
         // Do not invent a second TestMain caller for these internal transactions.
-        const auto &connections = project.top_module_instance->req_connections;
-        if (std::any_of(connections.begin(), connections.end(), [&](const auto &conn) {
-                return !conn.req_instance.empty() && conn.serv_instance.empty() && conn.serv_name == serv_entry.first;
-            })) continue;
+        if (project.top_module_instance->child_driven_ports.contains(serv_entry.first)) continue;
         fake_main->requests[serv_entry.first] = serv_entry.second;
-        LogicBlockCall call;
-        call.instance = "";
-        call.port = serv_entry.first;
-        fake_main->tick_blocks[0].call_requests.push_back(call);
+        fake_main->tick_blocks[0].external_requests.push_back(serv_entry.first);
         VulReqServConnection conn;
         conn.req_instance = "main";
         conn.req_name = serv_entry.first;
@@ -710,7 +703,8 @@ VulStaticProject parseVcppStaticProjectImpl(
     fake_main->parent = sim_top;
     project.top_module_instance->parent = sim_top;
 
-    materializeConcreteConnections(sim_top);
+    // The project subtree was expanded before validation. Only the harness is new.
+    materializeLocalConnections(*sim_top);
     auto &callbacks = project.test_harness.callback_order;
     for (const auto &name : project.test_harness.service_order) {
         auto it = fake_main->services.find(name);

@@ -1,0 +1,64 @@
+#pragma once
+#include "header.uh"
+
+REQUEST(east, handshake=true, ARG(uint8_t) x, RESP(uint8_t) y);
+REQUEST(west, ARG(uint8_t) x);
+REQUEST(south, ARG(uint8_t) x);
+REQUEST(north, ARG(uint8_t) x);
+REQUEST(northwest, ARG(uint8_t) x);
+REQUEST(bend, ARG(uint8_t) x, RESP(uint8_t) y);
+REQUEST(forward, ARG(uint8_t) x, RESP(uint8_t) y);
+
+REGISTER(command, Command);
+REGISTER(left, uint8_t);
+REGISTER(right, uint8_t);
+REGISTER(above, uint8_t);
+REGISTER(below, uint8_t);
+REGISTER(diagonal, uint8_t);
+REGISTER(bent, uint8_t);
+REGISTER(echo, uint8_t);
+REGISTER(reply, uint8_t);
+
+SERVICE(load, ARG(Command) cmd) { command.setnext(cmd); }
+SERVICE(from_left, handshake=true, ready=((command.get().mask & 64) != 0), ARG(uint8_t) x, RESP(uint8_t) y) {
+    left.setnext(x);
+    y = command.get().tag;
+}
+SERVICE(from_right, ARG(uint8_t) x) { right.setnext(x); }
+SERVICE(from_above, ARG(uint8_t) x) { above.setnext(x); }
+SERVICE(from_below, ARG(uint8_t) x) { below.setnext(x); }
+SERVICE(direct, ARG(uint8_t) x) { diagonal.setnext(x); }
+
+SERVICE(relay, ARG(uint8_t) x, RESP(uint8_t) y) {
+    uint8_t end = 0;
+    forward(uint8_t(x ^ command.get().tag), end);
+    y = uint8_t(end + command.get().tag);
+}
+SERVICE(finish, ARG(uint8_t) x, RESP(uint8_t) y) {
+    bent.setnext(x);
+    y = command.get().tag;
+}
+
+TICK_IMPL() {
+    Command cmd = command.get();
+    uint8_t ack = 0;
+    if ((cmd.mask & 1) != 0) {
+        uint8_t data = 0;
+        if (east(cmd.tag, data)) ack = data;
+    }
+    echo.setnext(ack);
+    if ((cmd.mask & 2) != 0) west(cmd.tag);
+    if ((cmd.mask & 4) != 0) south(cmd.tag);
+    if ((cmd.mask & 8) != 0) north(cmd.tag);
+    if ((cmd.mask & 16) != 0) northwest(cmd.tag);
+    if ((cmd.mask & 32) != 0) {
+        uint8_t data = 0;
+        bend(cmd.tag, data);
+        reply.setnext(data);
+    }
+}
+
+QUERY(state, State) {
+    return State{left.get(), right.get(), above.get(), below.get(),
+                 diagonal.get(), bent.get(), echo.get(), reply.get()};
+}

@@ -1,0 +1,30 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(left, ARG(Token) value);
+    SERVICE(up, ARG(Token) value);
+    REQUEST(right, ARG(Token) value);
+    REQUEST(down, ARG(Token) value);
+    QUERY(result, Int<32>);
+}
+
+REGISTER(a, Token);
+REGISTER(b, Token);
+REGISTER(sum, Int<32>);
+
+SERVICE(left, ARG(Token) value) { a.setnext(value); }
+SERVICE(up, ARG(Token) value) { b.setnext(value); }
+
+TICK_IMPL() {
+    // The product is signed. Widen it before the 32-bit wrapping addition.
+    if (a.get().valid && b.get().valid) {
+        Int<16> product = a.get().data.sint() * b.get().data.sint();
+        Int<32> term = product.sint();
+        sum.setnext(a.get().first ? term : sum.get() + term);
+    }
+    right(a.get());
+    down(b.get());
+}
+
+QUERY(result, Int<32>) { return sum.get(); }

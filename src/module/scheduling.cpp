@@ -30,11 +30,47 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
     struct ServiceNode { string port; uint32_t index; const VulLogicBlock *logic; };
     unordered_map<uint64_t, ServiceNode> service_nodes;
     unordered_map<uint64_t, string> node_names;
-    std::map<std::tuple<VulInstanceID, string, uint32_t>, uint64_t> endpoint_ids;
+    // Index physical endpoints once. Keep the original fanout order for broadcasts.
+    struct Endpoint {
+        VulInstanceID instance;
+        string name;
+        uint32_t index;
+        bool service;
+        auto operator<=>(const Endpoint &) const = default;
+    };
+    std::map<Endpoint, vector<Endpoint>> outgoing;
+    std::map<std::tuple<VulInstanceID, string, uint32_t>, Endpoint> aliases;
+    unordered_map<VulInstanceID, vector<uint64_t>> priority_services;
+    std::map<Endpoint, uint64_t> endpoint_ids;
     while (!bfs_queue.empty()) {
         auto inst = bfs_queue.front(); bfs_queue.pop_front();
         instance_id_map[inst->instance_id] = inst;
         for (const auto &child : inst->children) bfs_queue.push_back(child);
+        const ConcreteChildIndex children(*inst);
+        for (const auto &conn : inst->concrete_connections) {
+            const bool service = conn.req_instance.empty();
+            const auto &source = service ? inst : children.at(conn.req_instance);
+            const auto &dest = conn.serv_instance.empty() ? inst : children.at(conn.serv_instance);
+            const bool dest_service = !conn.serv_instance.empty() || !inst->requests.contains(conn.serv_name);
+            // Wildcards already identify both slots. A whole-port connection
+            // pairs equally shaped ports in row-major order.
+            auto link = [&](uint32_t from, uint32_t to) {
+                outgoing[{source->instance_id, conn.req_name, from, service}].push_back(
+                    {dest->instance_id, conn.serv_name, to, dest_service});
+            };
+            if (conn.req_port_index >= 0) {
+                link(conn.req_port_index, conn.serv_port_index);
+            } else {
+                const auto &ports = service ? source->services : source->requests;
+                const auto count = ports.at(conn.req_name).array_size;
+                for (uint32_t idx = 0; idx < count; ++idx) link(idx, idx);
+            }
+        }
+        for (const auto &use : inst->child_service_uses) {
+            const auto &child = children.at(use.instance_name);
+            aliases[{inst->instance_id, use.alias_name, use.alias_index}] =
+                {child->instance_id, use.service_name, use.service_port_index, true};
+        }
         const string path = inst->concatInstancePath("::", true);
         node_names[uint64_t(inst->instance_id) << 32] = path + ".<tick>";
         uint32_t block = 1;
@@ -43,46 +79,33 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
             const uint32_t count = decl == inst->services.end() ? 1 : decl->second.array_size;
             for (uint32_t idx = 0; idx < count; ++idx) {
                 const uint64_t id = (uint64_t(inst->instance_id) << 32) | block++;
-                endpoint_ids[{inst->instance_id, name, idx}] = id;
+                endpoint_ids[{inst->instance_id, name, idx, true}] = id;
                 service_nodes[id] = {name, idx, &logic};
+                if (logic.with_priority) priority_services[inst->instance_id].push_back(id);
                 node_names[id] = path + "." + name + (count > 1 ? "[" + std::to_string(idx) + "]" : "");
             }
         }
     }
     auto debug_lb_name_by_id = [&](uint64_t id) { return node_names.at(id); };
-    auto childByName = [](const shared_ptr<VulStaticModuleInstance> &parent, const string &name) {
-        for (const auto &child : parent->children) if (child->instance_path.back() == name) return child;
-        throw VulException("Concrete child instance not found: " + name);
-    };
-    std::function<vector<uint64_t>(shared_ptr<VulStaticModuleInstance>, string, uint32_t, bool, std::set<string>)> resolve;
-    resolve = [&](auto inst, string port, uint32_t index, bool service, std::set<string> path) -> vector<uint64_t> {
-        const string key = std::to_string(inst->instance_id) + ":" + port + ":" + std::to_string(index) + (service ? ":S" : ":R");
-        if (!path.insert(key).second) throw VulException("Cyclic transaction forwarding at " + inst->concatInstancePath("::", true) + "." + port);
-        const auto &ports = service ? inst->services : inst->requests;
-        auto decl = ports.find(port);
-        if (decl == ports.end() || index >= decl->second.array_size)
-            throw VulException("Invalid transaction endpoint: " + inst->concatInstancePath("::", true) + "." + port + "[" + std::to_string(index) + "]");
-        if (service) {
-            auto found = endpoint_ids.find({inst->instance_id, port, index});
-            if (found != endpoint_ids.end()) return {found->second};
-        }
-        auto scope = service ? inst : inst->parent;
-        if (!scope) throw VulException("Unconnected root request: " + port);
-        vector<uint64_t> out;
-        for (const auto &conn : scope->concrete_connections) {
-            if (conn.req_instance != (service ? "" : inst->instance_path.back()) || conn.req_name != port) continue;
-            if (conn.req_port_index >= 0 && uint32_t(conn.req_port_index) != index) continue;
-            auto destination = conn.serv_instance.empty() ? scope : childByName(scope, conn.serv_instance);
-            bool next_service = !conn.serv_instance.empty() || !scope->requests.contains(conn.serv_name);
-            const auto &dstports = next_service ? destination->services : destination->requests;
-            auto dstdecl = dstports.find(conn.serv_name);
-            if (dstdecl == dstports.end()) throw VulException("Missing destination transaction: " + conn.serv_name);
-            const uint32_t dstindex = conn.serv_port_index >= 0 ? conn.serv_port_index : (dstdecl->second.is_arrayed ? index : 0);
-            auto targets = resolve(destination, conn.serv_name, dstindex, next_service, path);
-            out.insert(out.end(), targets.begin(), targets.end());
-        }
-        if (out.empty()) throw VulException("No connected service found for " + inst->concatInstancePath("::", true) + "." + port);
-        return out;
+    auto resolve = [&](const Endpoint &start, vector<uint64_t> &targets) {
+        std::set<Endpoint> path;
+        auto follow = [&](auto &self, const Endpoint &port) -> void {
+            if (auto found = endpoint_ids.find(port); found != endpoint_ids.end()) {
+                targets.push_back(found->second);
+                return;
+            }
+            const auto edges = outgoing.find(port);
+            if (edges == outgoing.end() || !path.insert(port).second) {
+                const auto &inst = instance_id_map.at(port.instance);
+                const string reason = edges == outgoing.end() ? "No connected service found for " :
+                                                               "Cyclic transaction forwarding at ";
+                throw VulException(reason + inst->concatInstancePath("::", true) + "." + port.name +
+                                   "[" + std::to_string(port.index) + "]");
+            }
+            for (const auto &dest : edges->second) self(self, dest);
+            path.erase(port);
+        };
+        follow(follow, start);
     };
     unordered_map<uint64_t, vector<uint64_t>> logic_block_call_graph;
     vector<vector<uint64_t>> stage_roots;
@@ -97,32 +120,23 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
         const string text = activeConstexprCode(lowerPortIndexDims(joinCode(lines), service_shape, config), config);
         vector<string> names;
         for (const auto &[name, _] : inst->requests) names.push_back(name);
-        for (const auto &use : inst->child_service_uses)
-            if (std::find(names.begin(), names.end(), use.alias_name) == names.end()) names.push_back(use.alias_name);
+        for (const auto &[name, _] : inst->child_service_shapes) names.push_back(name);
         for (const auto &name : names) {
             for (const auto &[offset, expression] : transactionCallIndices(text, name)) {
-                LogicBlockCall call;
-                call.port = name;
-                call.index_expression = expression;
                 const size_t line_index = std::count(text.begin(), text.begin() + offset, '\n');
-                if (line_index < locations.size()) call.source_location = locations[line_index];
-                const string location = call.source_location.valid() ? " at " + call.source_location.file + ":" + std::to_string(call.source_location.line) : "";
+                string location;
+                if (line_index < locations.size() && locations[line_index].valid())
+                    location = " at " + locations[line_index].file + ":" + std::to_string(locations[line_index].line);
                 VulErrorContextGuard call_guard("Analyzing transaction call '" + name + "' in " + inst->concatInstancePath("::", true) + location);
                 auto dims = inst->requests.contains(name) ? inst->requests.at(name).port_dims : inst->child_service_shapes.at(name);
                 vector<uint64_t> targets;
-                for (auto idx : portCallSlots(dims, call.index_expression, config)) {
+                for (auto idx : portCallSlots(dims, expression, config)) {
                     if (inst->requests.contains(name)) {
-                        auto result = resolve(inst, name, idx, false, {});
-                        targets.insert(targets.end(), result.begin(), result.end());
+                        resolve({inst->instance_id, name, idx, false}, targets);
                     } else {
-                        bool found = false;
-                        for (const auto &use : inst->child_service_uses) {
-                            if (use.alias_name != name || (use.alias_indexed && use.alias_index != idx)) continue;
-                            auto child = childByName(inst, use.instance_name);
-                            auto result = resolve(child, use.service_name, use.service_port_index, true, {});
-                            targets.insert(targets.end(), result.begin(), result.end()); found = true;
-                        }
-                        if (!found) throw VulException("Child service alias index out of range: " + name);
+                        const auto found = aliases.find({inst->instance_id, name, idx});
+                        if (found == aliases.end()) throw VulException("Child service alias index out of range: " + name);
+                        resolve(found->second, targets);
                     }
                 }
                 for (auto target : targets) ordered.emplace(offset, target);
@@ -138,9 +152,7 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
                 VulErrorContextGuard guard("Resolving " + pipe.name + "." + call.name + " at " +
                                            call.location.file + ":" + std::to_string(call.location.line));
                 for (auto slot : call.slots) {
-                    auto targets = resolve(inst, call.name, slot, false, {});
-                    auto &group = stages[pipe.requests.at(call.name)];
-                    group.insert(group.end(), targets.begin(), targets.end());
+                    resolve({id, call.name, slot, false}, stages[pipe.requests.at(call.name)]);
                 }
             }
             // A pipeline is not a tick caller. Keep its roots separate so a
@@ -151,10 +163,9 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
             const uint64_t source = uint64_t(id) << 32;
             scan(inst, source, tick.codelines, 0, tick.codelines_debug);
             // TestMain's externally callable services have synthetic callers.
-            if (inst->module_name == "TestMain") for (const auto &call : tick.call_requests) {
-                for (uint32_t idx = 0; idx < inst->requests.at(call.port).array_size; ++idx) {
-                    auto result = resolve(inst, call.port, idx, false, {});
-                    logic_block_call_graph[source].insert(logic_block_call_graph[source].end(), result.begin(), result.end());
+            for (const auto &port : tick.external_requests) {
+                for (uint32_t idx = 0; idx < inst->requests.at(port).array_size; ++idx) {
+                    resolve({id, port, idx, false}, logic_block_call_graph[source]);
                 }
             }
         }
@@ -231,10 +242,8 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
 
         VulErrorContextGuard inst_guard("Processing instance '" + cur_inst->concatInstancePath("::", true) + "' (IID: " + std::to_string(cur_inst_id) + ") for update order");
 
-        for (const auto &[lb_id, node] : service_nodes) {
-            if ((lb_id >> 32) != cur_inst_id) continue;
-            const auto &serv_lb = *node.logic;
-            if (!serv_lb.with_priority) continue;
+        for (const auto lb_id : priority_services[cur_inst_id]) {
+            const auto &serv_lb = *service_nodes.at(lb_id).logic;
             auto caller = logic_block_id_to_instance_id.find(lb_id);
             if (caller == logic_block_id_to_instance_id.end()) continue;
             const auto caller_id = caller->second;

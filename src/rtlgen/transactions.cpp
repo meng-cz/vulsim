@@ -23,15 +23,6 @@ namespace rtlgen {
 namespace detail {
 void _procRequests(RTLGenContext &ctx) {
 
-    auto request_driven_by_child_connection = [&](const string &req_name) {
-        for (const auto &conn : ctx.module.req_connections) {
-            if (!conn.req_instance.empty() && conn.serv_instance.empty() && conn.serv_name == req_name) {
-                return true;
-            }
-        }
-        return false;
-    };
-
     for (const auto &req_entry : ctx.module.requests) {
         const string &req_name = req_entry.first;
         const VulStaticReqServ &req = req_entry.second;
@@ -53,7 +44,7 @@ void _procRequests(RTLGenContext &ctx) {
         bool has_rdy = req.has_handshake;
         const bool is_arrayed = req.is_arrayed;
         const uint32_t array_size = static_cast<uint32_t>(req.array_size);
-        const bool external_driver = request_driven_by_child_connection(req_name) ||
+        const bool external_driver = ctx.module.child_driven_ports.contains(req_name) ||
             std::any_of(ctx.module.pipelines.begin(), ctx.module.pipelines.end(),
                         [&](const auto &pipe) { return pipe.requests.contains(req_name); });
 
@@ -215,10 +206,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
 
         // A service driven by a local child's request is an internal transaction,
         // not an additional module input. Keep the logic ABI but declare local wires.
-        const bool internal = std::any_of(ctx.module.req_connections.begin(), ctx.module.req_connections.end(),
-            [&](const auto &conn) {
-                return !conn.req_instance.empty() && conn.serv_instance.empty() && conn.serv_name == serv_name;
-            });
+        const bool internal = ctx.module.child_driven_ports.contains(serv_name);
         auto emit_service_port = [&](const string &direction, const string &signal) {
             if (internal) ctx.rtl_decl.push_back("wire " + signal + ";\n");
             else ctx.rtl_ports.push_back(direction + " " + signal);

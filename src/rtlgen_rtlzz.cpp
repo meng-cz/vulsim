@@ -103,12 +103,12 @@ LogicRTLResult appendLogicRTL(
         if (!release) vulDebugWriteMapToFile(vulDebugBuildGeneratedMap(unit.debug), path + ".dbgmap");
         const string step = "pipeline " + unit.name + ": latency=" + std::to_string(unit.latency) + (use_circt ? ", CIRCT" : ", native RTLZZ");
         if (defaults.progress_callback) defaults.progress_callback(step);
-        else std::cerr << "[vulrtlgen] module " << module.simClassName() << ": " << step << "\n";
+        else std::cerr << "[vulrtlgen] module " << module.rtlConcreteClassName() << ": " << step << "\n";
         auto compiled = generateLogicRTLWithRTLzz(path, unit.top_function, unit.bindings, config);
         if (!compiled.ok) {
             LogicRTLResult error;
             error.ok = false;
-            error.error = "Pipeline '" + unit.name + "' in " + module.simClassName() + ": " + compiled.error;
+            error.error = "Pipeline '" + unit.name + "' in " + module.rtlConcreteClassName() + ": " + compiled.error;
             error.error += "\nPipeline source: " + unit.declaration_loc.file + ":" + std::to_string(unit.declaration_loc.line);
             error.error_debug_codelines = std::move(compiled.error_debug_codelines);
             error.error_signal_debug_text = std::move(compiled.error_signal_debug_text);
@@ -155,7 +155,7 @@ LogicRTLResult appendLogicRTL(
         LogicRTLResult out; out.debug_codelines = std::move(pipeline_debug); out.output_reset_values = std::move(output_reset_values); return out;
     }
 
-    VulErrorContextGuard rtlzz_err("running RTLzz for logic submodule: " + module.simClassName());
+    VulErrorContextGuard rtlzz_err("running RTLzz for logic submodule: " + module.rtlConcreteClassName());
     const auto logic_module_name = LogicSubModuleName(module.rtlConcreteClassName());
     auto logic_rtl = generateLogicRTLWithRTLzz(logic_hls_filepath, logic_module_name, result.logic_port_bindings, defaults);
     if (!logic_rtl.ok) {

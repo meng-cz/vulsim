@@ -178,22 +178,15 @@ int simgenStatic(const SimGenArgs &args) {
     }
 
     // gen module
-    std::deque<shared_ptr<VulStaticModuleInstance>> bfs_queue;
     std::map<std::string, simgen::StaticModuleCodeHpp> grouped_codes;
     std::map<std::string, std::string> grouped_impl_paths;
     std::unordered_set<std::string> copied_resources;
-    bfs_queue.push_back(project.top_module_instance);
-    while (!bfs_queue.empty()) {
-        auto mod_instance = bfs_queue.front();
-        bfs_queue.pop_front();
-        for (const auto &child : mod_instance->children) {
-            bfs_queue.push_back(child);
-        }
-
+    for (const auto &definition : groupModuleDefinitions(project.top_module_instance)) {
+        const auto &mod_instance = definition.instances.front();
         const std::string decl_path = mod_instance->simDeclPath();
-        VulErrorContextGuard _err("generating code for module instance: " + mod_instance->simClassName());
+        VulErrorContextGuard _err("generating code for module instance: " + mod_instance->simConcreteClassName());
 
-        auto codes = simgen::genStaticModuleCodeHpp(*mod_instance, trace_table[mod_instance->instance_id]);
+        auto codes = simgen::genStaticModuleCodeHpp(definition, trace_table);
         auto &group = grouped_codes[decl_path];
         group.decl.insert(group.decl.end(), codes.decl.begin(), codes.decl.end());
         group.decl_debug.insert(group.decl_debug.end(), codes.decl_debug.begin(), codes.decl_debug.end());

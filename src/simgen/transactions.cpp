@@ -19,11 +19,6 @@
 namespace simgen {
 namespace detail {
 
-namespace {
-string moduleWrapperBaseName(const VulStaticModuleInstance &mod) { return mod.instance_path.back(); }
-
-} // namespace
-
 ServiceCallGuard::ServiceCallGuard(const string &module, const VulStaticReqServ &port) {
     const string name = "__service_called_" + port.name;
     const string type = port.is_arrayed ? "std::array<bool, " + std::to_string(port.array_size) + ">" : "bool";
@@ -67,18 +62,21 @@ void emitTransactions(ModuleGenContext &ctx) {
         decl_private_field.push_back(portRequestFacade(req));
         decl_private_field.push_back("\n");
 
-        string call_prefix = (rettype == "void" ? "" : "return ");
-        string wrapper_name = "__parent->__wrapper_" + moduleWrapperBaseName(mod) + "_" + req_entry.first;
-        string wrapper_prefix_args;
-        wrapper_prefix_args += argnames;
-        if (is_arrayed) {
-            impl_field.push_back("template <uint32_t IDX>\n");
-            impl_field.push_back(rettype + " " + mod_class_name + "::" + callname + "(" + arglists + ") {\n");
-            impl_field.push_back(CodeTab + call_prefix + wrapper_name + "<IDX>(" + wrapper_prefix_args + ");\n");
-        } else {
-            impl_field.push_back(rettype + " " + mod_class_name + "::" + callname + "(" + arglists + ") {\n");
-            impl_field.push_back(CodeTab + call_prefix + wrapper_name + "(" + wrapper_prefix_args + ");\n");
+        string target = wrapperName(mod, req_entry.first);
+        if (mod.inArray()) {
+            string index = "__vul_slot";
+            if (is_arrayed) index = "size_t(__vul_slot) * " + std::to_string(req.array_size) + " + IDX";
+            argnames = index + (argnames.empty() ? "" : ", " + argnames);
+        } else if (is_arrayed) {
+            target += "<IDX>";
         }
+        if (is_arrayed) impl_field.push_back("template <uint32_t IDX>\n");
+        impl_field.push_back(rettype + " " + mod_class_name + "::" + callname + "(" + arglists + ") {\n");
+        const string call = target + "(" + argnames + ")";
+        if (ctx.parent_types.size() > 1)
+            impl_field.push_back(CodeTab + "return std::visit([&](auto *p) { return p->" + call + "; }, __parent);\n");
+        else
+            impl_field.push_back(CodeTab + "return __parent->" + call + ";\n");
         impl_field.push_back("}\n");
         impl_field.push_back("\n");
     }
@@ -169,21 +167,7 @@ void emitTransactions(ModuleGenContext &ctx) {
             if (is_arrayed) impl_field.push_back("template <uint32_t IDX>\n");
             impl_field.push_back(rettype + " " + mod_class_name + "::" + serv_entry.first + "(" + arglists + ") {\n");
             guard.emitCheck(impl_field);
-            bool found = false;
-            for (const auto &forward : mod.req_connections) {
-                if (!forward.req_instance.empty() || forward.req_name != serv_entry.first || forward.serv_instance.empty()) continue;
-                found = true;
-                bool guarded = is_arrayed && forward.req_port_index >= 0;
-                if (guarded) impl_field.push_back("if constexpr (IDX == " + std::to_string(forward.req_port_index) + ") {\n");
-                const auto &target = findChildTemplateByName(mod, forward.serv_instance);
-                string slot;
-                if (target.services.at(forward.serv_name).is_arrayed)
-                    slot = "<" + (forward.serv_port_index >= 0 ? std::to_string(forward.serv_port_index) : (is_arrayed ? "IDX" : "0")) + ">";
-                impl_field.push_back((rettype == "void" ? "" : "return ") + childPtrFieldName(mod, forward.serv_instance) + "->" + forward.serv_name + slot + "(" + argnames + ");\n");
-                if (guarded) impl_field.push_back("}\n");
-            }
-            if (!found) throw VulException("Missing forwarding service: " + serv_entry.first);
-            if (rettype != "void") impl_field.push_back("throw std::out_of_range(\"Service index out of range\");\n");
+            emitForwardService(ctx, serv);
             impl_field.push_back("}\n");
         }
         decl_public_field.push_back("\n");

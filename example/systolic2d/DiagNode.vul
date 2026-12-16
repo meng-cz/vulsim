@@ -5,6 +5,7 @@
 #include "header.uh"
 
 INTERFACE() {
+    QUERY(value, uint32_t);
     REQUEST(right_out, ARG(uint32_t) data);
     SERVICE(left_in, ARG(uint32_t) data);
 }
@@ -17,3 +18,5 @@ SERVICE(left_in, ARG(uint32_t) data) {
     datareg.setnext(data);
     right_out(data + 1);
 }
+
+QUERY(value, uint32_t) { return datareg.get(); }

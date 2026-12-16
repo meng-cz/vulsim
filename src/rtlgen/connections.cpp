@@ -18,23 +18,13 @@
 #include "component/package.hpp"
 #include <limits>
 #include <map>
+#include <set>
+#include "instance_graph.h"
 
 namespace rtlgen {
 namespace detail {
 
 namespace {
-const VulStaticModuleInstance &findChildTemplateByName(
-    const VulStaticModuleInstance &mod,
-    const string &name
-) {
-    for (const auto &child : mod.children) {
-        if (child->instance_path.back() == name) {
-            return *child;
-        }
-    }
-    throw VulException("Child instance template not found: " + name);
-}
-
 string childQuerySignalBase(const string &instance_name, const string &query_name) {
     return instance_name + "_" + query_name;
 }
@@ -53,25 +43,24 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
     // L-CS 需要wire，逻辑子模块-子实例
 
     // Concrete child ports and wiring use the same endpoint expansion as analysis.
-    auto childNamed = [&](const string &name) -> const VulStaticModuleInstance & {
-        for (const auto &child : ctx.module.children) if (child->instance_path.back() == name) return *child;
-        throw VulException("Concrete RTL child not found: " + name);
-    };
+    const ConcreteChildIndex children(ctx.module);
+    std::set<std::tuple<string, string, int64_t>> connected;
+    for (const auto &conn : ctx.module.concrete_connections)
+        connected.emplace(conn.serv_instance, conn.serv_name, conn.serv_port_index);
+    std::set<std::pair<string, string>> aliases;
+    for (const auto &use : ctx.module.child_service_uses)
+        aliases.emplace(use.instance_name, use.service_name);
+
     for (const auto &ptr : ctx.module.children) {
         const auto &child = *ptr;
         const string name = child.instance_path.back();
         vector<string> bindings{ ".clk(clk)", ".rstn(rstn)" };
         auto emitPorts = [&](const auto &ports, bool service) {
             for (const auto &[portname, port] : ports) {
-                const bool internal = service && std::any_of(child.concrete_connections.begin(), child.concrete_connections.end(), [&](const auto &conn) {
-                    return !conn.req_instance.empty() && conn.serv_instance.empty() && conn.serv_name == portname;
-                });
-                if (internal) continue;
+                if (service && child.child_driven_ports.contains(portname)) continue;
                 const string base = childServiceSignalBase(name, portname);
                 const string dims = port.is_arrayed ? "[" + std::to_string(port.array_size) + "]" : "";
-                const bool logic_ref = service && std::any_of(ctx.module.child_service_uses.begin(), ctx.module.child_service_uses.end(), [&](const auto &use) {
-                    return use.instance_name == name && use.service_name == portname;
-                });
+                const bool logic_ref = service && aliases.contains({name, portname});
                 auto arrayType = [&](string type) { return port.is_arrayed ? "std::array<" + type + ", " + std::to_string(port.array_size) + ">" : type; };
                 auto emit = [&](const string &childport, const string &signal, uint32_t width, bool hls_input) {
                     ctx.rtl_decl.push_back("wire " + (width == 1 ? "" : "[" + std::to_string(width - 1) + ":0] ") + signal + dims + ";\n");
@@ -95,10 +84,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
                     }
                 } else if (service) {
                     for (uint32_t idx = 0; idx < port.array_size; ++idx) {
-                        const bool connected = std::any_of(ctx.module.req_connections.begin(), ctx.module.req_connections.end(), [&](const auto &conn) {
-                            return conn.serv_instance == name && conn.serv_name == portname && (conn.serv_port_index < 0 || uint32_t(conn.serv_port_index) == idx);
-                        });
-                        if (!connected) {
+                        if (!connected.contains({name, portname, -1}) && !connected.contains({name, portname, idx})) {
                             const string suffix = port.is_arrayed ? "[" + std::to_string(idx) + "]" : "";
                             ctx.rtl_logic.push_back("assign " + reqservVldPort(base) + suffix + " = 1'b0;\n");
                             for (const auto &arg : port.args) ctx.rtl_logic.push_back("assign " + reqservArgPort(base, arg.name) + suffix + " = '0;\n");
@@ -133,23 +119,17 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
                 }
                 parameters += "." + parameter + "(" + literal + ")";
             }
-        } else {
-            auto coords = child.coordinateContext();
-            for (size_t idx = 0; idx < coords.size(); ++idx) {
-                if (idx) parameters += ", ";
-                parameters += ".__vul_idx_" + std::to_string(idx) + "(" + std::to_string(coords[idx]) + ")";
-            }
         }
-        const auto module_name = child.component ? child.component->module : child.simClassName();
+        const auto module_name = child.component ? child.component->module : child.rtlConcreteClassName();
         ctx.rtl_inst.push_back(module_name + (parameters.empty() ? "" : " #(" + parameters + ")") + " " + name + " (\n");
         for (size_t idx = 0; idx < bindings.size(); ++idx) ctx.rtl_inst.push_back("  " + bindings[idx] + (idx + 1 == bindings.size() ? "" : ",") + "\n");
         ctx.rtl_inst.push_back(");\n");
     }
-    for (const auto &conn : ctx.module.req_connections) {
-        const auto &source = conn.req_instance.empty() ? ctx.module.services.at(conn.req_name) : childNamed(conn.req_instance).requests.at(conn.req_name);
+    for (const auto &conn : ctx.module.concrete_connections) {
+        const auto &source = conn.req_instance.empty() ? ctx.module.services.at(conn.req_name) : children.at(conn.req_instance)->requests.at(conn.req_name);
         const auto &dest = conn.serv_instance.empty()
             ? (ctx.module.requests.contains(conn.serv_name) ? ctx.module.requests.at(conn.serv_name) : ctx.module.services.at(conn.serv_name))
-            : childNamed(conn.serv_instance).services.at(conn.serv_name);
+            : children.at(conn.serv_instance)->services.at(conn.serv_name);
         const string srcbase = conn.req_instance.empty() ? conn.req_name : childServiceSignalBase(conn.req_instance, conn.req_name);
         const string dstbase = conn.serv_instance.empty() ? conn.serv_name : childServiceSignalBase(conn.serv_instance, conn.serv_name);
         uint32_t count = conn.req_port_index >= 0 ? 1 : source.array_size;
@@ -173,7 +153,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
     for (const auto &group_entry : child_service_groups) {
         const string &alias_name = group_entry.first;
         const auto &group = group_entry.second;
-        const auto &target_child = findChildTemplateByName(ctx.module, group.front().instance_name);
+        const auto &target_child = *children.at(group.front().instance_name);
         auto serv_iter = target_child.services.find(group.front().service_name);
         if (serv_iter == target_child.services.end()) {
             throw VulException("Service " + group.front().service_name + " not found in child " + target_child.module_name);
@@ -296,7 +276,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
     for (const auto &group_entry : child_query_groups) {
         const string &alias_name = group_entry.first;
         const auto &group = group_entry.second;
-        const auto &target_child = findChildTemplateByName(ctx.module, group.front().instance_name);
+        const auto &target_child = *children.at(group.front().instance_name);
         auto query_iter = target_child.queries.find(group.front().query_name);
         if (query_iter == target_child.queries.end()) {
             throw VulException("Query " + group.front().query_name + " not found in child " + target_child.module_name);
