@@ -5,6 +5,7 @@ import os
 import subprocess
 import tempfile
 
+LITE = os.environ.get("VUL_REGRESSION_LEVEL") == "lite"
 ROOT=Path(__file__).resolve().parents[1]
 CIRCT_ENABLED = os.environ.get('VUL_REGRESSION_CIRCT', '1') != '0'
 BACKENDS = [('sim','vulsimgen'), ('native','vulrtlgen')]
@@ -51,8 +52,9 @@ with tempfile.TemporaryDirectory(prefix='pipeline-instances-') as directory:
         out=case/backend
         flags=['--circt'] if backend=='circt' else []
         run([ROOT/'build'/tool,'-m',case/'Main.utb','-f','-o',out,*flags])
-        run([out/'run.sh'])
-        if tool=='vulrtlgen':
+        if not LITE:
+            run([out/'run.sh'])
+        if tool=='vulrtlgen' and (not LITE or backend=='native'):
             release=case/(backend+'-release')
             run([ROOT/'build'/tool,'-m',case/'Main.utb','-f','--release','-o',release,*flags])
             assert not list(release.rglob('*.pipeline_*.cpp'))

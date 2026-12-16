@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
     cat <<'EOF'
 Usage: bash regression.sh [lite|full] [--no-circt]
-  lite, --lite  Default. Smoke-test generator paths and primitive configurations after each change.
+  lite, --lite  Default. Check all projects and generator paths after each change.
   full, --full  Run all syntax, integration and long cycle checks before each version commit.
   --no-circt    Skip CIRCT in both Python checks and simulations.
 See regression/README.md for coverage and logs.
@@ -40,22 +40,25 @@ if (( run_circt )); then
     backends+=(circt)
 fi
 
-# Keep lite explicit. Full automatically picks up new projects and Python tests.
-python_files=(regression/smoke_paths.py)
-main_files=(regression/smoke/Main.utb)
-for file in "${python_files[@]}" "${main_files[@]}"; do
+# Both levels discover the same projects and standalone tests.
+for file in regression/smoke_paths.py regression/smoke/Main.utb; do
     if [[ ! -f "$file" ]]; then
         echo "[regression] Missing smoke test: $file" >&2
         exit 1
     fi
 done
-if [[ "$level" == full ]]; then
-    python_files=(regression/*.py)
-    main_files=(regression/*/Main.utb)
-fi
+python_files=(regression/*.py)
+main_files=(regression/*/Main.utb)
 echo "[regression] Level: $level | backends: ${backends[*]} | Python: ${#python_files[@]} | projects: ${#main_files[@]}"
 cmake -S . -B build
 cmake --build build --parallel
+
+if [[ "$level" == lite ]]; then
+    status=0
+    python3 regression/tools/lite.py "${python_files[@]}" "${main_files[@]}" || status=$?
+    if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return "$status"; fi
+    exit "$status"
+fi
 
 summaries=()
 passed=0

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Unified declarations through global headers, versions, bindings and generators."""
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 
+LITE = os.environ.get("VUL_REGRESSION_LEVEL") == "lite"
 ROOT = Path(__file__).resolve().parents[1]
 
 def run(command):
@@ -86,7 +88,8 @@ SIMULATION() {
     for tool in ("vulsimgen", "vulrtlgen"):
         out = path / tool
         require([str(ROOT / "build" / tool), "-m", str(path / "Main.utb"), "-f", "-o", str(out)])
-        require([str(out / "run.sh")])
+        if not LITE:
+            require([str(out / "run.sh")])
         print(f"generator declaration check PASS: {tool}, named headers/versions/bindings/all connections")
 
     shapes = path / "shapes"
@@ -114,7 +117,8 @@ SIMULATION() {
     for tool in ("vulsimgen", "vulrtlgen"):
         out = path / (tool + '-shapes')
         require([str(ROOT / "build" / tool), "-m", str(shapes / "Main.utb"), "-f", "-o", str(out)])
-        require([str(out / "run.sh")])
+        if not LITE:
+            require([str(out / "run.sh")])
         print(f"generator declaration check PASS: {tool}, explicit child alias shape")
 
     (path / "Main.utb").write_text('''#include <run.hpp>
@@ -205,5 +209,6 @@ SIMULATION() {
                             ("memory", resources / "Main.utb")]:
             out = path / (tool + '-' + label)
             require([str(ROOT / "build" / tool), "-m", str(main), "-f", "-o", str(out)])
-            require([str(out / "run.sh")])
+            if not LITE:
+                require([str(out / "run.sh")])
             print(f"generator declaration check PASS: {tool}, {label}")

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Concrete array identities, coordinate binding, generated naming and diagnostics."""
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 
+LITE = os.environ.get("VUL_REGRESSION_LEVEL") == "lite"
 ROOT = Path(__file__).resolve().parents[1]
 SIMGEN = ROOT / "build/vulsimgen"
 RTLGEN = ROOT / "build/vulrtlgen"
@@ -24,6 +26,9 @@ def case(name, modules, body="sim_nextcycle();", expected_error=None, check=None
             'TOP("./Top.vul");\nPROJECT(".");\nQUERY(result, uint32_t);\n'
             'SIMULATION() { ' + body + ' }\n'
         )
+        # The nested query combines parameter arithmetic with a narrow register.
+        # A width regression can pass generation and still change the result.
+        simulate = not LITE or name == "nested-structure"
         result = run([str(SIMGEN), "-m", str(path / "Main.utb"), "-f", "-o", str(path / "out")])
         if expected_error:
             if result.returncode == 0 or expected_error not in result.stdout:
@@ -33,18 +38,21 @@ def case(name, modules, body="sim_nextcycle();", expected_error=None, check=None
                 raise RuntimeError(f"{name}: generation failed\n{result.stdout}")
             if check:
                 check(path / "out", result.stdout)
-            simulated = run([str(path / "out/run.sh")])
-            if simulated.returncode:
-                raise RuntimeError(f"{name}: simulation failed\n{simulated.stdout}")
-        if rtl:
+            if simulate:
+                simulated = run([str(path / "out/run.sh")])
+                if simulated.returncode:
+                    raise RuntimeError(f"{name}: simulation failed\n{simulated.stdout}")
+        # Keep name sharing, nested parameterization and array scheduling in lite.
+        if rtl and (not LITE or rtl_check or name in ("nested-structure", "array-priority-connected")):
             generated = run([str(RTLGEN), "-m", str(path / "Main.utb"), "-f", "-o", str(path / "rtl")])
             if generated.returncode:
                 raise RuntimeError(f"{name}: RTL generation failed\n{generated.stdout}")
             if rtl_check:
                 rtl_check(path / "rtl", generated.stdout)
-            simulated = run([str(path / "rtl/run.sh")])
-            if simulated.returncode:
-                raise RuntimeError(f"{name}: RTL simulation failed\n{simulated.stdout}")
+            if simulate:
+                simulated = run([str(path / "rtl/run.sh")])
+                if simulated.returncode:
+                    raise RuntimeError(f"{name}: RTL simulation failed\n{simulated.stdout}")
         print(f"generator array check PASS: {name}")
 
 

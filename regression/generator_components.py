@@ -9,6 +9,7 @@ import tempfile
 import warnings
 import zipfile
 
+LITE = os.environ.get("VUL_REGRESSION_LEVEL") == "lite"
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "example-component"
 RELAY = LIBRARY / "OffsetRelay"
@@ -308,6 +309,13 @@ def main():
         archive_dir.mkdir()
         archive = archive_dir / "OffsetRelay.vulcomp"
         package_zip(archive, RELAY)
+        if LITE:
+            generate("vulsimgen", RELAY_MAIN, work / "zip-sim", "--component", archive)
+            assert EXPECTED_RELAY in run("bash", work / "zip-sim/run.sh")
+            generate("vulrtlgen", RELAY_MAIN, work / "zip-rtl", "--component", archive)
+            assert (work / "zip-rtl/components.f").is_file()
+            test_rejections(work, archive)
+            return
         test_generation(work, archive)
         test_rejections(work, archive)
         test_manifest_precedence(work)

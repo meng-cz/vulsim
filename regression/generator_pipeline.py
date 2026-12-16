@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 
+LITE = os.environ.get("VUL_REGRESSION_LEVEL") == "lite"
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'regression/pipeline'
 CIRCT_ENABLED = os.environ.get('VUL_REGRESSION_CIRCT', '1') != '0'
@@ -32,7 +33,7 @@ def generate(tool, case, output, success=True, circt=False):
 
 with tempfile.TemporaryDirectory(prefix='vul-pipeline-') as directory:
     base = Path(directory)
-    for latency in (1, 2, 3, 4, 8):
+    for latency in ((1,) if LITE else (1, 2, 3, 4, 8)):
         case = base/f'case{latency}'
         shutil.copytree(FIXTURE, case)
         header = case/'header.uh'
@@ -40,8 +41,9 @@ with tempfile.TemporaryDirectory(prefix='vul-pipeline-') as directory:
         for backend, tool in BACKENDS:
             out = base/f'{backend}{latency}'
             generation_log = generate(tool, case, out, circt=(backend == 'circt'))
-            log = run([out/'run.sh'])
-            assert f'PIPELINE PASS latency={latency}' in log, log
+            if not LITE:
+                log = run([out/'run.sh'])
+                assert f'PIPELINE PASS latency={latency}' in log, log
             if backend != 'sim':
                 sv = (out/'sim/top.sv').read_text()
                 assert 'begin : __vul_pipeline_transform' in sv
@@ -119,6 +121,9 @@ with tempfile.TemporaryDirectory(prefix='vul-pipeline-') as directory:
         'helper captures register': 'REGISTER(other, Int<16>); HELPER() { Int<16> bad() { return other.get(); } } '+default.replace('b=a;', 'b=bad();'),
         'internal storage access': default+' TICK_IMPL() { auto x=__vul_store_a.get(); }',
     }
+    if LITE:
+        invalid_logic = {key: invalid_logic[key] for key in
+                         ('input read outside', 'input write inside', 'hidden OVALID')}
     for name, source in invalid_logic.items():
         (case/'Top.vul').write_text(source)
         out = base/'bad-sim'
