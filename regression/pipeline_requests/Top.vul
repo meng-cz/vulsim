@@ -1,0 +1,31 @@
+#pragma once
+#include "header.uh"
+SERVICE(push, ARG(uint32_t) word, ARG(bool) valid);
+SERVICE(start, ARG(uint32_t) word, RESP(uint32_t) tag);
+SERVICE(lookup, ARG(uint32_t) tag, RESP(uint32_t) value);
+SERVICE(finish, ARG(uint32_t) value);
+REQUEST(heartbeat);
+QUERY(checksum, uint32_t);
+QUERY(counts, uint32_t);
+CHILD_INSTANCE(Worker, worker);
+CONNECT_S_CS(push, worker, push);
+CONNECT_CR_S(worker, start, start);
+CONNECT_CR_S(worker, lookup, lookup);
+CONNECT_CR_S(worker, finish, finish);
+CONNECT_CR_R(worker, heartbeat, heartbeat);
+REGISTER(acc, uint32_t);
+REGISTER(issued, uint32_t);
+REGISTER(sent, uint32_t);
+SERVICE(start, ARG(uint32_t) word, RESP(uint32_t) tag) {
+    issued.setnext(issued + 1U);
+    tag = word + issued;
+}
+SERVICE(lookup, ARG(uint32_t) tag, RESP(uint32_t) value) {
+    value = tag * 7U;
+}
+SERVICE(finish, ARG(uint32_t) value) {
+    acc.setnext(acc + value);
+    sent.setnext(sent + 1U);
+}
+QUERY(checksum, uint32_t) { return acc; }
+QUERY(counts, uint32_t) { return issued * 65536U + sent; }

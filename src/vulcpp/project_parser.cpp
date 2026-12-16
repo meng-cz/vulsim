@@ -711,7 +711,13 @@ VulStaticProject parseVcppStaticProjectImpl(
     project.top_module_instance->parent = sim_top;
 
     materializeConcreteConnections(sim_top);
-    setupUpdateSequence(sim_top);
+    auto &callbacks = project.test_harness.callback_order;
+    for (const auto &name : project.test_harness.service_order) {
+        auto it = fake_main->services.find(name);
+        if (it == fake_main->services.end()) continue; // Diagnosed during harness binding.
+        for (uint32_t idx = 0; idx < it->second.array_size; ++idx) callbacks.push_back({{name, idx}});
+    }
+    setupUpdateSequence(sim_top, callbacks);
 
     printf("Setup complete.\n");
 

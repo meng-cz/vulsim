@@ -88,7 +88,8 @@ vector<string> splitTopLevelArgs(
 
 bool overlapsExisting(const vector<Replacement> &repls, uint32_t start, uint32_t end);
 
-vector<TokenInfo> tokenizeWithLibclang(const string &code);
+vector<TokenInfo> tokenizeWithLibclang(const string &code, CXCursorVisitor visitor = nullptr,
+                                      CXClientData data = nullptr);
 
 string applyReplacements(string code, vector<Replacement> repls);
 

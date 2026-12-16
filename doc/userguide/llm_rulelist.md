@@ -327,9 +327,10 @@ SIMULATION() {
 
 ## PIPELINE
 
-- `PIPELINE(name, latency, IREG(...), OREG(...), IVALID(...), OVALID(...)) { ... }` 只在模块实现中使用，latency>0；边界输入生效后恰好 latency 周期写入边界输出。
-- IREG 接受 name/type/ports 和可选复位块，外部只有 setnext；OREG 仅接受 name/type，外部只读，禁止 ports 和复位块。两者禁止 dims，类型及其别名目标必须非数组；结构体可含数组字段。内部输入是 const 值参数，输出是引用参数，不可访问其他 VUL 组件，仅可调用自封闭帮助函数。
-- IVALID/OVALID 可同时省略，否则各唯一一个；固定 bool 标量、零初始化，仅 IVALID 允许 ports。内部可读 IVALID，不能访问 OVALID；simgen 自动推进 valid；rtlgen 将端口名交给 RTLZZ，在物化后生成等延迟 valid 链。
-- valid 不暂停流水线。simgen 跳过无效输入计算和无效缓冲的数据传递，valid 始终推进；rtlgen 的 valid 链持续推进，中间数据寄存器由来源阶段的 valid 使能，各阶段直接引用 IVALID 时读取对应阶段的 valid；OVALID 为 false 时数据不可依赖。simgen 复位仍无条件计算初值。未写入的 IVALID 保持，脉冲需明确写 false。rtlgen 必须完整定义每个 OREG，simgen 不作完整赋值／可综合检查。
-- IREG/IVALID 有复位；OREG 禁止用户复位块，其复位值由输入初值运行函数推导。全部内部寄存器、缓冲和输出恢复对应推导值，OVALID 为 false，复位清除在途事务。rtlgen 采用同步低有效 rstn 复位字面量。
-- RTLZZ 原生后端插入 latency−1 级内部寄存器；simgen 使用同级数缓冲。普通逻辑的 CIRCT 设置不改变 PIPELINE 后端。
+- `PIPELINE(name, latency, IREG(...), OREG(...), IVALID(...), OVALID(...)) { ... }` 只在模块实现中使用。普通计算流水线至少各有一个 IREG 和 OREG。输入在边沿 k 生效，输出在边沿 k+latency 生效。
+- IREG 可设 ports 和复位块，外部只写。OREG 禁止 ports 和复位块，外部只读。均禁止 dims 和数组类型，允许结构体含数组。内部输入只读，OREG 必须在所有路径赋值。仅可使用端点、类型、配置常量、纯帮助函数和本流水线声明的请求。
+- 在模块中声明请求签名，在端点列表用 `REQUEST(name, stage=N)` 引用。每个请求由一条流水线独占。流水线请求不参与模块更新顺序推导，不得依赖流水线与其他服务或 TICK 的相对执行顺序。N 为 1 到 latency 的常量，调用周期从边沿 k+N−1 开始。含请求时可无 IREG 和 OREG。无 OREG、OVALID 时可省略 latency，取最大 N。
+- 请求直接写在流水线函数体内，不能放入局部 lambda。循环中可调用请求，同一端口每周期至多调用一次，握手被拒绝也计数。嵌套调用先求实参，再执行外层请求。每个具体端口只允许一处调用，批量调用占用全部端口，`if constexpr` 舍弃的分支不计。
+- 同一笔输入可跳过请求，实际调用级数须单调不减，同级请求按代码顺序执行。握手失败返回 false，不能使用失败响应。流水线始终推进，不重试。simgen 用 C++20 协程等待调用级并检查逆序，rtlgen 固定事务端口级数，禁止从后级向前级传值。非发布版 RTL 在末级检查逆序。
+- IVALID、OVALID 可成对声明或同时省略，含请求时还可单独声明 IVALID。均为 bool 标量，只有 IVALID 可设 ports。内部可读 IVALID，不可访问 OVALID。未写入的 IVALID 保持，脉冲需明确写 false。空拍不发请求，OVALID 为 false 时不要依赖输出数据。
+- 普通计算流水线由输入初值推导输出和内部复位值。含请求的流水线复位时清空在途任务并清零输出，不调用请求。无 IVALID 时复位后每周期接收输入。

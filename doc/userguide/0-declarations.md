@@ -40,7 +40,8 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 | `CONNECT_CR_S` | `srcchild, srcreq, dstserv` |
 | `CONNECT_CR_R` | `srcchild, srcreq, dstreq` |
 | `CONNECT_S_CS` | `srcserv, dstchild, dstserv` |
-| `PIPELINE` | `name, latency`，末尾 IREG／OREG／IVALID／OVALID 声明序列 |
+| `PIPELINE` | `name, latency`，末尾 IREG／OREG／IVALID／OVALID／REQUEST 声明序列。含请求且无写回时可省略 latency |
+| `PIPELINE` 内的 `REQUEST` | `name, stage`，引用本模块已有的请求，级数从 1 开始 |
 | `IREG` | `name, type, ports=1`，禁止 dims |
 | `OREG` | `name, type`，禁止 ports、dims 和复位块 |
 | `IVALID` | `name, ports=1`，固定 bool 标量、零初始化 |
@@ -76,7 +77,7 @@ QUERY 不接受阵列属性，也没有模板坐标调用。带 INTERFACE 的模
 
 运行期资源方法、事务调用坐标与连接端点索引规则保持原有语义。
 
-PIPELINE 仅用于模块实现；IREG、OREG、IVALID、OVALID 仅允许作为其嵌套端点。IREG／OREG 只接受非数组类型（包括解析类型别名后的类型），不接受 dims（包括空列表）；结构体可以含数组字段。OREG 不接受 ports，即使 ports=1 也非法。valid 必须成对且唯一，只有 IREG 可带复位块。端点半寄存器 API、周期计数及输出复位限制见 [流水线块](3-module.md#流水线块-pipeline)。
+PIPELINE 仅用于模块实现；IREG、OREG、IVALID、OVALID 仅允许作为其嵌套端点。IREG／OREG 只接受非数组类型（包括解析类型别名后的类型），不接受 dims（包括空列表）；结构体可以含数组字段。OREG 不接受 ports，即使 ports=1 也非法。只有 IREG 可带复位块。普通流水线的 valid 必须成对且唯一。含请求的流水线允许单独使用 IVALID，省略 latency 时取最大的 stage，声明 OREG 或 OVALID 时必须指定 latency。端点半寄存器 API、周期计数及输出复位限制见 [流水线块](3-module.md#310-流水线块-pipeline)。
 
 ## 迁移规则
 

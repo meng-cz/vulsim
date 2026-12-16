@@ -20,6 +20,12 @@
 
 namespace apiinline {
 
+bool parseRequestCall(const string &code, const vector<TokenInfo> &tokens, int name_idx,
+                      string &idx_expr, int &open_idx, int &close_idx);
+
+InlineCode inlinePipelineRequests(const VulStaticModuleInstance &module, const VulStaticBundleLib &bundlelib,
+                                  const VulStaticPipeline &pipe, bool check_order, vector<string> &helpers);
+
 vector<string> inlineRequestAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,

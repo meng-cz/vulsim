@@ -17,7 +17,7 @@
 #include <array>
 #include <string_view>
 
-inline constexpr std::array<std::string_view, 12> VulLibFiles = {
+inline constexpr std::array<std::string_view, 13> VulLibFiles = {
     "vullib.h",
     "common.h",
     "idpool.hpp",
@@ -27,6 +27,7 @@ inline constexpr std::array<std::string_view, 12> VulLibFiles = {
     "queue.hpp",
     "ram.hpp",
     "storage.hpp",
+    "pipeline.hpp",
     "fixint.hpp",
     "vcdrecord.hpp",
     "main.cpp",

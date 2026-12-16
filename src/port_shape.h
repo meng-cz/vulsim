@@ -21,7 +21,8 @@ string portSubscript(uint32_t index, const vector<ConfigRealValue> &dims);
 string portIndexExpression(const string &coordinates, const vector<ConfigRealValue> &dims);
 string portFlatName(const string &name);
 string portBulkArguments(const VulStaticReqServ &port);
-string portBulkBody(const VulStaticReqServ &port, const string &callee, bool lambda = false);
+string portBulkBody(const VulStaticReqServ &port, const string &callee, bool lambda = false,
+                    const string &first_argument = {});
 string portRequestFacade(const VulStaticReqServ &port);
 vector<uint32_t> portCallSlots(const vector<ConfigRealValue> &dims, const string &coordinates, const VulStaticConfigLib &config);
 string lowerPortIndexDims(string code, const vector<ConfigRealValue> &dims, const VulStaticConfigLib &config);

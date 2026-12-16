@@ -16,6 +16,7 @@
 #include "common.hpp"
 #include "instance_graph.h"
 #include "apiinline/apiinline.hpp"
+#include "apiinline/request.hpp"
 #include "apiinline/utils.hpp"
 #include "debugmap.hpp"
 #include <algorithm>
@@ -258,12 +259,18 @@ RTLGenResult genModuleRTL(
         unit.reset_source = source;
         unit.reset_top = unit.top_function + "_reset_inputs";
         vector<string> reset_body;
-        string signature = "void __vul_compute(";
+        const bool transactional = !pipe.requests.empty();
+        unit.kind = transactional ? PipelineKind::Transactional : PipelineKind::Compute;
+        const string compute = "__vul_compute";
+        string signature = "void " + compute + "(";
         string arguments;
         vector<string> body, pack;
+        const bool check_order = !release && pipe.requests.size() > 1;
+        if (transactional) emitPipelineRequests(ctx, pipe, unit, body, check_order);
         for (const auto &name : pipe.endpoints) {
             const auto it = std::find_if(module.registers.begin(), module.registers.end(), [&](const auto &r) { return r.name == name; });
             const auto &reg = *it;
+            if (transactional && reg.role == VulRegisterRole::OutputValid) continue;
             uint32_t width = 0;
             vector<FlatField> fields;
             flatten_type_signature(reg.signature, local_bundlelib, "value", width, fields);
@@ -293,9 +300,9 @@ RTLGenResult genModuleRTL(
                     }
                 }
                 reset_body.push_back("}\n");
-            } else unit.output_shapes[name] = {width, reg.dims.empty() ? 1 : static_cast<int>(reg.dims[0])};
+            } else if (!transactional) unit.output_shapes[name] = {width, reg.dims.empty() ? 1 : static_cast<int>(reg.dims[0])};
             unit.bindings.emplace_back(port, input ? "__vul_pipeline_q_" + name : "__vul_pipeline_d_" + name);
-            if (reg.role == VulRegisterRole::InputValid) unit.input_valid_name = port;
+            if (!transactional && reg.role == VulRegisterRole::InputValid) unit.input_valid_name = port;
             if (reg.role == VulRegisterRole::OutputValid) {
                 unit.output_valid_name = port;
                 continue; // RTLZZ owns this output; no bypass in the source.
@@ -322,12 +329,19 @@ RTLGenResult genModuleRTL(
             signature += (input ? "const " : "") + type + " &" + name;
             arguments += value;
         }
-        source.push_back(signature + ") {\n");
-        vulDebugAppendLines(source, unit.debug, pipe.codelines, pipe.codelines_debug);
+        if (transactional) {
+            auto lowered = apiinline::inlinePipelineRequests(module, local_bundlelib, pipe, check_order, source);
+            source.push_back(signature + ") {\n");
+            if (check_order) source.push_back("uint32_t __vul_pipeline_previous = 0;\n");
+            vulDebugAppendLines(source, unit.debug, lowered.lines, lowered.debug);
+        } else {
+            source.push_back(signature + ") {\n");
+            vulDebugAppendLines(source, unit.debug, pipe.codelines, pipe.codelines_debug);
+        }
         source.push_back("}\n");
         source.push_back("void " + unit.top_function + "() {\n");
         source.insert(source.end(), body.begin(), body.end());
-        source.push_back("__vul_compute(" + arguments + ");\n");
+        source.push_back(compute + "(" + arguments + ");\n");
         source.insert(source.end(), pack.begin(), pack.end());
         source.push_back("}\n");
         unit.reset_source.push_back("void " + unit.reset_top + "() {\n");

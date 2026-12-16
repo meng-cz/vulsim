@@ -106,7 +106,9 @@
 **文件功能**：实现 Request/Service API 调用到握手端口和参数端口的 inline 替换。
 
 **主要函数**
-- `inlineRequestAPIs(...)`：扫描并替换 request/service 调用。
+- `parseRequestCall(...)`：解析请求模板下标和实参范围，供协程检查点和 RTL 内联共用。
+- `inlineRequestAPIs(...)`：扫描并替换普通 request/service 调用。
+- `inlinePipelineRequests(...)`：替换静态分析记录的调用前缀，保留原始实参中的嵌套请求。开启顺序检查时，生成的 helper 通过引用更新同一笔输入上一次调用的级数。
 - `emitRequestBody(...)`：生成一次请求调用的 valid、参数和返回值端口操作。
 - `requestHelperDef(...)`：为握手与非握手请求统一生成文件级 helper，直接访问全局请求端口；arrayed Request 的槽位保持为编译期非类型模板参数。
 - `requestReadyPrelude(...)`：生成直接作为 if 条件的请求调用预处理代码。
@@ -118,6 +120,7 @@
 
 **主要函数**
 - `inlineRequestAPIs(...)`：对请求/服务相关 API 调用执行端口化替换。
+- `parseRequestCall(...)` / `inlinePipelineRequests(...)`：声明请求解析及流水线专用的调用替换接口。
 
 ## src/apiinline/utils.cpp
 
@@ -136,7 +139,7 @@
 - `defaultValueExprForType(...)`：生成类型默认值表达式。
 - `findMatching(...)`：在 token 序列中查找匹配括号位置。
 - `splitTopLevelArgs(...)`：按顶层逗号拆分调用参数。
-- `tokenizeWithLibclang(...)`：使用 libclang 对源码进行 token 化。
+- `tokenizeWithLibclang(...)`：使用 libclang 对源码进行 token 化，可同时访问同一翻译单元的 AST。
 - `applyReplacementsWithDebug(...)`：应用文本替换并同步更新 debug 行号映射。
 - `normalizeTemplateLambdaCalls(...)`：识别生成的泛型 lambda，并将其 `name<...>(...)` 调用规范为 C++20 的 `name.template operator()<...>(...)`。
 
@@ -150,7 +153,7 @@
 - `InlineCode`：保存 inline 后代码行及其 debug 映射。
 - `packFlatFieldValueExpr(...)`：声明字段打包表达式生成函数。
 - `unpackFlatFieldValueExpr(...)`：声明字段解包表达式生成函数。
-- `tokenizeWithLibclang(...)`：声明 libclang token 化入口。
+- `tokenizeWithLibclang(...)`：声明 libclang token 化入口及可选的 AST 访问回调。
 - `normalizeTemplateLambdaCalls(...)`：声明生成泛型 lambda 调用语法的规范化入口。
 
 ## src/breakpoint.hpp
@@ -195,7 +198,7 @@
 **文件功能**：实现配置表达式的词法分析、语法分析、求值和引用提取。
 
 **主要函数**
-- `tokenizeConfigValueExpression(...)`：将配置表达式拆成 token。
+- `tokenizeConfigValueExpression(...)`：将配置表达式拆成 token，识别整数与布尔字面量。
 - `parseConfigValueExpression(...)`：将 token 序列解析为 AST。
 - `evaluateConfigValueExpression(...)`：计算配置表达式 AST 的整数值。
 - `parseReferencedIdentifier(...)`：提取表达式中引用的配置名。
@@ -301,7 +304,10 @@
 - `VulStaticModuleInstance`：表示静态化后的模块实例。
 - `VulStaticReqServ`：表示静态 request/service 定义。
 - `VulStaticRegister`：表示静态寄存器定义。
-- `VulTempPipeline` / `VulStaticPipeline`：保存流水线名称、延迟、端点、函数体和源码位置。
+- `VulTempPipeline` / `VulStaticPipeline`：保存流水线名称、延迟、端点、请求名到级数的映射、函数体和源码位置。
+- `VulPipelineCall`：记录调用范围、实参起点、数组下标和具体端口。静态流水线用 `calls` 和 `returns` 保存调用及外层返回位置。
+- `VulStaticModuleInstance::maxRequestPipelineLatency()`：递归计算含请求的流水线的最大延迟。
+- `ServiceCallback`：保存具体测试台端口和流水线来源标志，区分执行阶段回调与普通事务响应。
 - `VulRegisterRole`：区分普通寄存器、流水线数据和 valid 的输入／输出归属。
 - `VulTempKeyed` / `VulStaticKeyed` 统一保存键、可选值、哈希函数、位宽和展平字段。组相联表及两种优先级组件共用。
 - `VulTempPriorityQueue` / `VulStaticPriorityQueue` 保存容量、排序位宽、端口和时序。`storeKey()` 判断是否需要单独保留原始键。
@@ -318,12 +324,13 @@
 | 实现文件 | 主要函数与职责 |
 |---|---|
 | `instantiate.cpp` | `instantiateModule`；求值参数、配置和局部类型，按原顺序编排各静态化阶段；拒绝流水线函数及用户代码引用生成器保留的内部存储名称。 |
+| `pipeline.cpp` | `analyzePipelines` 检查请求声明、驱动归属和转发冲突。`pipelineTokens` 借助 Clang 求值局部编译期条件。`analyzeBody` 识别调用及外层返回，按实参先于外层请求的顺序记录调用，排除编译期舍弃分支后检查重复调用。 |
 | `transactions.cpp` | `staticalizeReqServ`、`staticalizeTransactions`、`staticalizeTicks` 匹配 Service／QUERY 声明与实现，检查 QUERY 返回类型和实现唯一性，合并声明与实现中的 debug 属性，保留逻辑块编号与 priority。 |
-| `resources.cpp` | `staticalizeResources` 求值寄存器、连线、存储组件和流水线的参数。检查容量、组路数、端口数、替换与调度策略，合并链表两端的属性。`keyed` 统一校验 KeyHash 并展平键值字段。检查流水线延迟和端点类型，登记边界寄存器。 |
+| `resources.cpp` | `staticalizeResources` 求值寄存器、连线、存储组件和流水线的参数。检查容量、组路数、端口数、替换与调度策略，合并链表两端的属性。`keyed` 统一校验 KeyHash 并展平键值字段。检查端点类型、请求引用和级数范围，为无写回流水线推导延迟。 |
 | `children.cpp` | `staticalizeChildren`；子实例维度与统一 PARAM 赋值，`PARAM(name)=COORD(dim)` 降低为坐标绑定。 |
 | `connections.cpp` | `staticalizeConnections`；连接索引解析、通配边界连接与子接口引出；QUERY 支持多通配，记录返回值外层形状与逐实例槽位。 |
 | `call_analysis.cpp` | `detectRequestCallInLogicBlocks`；`joinCode`、`transactionCallIndices`、`activeConstexprCode` 供调度阶段提取静态有效调用并保留诊断偏移。 |
-| `scheduling.cpp` | `setupUpdateSequence`；建立具体事务端点调用图，诊断调用环、重复调用、多更新源及更新约束环，将 priority 投影到公共祖先。 |
+| `scheduling.cpp` | `setupUpdateSequence`；建立具体事务端点调用图，诊断调用环、重复调用、多更新源及更新约束环，将 priority 投影到公共祖先。单独遍历流水线请求及其间接调用的服务，检查调用环与端口冲突，按同级调用顺序排列测试台回调，不产生模块更新顺序约束。 |
 | `detail.hpp` | `vulmodule::detail::InstantiationContext` 与内部阶段声明；共享目标实例、临时模块、配置／类型库和逻辑块编号。 |
 
 具体连接仍由 `materializeConcreteConnections` 展开；事务调用维度规则复用 `port_shape`。
@@ -363,7 +370,7 @@
 
 **主要函数/类型**
 - `RTLGenResult`：保存 skeleton、logic、debug map、资源文件列表及多个流水线编译单元。
-- `PipelineRTLUnit`：保存独立流水线源码、端口布局、延迟和映射；`reset_source` / `reset_top` 用于求值输入初值，`input_valid_name` / `output_valid_name` 指定 RTLZZ 管理的 valid 端口。
+- `PipelineKind` 区分普通计算流水线和含请求的流水线。`PipelineRTLUnit` 保存独立流水线源码、端口布局、延迟和映射；`reset_source` / `reset_top` 用于求值输入初值，`input_valid_name` / `output_valid_name` 指定普通流水线的 valid 端口，`port_stages` 记录事务端口在计算图中的固定级数。
 - `LogicRTLResult::output_reset_values`：按 OREG 名返回推导复位值，类型为 `map<string, vector<uint64_t>>`，低位 limb 在前，数组按逐元素布局拼接。
 - `LogicSubModuleName(...)`：生成逻辑子模块名称。
 - `genModuleRTL(...)`：声明唯一的 RTL skeleton/APIInline 生成入口。
@@ -376,9 +383,10 @@
 
 | 实现文件 | 主要函数与职责 |
 |---|---|
-| `module.cpp` | `genModuleRTL`；建立具体生成视图、编排处理阶段、组装输出和调试映射；为每个流水线构造独立 `PipelineRTLUnit`，复用类型打包布局。输出局部值不初始化，由 RTLZZ 检查完整定义；记录 IVALID／OVALID 端口名交给 RTLZZ，OVALID 不进入生成的计算函数，也不生成 valid bypass。 |
+| `module.cpp` | `genModuleRTL`；建立具体生成视图、编排处理阶段、组装输出和调试映射；为每个流水线构造独立 `PipelineRTLUnit`，复用类型打包布局。输出局部值不初始化，由 RTLZZ 检查完整定义；普通流水线把 valid 端口交给 RTLZZ，含请求时复用 REQUEST 内联和参数打包。 |
+| `pipeline_requests.cpp` | `emitPipelineRequests` 为流水线生成请求端口、级数锚点、有效位移位寄存器及请求使能逻辑。非发布模式下逐次比较同一笔输入的调用级数，在末级检查逆序标志。 |
 | `declarations.cpp` | `_procConstAndBundle`、`_procWires`；常量、类型、helper 和 wire。 |
-| `registers.cpp` | `_procRegisters`；寄存器端口、RTL 实例、零初始化及用户复位块；流水线输入保留仲裁和复位，输出每周期采样，仅流水线驱动 D。输出复位字面量占位符由 RTLZZ 报告回填。 |
+| `registers.cpp` | `_procRegisters`；寄存器端口、RTL 实例、零初始化及用户复位块；流水线输入保留仲裁和复位，普通输出复位值由 RTLZZ 报告回填，含请求的输出清零并按末级有效位写回。 |
 | `transactions.cpp` | `_procRequests`、`_procServicesAndTicks`、`_procQueries` 生成事务端口、逻辑入口及 priority。发布模式跳过调试 QUERY 的端口和实现。 |
 | `connections.cpp` | `_procChildrenAndConnection` 生成子模块线网与 Service／Query 引出。通配 QUERY 逐实例解包到快照数组，发布模式跳过调试 QUERY 的连线和别名。 |
 | `schedulers.cpp` | `_procSchedulers` 为 PRIORITYQUEUE / PRIORITYMAP 配置原始键保留、排序位宽与可选值端口，生成编号池实例和连线。 |
@@ -386,7 +394,7 @@
 | `maps.cpp` | `_procMaps` 为四类组相联表生成读写端口数组、逐端口缺省驱动及参数化 VulMap 实例，按哈希宽度和组件类型选择短标签和值存储。 |
 | `queues.cpp` | `_procQueues`；Queue／QueueMP 端口及 RTL 实例，计数输入使用硬件计数位宽。 |
 | `memories.cpp` | `_procBRAMAndROM` 生成存储器端口和实例。普通模式登记 ROM 资源文件，发布模式由 `emitROMData` 解析初始化数据并生成 SystemVerilog 常量数组。 |
-| `verilator.cpp` | `genVerilatorTestMainCpp`；测试绑定、数组事务与复位，宽端口按 Verilator 存储布局转换。 |
+| `verilator.cpp` | `genVerilatorTestMainCpp`；测试绑定、数组事务与复位，宽端口按 Verilator 存储布局转换。在 `sim_execute` 期间按具体端口的调用顺序执行同级流水线请求。在同一周期的多次求值间保留握手结果和响应，复位期间禁止流水线回调。 |
 | `common.hpp` / `common.cpp` | `ArgPort`、端口命名、字段表达式和参数展平。`addArrayPort` 为链表、组相联表、优先队列和编号池生成 HLS 数组、初始化及 RTL 连线，声明在 `detail.hpp`。 |
 | `detail.hpp` | `rtlgen::detail::RTLGenContext`、内部处理阶段；集中持有代码缓冲区和调试映射。 |
 
@@ -405,11 +413,11 @@
 **文件功能**：封装对 RTLZZ 编译接口的调用，并将其进度事件呈现为 stdout 上的单行动态状态。
 
 **主要函数**
-- `generateLogicRTLWithRTLzz(...)`：读取 logic C++，为 RTLZZ 安装带模块名的进度回调，以 `\r` 原地刷新当前阶段/优化轮次，结束或异常时收尾换行，并生成 SystemVerilog 文本。流水线使用原生后端，内部级数为 `latency−1`，传递专用 valid 端口配置；先常量编译输入复位源，再根据划分后的 DAG 求值内部和输出复位值。
+- `generateLogicRTLWithRTLzz(...)`：读取 logic C++，为 RTLZZ 安装带模块名的进度回调，以 `\r` 原地刷新当前阶段/优化轮次，结束或异常时收尾换行，并生成 SystemVerilog 文本。流水线使用所选原生或 CIRCT 后端，内部级数为 `latency−1`。普通计算流水线传递 valid 配置和输入复位值，含请求时传递事务端口的零起始级数。
 
 ## src/rtlzz_bridge.hpp
 
-**文件功能**：声明 RTLZZ 桥接函数、流水线配置和结果结构。`RTLzzLogicRTLResult` 包含 RTL、调试报告及输出复位值。
+**文件功能**：声明 RTLZZ 桥接函数、配置和结果结构。`RTLzzCompileConfig` 汇集编译选项，内含流水线级数、初值和端口配置 `RTLzzPipelineConfig`。`RTLzzLogicRTLResult` 包含 RTL、调试报告及输出复位值。
 
 **主要函数**
 - `generateLogicRTLWithRTLzz(...)`：声明 logic C++ 到 RTL 文本的转换入口。
@@ -433,12 +441,13 @@
 |---|---|
 | `common.cpp` | `genCurrentTimeString`、内部 `genHeaderPrelude` 与共享子实例命名辅助。 |
 | `headers.cpp` | `genStaticConfigHeaderCode`、`genStaticBundle`、`genStaticBundleHeaderCode`、`genStaticGlobalHelperHeaderCode`、`genStaticProjectHeaderCode`。 |
-| `module.cpp` | `genStaticModuleCodeHpp`；局部声明、Tick／helper、功能阶段编排及最终声明／实现组装；在模块自身执行节点调用隔离的流水线计算作用域，读取旧缓冲队尾，提交阶段推进 `latency−1` 级数据和 valid 缓冲。输入全部复位后执行一次组合函数，设置输出复位值并填满所有缓冲；构造和再次复位均无条件执行。有 valid 时跳过无效输入计算和无效数据搬移，valid 在全部数据搬移后推进，无需填充计数。 |
-| `transactions.cpp` | `emitTransactions`；Request、Service、Query 包装及边界 Service 转发。 |
-| `resources.cpp` | `emitResources` 生成状态组件实例、复位代码、周期提交和资源清单。`keyTraits` 为组相联表和优先级组件生成哈希函数，为组相联表生成完整键比较。流水线端点使用独立存储和半寄存器包装，输出由流水线计算函数复位。 |
+| `module.cpp` | `genStaticModuleCodeHpp`；局部声明、Tick／helper、功能阶段编排及最终声明／实现组装；在模块自身执行节点调用隔离的流水线计算作用域，普通流水线读取旧缓冲队尾，提交阶段推进 `latency−1` 级数据和 valid 缓冲。输入全部复位后执行一次组合函数，设置输出复位值并填满所有缓冲；构造和再次复位均无条件执行。有 valid 时跳过无效输入计算和无效数据搬移，valid 在全部数据搬移后推进，无需填充计数。 |
+| `pipeline.cpp` | `emitRequestPipeline` 生成保存输入副本和局部变量的协程。`checkpoints` 生成请求包装函数，按值保存 ARG，按引用保存 RESP，实参求值后等待调用级。只将流水线外层的 return 转到末级写回。 |
+| `transactions.cpp` | `emitTransactions`；Request、Service、Query 包装及边界 Service 转发。`ServiceCallGuard` 为模块和 Main 生成按端口检查的每周期调用断言。 |
+| `resources.cpp` | `emitResources` 生成状态组件实例、复位代码、周期提交和资源清单。`keyTraits` 为组相联表和优先级组件生成哈希函数，为组相联表生成完整键比较。流水线端点使用独立存储和半寄存器包装，普通输出由流水线计算函数复位。 |
 | `hierarchy.cpp` | `emitHierarchy`；具体子实例类型、坐标模板、请求连接与子接口引出；通配 QUERY 生成无参快照函数，以通配维度嵌套返回 std::array。 |
 | `tracing.cpp` | `emitTracing`；trace 注册、阵列坐标过滤和周期采样；流水线端点直接追踪底层存储，避免向用户开放输入读接口。 |
-| `harness.cpp` | `genStaticTestHarnessCodeHpp`、`genStaticTestHarnessHpp`、`genStaticTestMainHpp`；测试绑定、trace／断点集成及 main。 |
+| `harness.cpp` | `genStaticTestHarnessCodeHpp`、`genStaticTestHarnessHpp`、`genStaticTestMainHpp`；测试绑定、trace／断点集成及 main。Main 的服务在判断握手前检查调用次数，提交和复位时清空标记。按最大请求流水线延迟配置共享协程调度器的环形队列，提交时推进时钟，复位时清空任务。 |
 | `detail.hpp` | `simgen::detail::ModuleGenContext`；持有完整具体生成视图、类名及各代码段／调试映射，生命周期覆盖所有阶段。 |
 
 RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成框架。
@@ -539,7 +548,7 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 **文件功能**：声明 API 的共享参数规格与归一化入口。
 
 - `normalizeDeclaration(...)`：统一名称／类型／属性的固定顺序及显式命名，拒绝重复参数、位置／命名混用错误、旧宏和同义属性；输出处理器所需的位置前缀与命名属性，保留隐式握手和原始源码位置。
-- 规范化 PIPELINE 必需的 name/latency 属性；嵌套端点由 `module_handlers.cpp` 解析后复用声明属性规则。
+- 规范化 PIPELINE 的 name/latency 属性和嵌套 REQUEST 的 name/stage，检查省略延迟的条件；嵌套端点由 `module_handlers.cpp` 解析后复用声明属性规则。
 - `PARAM(name)=COORD(dim)` 按参数名去重，使普通赋值与坐标绑定互斥。
 - 全局 header、模块、版本化接口／实现、测试入口与 TOP／PROJECT 路径扫描共享该入口；`common.cpp` 负责顶层赋值识别与方括号维度列表校验。
 
@@ -550,7 +559,7 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 - `parseKeyHash` 解析组相联表与优先级组件共用的单行哈希声明。
 - `VCPPModulePriorityQueue` 区分纯键和键值两种声明。`VCPPModuleIDPool` 登记编号池属性。
 - `VCPPModuleLinkedList` 收集链表的默认配置和头尾两端的覆盖属性。
-- PIPELINE 仅可在模块实现及选定的 VERSION 中声明。检查端点种类、用户复位块限制、valid 配对和模块级名称唯一性。IREG、OREG 禁止 dims，OREG 禁止 ports。
+- PIPELINE 仅可在模块实现及选定的 VERSION 中声明。解析请求级数并检查端点种类、用户复位块限制、valid 配对和模块级名称唯一性。IREG、OREG 禁止 dims，OREG 禁止 ports。
 
 ## src/vulcpp/module_parser.cpp / module_parser.hpp
 
@@ -561,7 +570,7 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 **文件功能**：读取 VULC++ 工程、递归实例化模块，并建立仿真 harness 与顶层的连接。
 
 - header 按命令行项目目录 → Main PROJECT → Top 文件级 PROJECT → Top 所在目录回退；全缺失时警告并跳过。`VulStaticProject::project_dir_path` 保存最终目录，供子模块和工具资源复制共用。`module_parser.cpp` 在全局 header 解析前扫描文件级 PROJECT，并在 VERSION 选择前移除该元数据。
-- `parseVcppStaticProjectImpl(...)`：解析工程并逐坐标展开具体实例，落实 `PARAM(name)=COORD(dim)` 坐标绑定和普通参数覆盖，保留声明路径用于共享模板文件；构建用于更新顺序分析的 TestMain；子 Request 驱动的顶层内部 Service 不添加虚构的外部调用源。
+- `parseVcppStaticProjectImpl(...)`：解析工程并逐坐标展开具体实例，落实 `PARAM(name)=COORD(dim)` 坐标绑定和普通参数覆盖，保留声明路径用于共享模板文件；构建用于更新顺序分析的 TestMain，按端口下标展开测试台回调表；子 Request 驱动的顶层内部 Service 不添加虚构的外部调用源。
 
 ## src/vulcpp/source_files.hpp
 

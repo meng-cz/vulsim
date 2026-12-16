@@ -81,14 +81,15 @@ string portBulkArguments(const VulStaticReqServ &port) {
     }
     return out;
 }
-string portBulkBody(const VulStaticReqServ &port, const string &callee, bool lambda) {
+string portBulkBody(const VulStaticReqServ &port, const string &callee, bool lambda,
+                    const string &first_argument) {
     string out;
     if (port.has_handshake) out += portArrayType("bool", port.port_dims) + " __vul_accepted{};\n";
     for (uint32_t i = 0; i < port.array_size; ++i) {
         const auto sub = portSubscript(i, port.port_dims);
         if (port.has_handshake) out += "__vul_accepted" + sub + " = ";
         out += callee + (lambda ? ".template operator()" : "") + "<" + std::to_string(i) + ">(";
-        string args;
+        string args = first_argument;
         for (auto ref : port.param_order) {
             if (!args.empty()) args += ", ";
             args += (ref.kind == VulReqServParamKind::Arg ? port.args.at(ref.index).name : port.rets.at(ref.index).name) + sub;

@@ -75,6 +75,8 @@ void _procConstAndBundle(RTLGenContext &ctx);
 void _procWires(RTLGenContext &ctx);
 void _procRegisters(RTLGenContext &ctx);
 void _procRequests(RTLGenContext &ctx);
+void emitPipelineRequests(RTLGenContext &ctx, const VulStaticPipeline &pipe,
+                          PipelineRTLUnit &unit, vector<string> &body, bool check_order);
 void _procServicesAndTicks(RTLGenContext &ctx);
 void _procQueries(RTLGenContext &ctx);
 void _procChildrenAndConnection(RTLGenContext &ctx);

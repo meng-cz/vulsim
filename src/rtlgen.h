@@ -31,7 +31,11 @@ inline string LogicSubModuleName(const ModuleName &module_name) {
     return "LogicSubModule_" + module_name;
 }
 
+enum class PipelineKind { Compute, Transactional };
+
 struct PipelineRTLUnit {
+    PipelineKind kind = PipelineKind::Compute;
+    std::map<string, int> port_stages;
     string name, top_function;
     string input_valid_name, output_valid_name;
     int latency = 1;

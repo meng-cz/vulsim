@@ -731,7 +731,7 @@ IDPOOL(tags, 16, alloc_ports=2, free_ports=1, policy=round_robin);
 
 ## 3.10 流水线块 PIPELINE
 
-`PIPELINE` 在模块实现或选定的 VERSION 中声明一个持续运行的计算流水线。其函数体只能访问输入参数、输出参数、类型、配置常量以及 header／HELPER 中的帮助函数，不能访问其他 VUL 组件或调用外部事务。
+`PIPELINE` 在模块实现或选定的 VERSION 中声明一个持续运行的计算流水线。其函数体只能访问输入参数、输出参数、类型、配置常量、header／HELPER 中的帮助函数及本流水线声明的请求。其他 VUL 组件仍须在流水线外访问。
 
 ```cpp
 PIPELINE(name=example, latency=3,
@@ -744,22 +744,77 @@ PIPELINE(name=example, latency=3,
 }
 ```
 
-`name, latency` 是必需属性，端点声明放在属性之后并以逗号分隔。latency 可使用 CONFIG、PARAMETER 常量，必须大于零。端点名称属于模块平铺命名空间：普通模块逻辑使用 `source.setnext<P>(value)`、`source_valid.setnext<P>(bool)` 写入输入，使用 `result.get()`、隐式转换、对应类型的只读索引读取输出。输入不提供读取接口，输出不提供写入或 hold/reset 控制接口。
+普通计算流水线必须指定 `name, latency`，端点声明放在属性之后并以逗号分隔。latency 可使用 CONFIG、PARAMETER 常量，必须大于零。端点名称属于模块平铺命名空间：普通模块逻辑使用 `source.setnext<P>(value)`、`source_valid.setnext<P>(bool)` 写入输入，使用 `result.get()`、隐式转换、对应类型的只读索引读取输出。输入不提供读取接口，输出不提供写入或 hold/reset 控制接口。
 
 IREG 接受 name、type、ports 和可选复位块。OREG 仅接受 name、type，禁止 ports 和复位块。两者都禁止 dims（包括空列表），且类型必须是非数组类型，不能通过 ALIAS 绕过；允许结构体类型含有数组字段。OREG 的内部写端口固定为一个。
 
-IVALID／OVALID 可同时省略；出现任一声明时，必须各声明且仅声明一个。它们固定为 bool 标量，不接受类型、维度或初始化块。IVALID 可设置 ports，沿用输入寄存器的仲裁规则；OVALID 只接受 name。
+普通计算流水线可省略 IVALID／OVALID，或各声明一个。含请求的流水线还可以只声明 IVALID。它们固定为 bool 标量，不接受类型、维度或初始化块。IVALID 可设置 ports，沿用输入寄存器的仲裁规则；OVALID 只接受 name。
 
 内部 IREG 等价于 const 值参数，OREG 等价于可写引用参数，可以先赋值后读取。IVALID 是可读的 const bool 参数，OVALID 不在函数体作用域内。OVALID 与数据具有相同延迟。rtlgen 要求所有执行路径完整定义 OREG；valid 信号对寄存器的控制会被 PIPELINE 隐式处理，用户不能仅在 valid 为 true 时赋值。simgen 不检查输出完整定义，也不检查可综合性。
+
+### 在指定级调用 REQUEST
+
+先在模块中声明请求的签名，再在流水线的端点列表中用 `REQUEST(name, stage=N)` 指定调用级数。下面的流水线在第 2 级查询单价。只有查询成功，才会在第 4 级提交金额。第 5 级写回票据号，未成交时写回 0。
+
+```cpp
+REQUEST(price, handshake=true, ARG(uint32_t) sku, RESP(uint32_t) unit_price);
+REQUEST(post, ARG(uint32_t) id, ARG(uint32_t) amount, RESP(uint32_t) receipt);
+
+PIPELINE(checkout, latency=5,
+    IREG(item, uint32_t), IREG(count, uint32_t), IVALID(issue),
+    REQUEST(price, stage=2), REQUEST(post, stage=4),
+    OREG(ticket, uint32_t), OVALID(complete)) {
+    uint32_t cost = 0;
+    uint32_t number = 0;
+    if (count != 0 && price(item, cost)) {
+        post(item, count * cost, number);
+    }
+    ticket = number;
+}
+```
+
+若一笔有效输入在边沿 k 生效，级数 N 对应边沿 k+N−1 到 k+N 之间的周期。请求的参数、握手结果和响应都属于这个周期。下一笔输入可以在边沿 k+1 生效。
+
+| 时间 | 本笔输入的行为 |
+| --- | --- |
+| 第 1 级，边沿 k 后 | 读取 item、count 和 issue。issue 为 false 时产生空拍 |
+| 第 2 级，边沿 k+1 后 | 数量非零时调用 price，成功时取得 cost |
+| 第 4 级，边沿 k+3 后 | price 成功时调用 post，取得 number |
+| 边沿 k+5 | ticket 和 complete 生效。complete 表示对应输入有效，成交与否由业务数据表示 |
+
+只需发出请求时，可省略输出寄存器和 latency。下面的流水线共 3 级，每笔有效输入只在第 3 级调用一次 notify。
+
+```cpp
+REQUEST(notify, ARG(uint32_t) value);
+PIPELINE(send, IREG(data, uint32_t), IVALID(send_valid),
+         REQUEST(notify, stage=3)) {
+    notify(data);
+}
+```
+
+- stage 是从 1 开始的整数常量表达式，可引用 CONFIG 和 PARAMETER。省略 latency 时取所有 stage 的最大值，与声明顺序无关。显式指定 latency 时必须满足 `1 <= stage <= latency`。有 OREG 或 OVALID 时必须指定 latency，最后一级可同时请求和写回。
+- 对同一笔输入，实际执行的请求级数必须单调不减。可用分支或短路表达式跳过某次调用。不同请求可以同级，后一次可以使用前一次的响应。
+- 嵌套调用先求实参，再执行外层请求。例如，`send(permit())` 先取得 `permit()` 的握手结果，等到 `send` 所在级再发送。C++ 不保证同一调用的多个实参按从左到右的顺序求值。有先后依赖时，请把各个实参中的请求拆成独立语句。
+- 请求沿用模块的签名、数组下标和连接规则。在流水线中声明的请求由该流水线独占，即使某条路径没有调用它，其他代码块也不能调用它，子模块也不能向它转发请求。数组各端口共用同一个 stage。
+- 每个具体端口只能有一处调用。批量调用占用数组的全部端口，不能再按下标调用。`if constexpr` 舍弃的分支不占用端口。普通条件分支仍参与检查，若两个分支要调用同一端口，请先选出参数，再调用一次。仅生成硬件时也遵循此规则。
+- 循环中可以调用请求，但同一个具体端口在一个周期内最多调用一次，握手被拒绝也计作一次。生成器不根据循环位置判定调用次数。启用断言的 C++ 仿真会在第二次调用同一服务端口时报告错误。
+- 流水线请求及其间接调用的服务不参与模块更新顺序的推导。`SERVICE` 的 `priority` 不能约束流水线和其他服务或 TICK 的相对执行顺序。设计时不得依赖这种先后关系。
+- 在流水线函数体中直接调用请求，不能在局部 lambda 内调用。局部 lambda 可以做纯计算，其中的 `return` 只退出 lambda。
+- 握手请求被拒绝时返回 false，不重试也不暂停。只在成功分支读取响应。跳过请求或握手失败都不改变输出时机。无 IVALID 时，复位结束后的第一个周期就会接收一笔输入，此时 IREG 仍可能是复位值。
+- simgen 为每笔输入创建 C++20 协程，到达调用点时等待目标级，唤醒后执行请求并继续计算。实际路径逆序时仿真报错。rtlgen 把请求的 valid、参数、ready 和响应端口固定在对应级，自动对齐跨级数据。若前一级信号依赖后一级响应，RTLZZ 会拒绝生成。非发布版 RTL 还会在末级检查同一笔输入的实际请求顺序，发布版不生成这项断言。
+
+完整的结算示例及逐周期检查见 [pipeline_requests](../../example/pipeline_requests/README.md)。
 
 ### 周期计数与有效位
 
 若输入寄存器的值在边沿 k 生效，计算结果和对应 valid 在边沿 k+latency 生效于输出寄存器。调用 setnext 本身尚未让输入值生效，必须从提交输入的边沿开始计数。
 
-父项目生成两侧寄存器，RTLZZ 插入 latency−1 级内部寄存器。simgen 通过 latency−1 级值缓冲模拟相同延迟；无 valid 时每周期计算，声明 valid 时只对有效输入计算。
+普通计算流水线由父项目生成两侧寄存器，RTLZZ 插入 latency−1 级内部寄存器。simgen 通过 latency−1 级值缓冲模拟相同延迟，无 valid 时每周期计算，声明 valid 时只对有效输入计算。
 
-流水线每周期推进，没有暂停或握手。OVALID 为 false 时数据不作保证。simgen 中，IVALID 为 false 时跳过组合函数，队尾无效时不写 OREG，但 valid 每周期正常推进。未写入的 IREG 和 IVALID 保持原值；IVALID 不会自动清零，需要发送单周期脉冲时应在下一周期明确写入 false。
+流水线每周期推进。OVALID 为 false 时数据不作保证。simgen 中，IVALID 为 false 时跳过组合函数，队尾无效时不写 OREG，但 valid 每周期正常推进。未写入的 IREG 和 IVALID 保持原值；IVALID 不会自动清零，需要发送单周期脉冲时应在下一周期明确写入 false。
 
 ### 初始化与复位
 
-IREG 遵循声明复位值，IVALID 初始化及复位为 false。OREG 禁止用户复位块，其复位值自动由整组输入复位值运行组合函数得到。复位后，输出和内部状态保持这些推导值。
+IREG 遵循声明复位值，IVALID 初始化及复位为 false。OREG 禁止用户复位块，普通计算流水线用整组输入复位值运行组合函数，推导输出和内部寄存器的初值。
+
+含请求的流水线在复位时清空所有在途输入，OREG 清零，OVALID 为 false。复位不会调用请求，也不会撤销此前已完成的事务。复位后，空拍不会发出请求或改写 OREG。

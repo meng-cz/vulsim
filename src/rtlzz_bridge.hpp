@@ -32,19 +32,27 @@ struct RTLzzLogicRTLResult {
     std::map<std::string, std::vector<std::uint64_t>> output_reset_values;
 };
 
+struct RTLzzPipelineConfig {
+    int register_stages = 0;
+    bool reset_enabled = false;
+    bool reset_probe = false;
+    std::map<std::string, std::vector<std::uint64_t>> input_reset_values;
+    std::string input_valid_name, output_valid_name;
+    std::map<std::string, int> port_stages;
+};
+
+struct RTLzzCompileConfig {
+    std::string lib_include_dir;
+    int unroll_limit = 1024;
+    bool release = false;
+    bool use_circt = false;
+    std::function<void(const std::string &)> progress_callback;
+    RTLzzPipelineConfig pipeline;
+};
+
 RTLzzLogicRTLResult generateLogicRTLWithRTLzz(
     const std::string &source_file,
     const std::string &top_function,
-    const std::string &lib_include_dir,
     const std::vector<std::pair<std::string, std::string>> &port_bindings,
-    int unroll_limit = 1024,
-    bool release = false,
-    bool use_circt = false,
-    std::function<void(const std::string &)> progress_callback = {},
-    int register_stages = 0,
-    bool reset_enabled = false,
-    const std::map<std::string, std::vector<std::uint64_t>> &input_reset_values = {},
-    bool reset_probe = false,
-    const std::string &input_valid_name = {},
-    const std::string &output_valid_name = {}
+    const RTLzzCompileConfig &config
 );

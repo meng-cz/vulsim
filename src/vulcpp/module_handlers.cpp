@@ -210,8 +210,16 @@ public:
         for (size_t i = 2; i < entry.args.size(); ++i) {
             auto endpoint = parseMacroFragment(entry.args[i], entry.arg_pos.at(i));
             const string kind = endpoint.name;
+            if (kind == "REQUEST") {
+                if (endpoint.has_body) throw VulException("PIPELINE REQUEST does not accept a body");
+                endpoint.name = "PIPELINE_REQUEST";
+                endpoint = normalizeDeclaration(endpoint, context.getOriginalPosition(endpoint.pos));
+                if (!pipe.requests.emplace(endpoint.args[0], endpoint.args[1]).second)
+                    throw VulException("Duplicate PIPELINE REQUEST: " + endpoint.args[0]);
+                continue;
+            }
             if (kind != "IREG" && kind != "OREG" && kind != "IVALID" && kind != "OVALID")
-                throw VulException("PIPELINE only accepts IREG, OREG, IVALID and OVALID endpoints at " + context.getOriginalPosition(endpoint.pos));
+                throw VulException("PIPELINE only accepts IREG, OREG, IVALID, OVALID and REQUEST endpoints at " + context.getOriginalPosition(endpoint.pos));
             if (kind != "IREG" && endpoint.has_body)
                 throw VulException(kind + " does not accept a reset block at " + context.getOriginalPosition(endpoint.pos));
             endpoint = normalizeDeclaration(endpoint, context.getOriginalPosition(endpoint.pos));
@@ -232,8 +240,9 @@ public:
             pipe.endpoints.push_back(reg.name);
             context.temp.registers.push_back(std::move(reg));
         }
-        if (!inputs || !outputs) throw VulException("PIPELINE requires at least one IREG and one OREG");
-        if (iv != ov || iv > 1 || ov > 1) throw VulException("PIPELINE requires exactly one IVALID and one OVALID, or neither");
+        if (pipe.requests.empty() && (!inputs || !outputs)) throw VulException("PIPELINE requires at least one IREG and one OREG");
+        if (iv > 1 || ov > 1 || (iv != ov && (pipe.requests.empty() || ov)))
+            throw VulException("PIPELINE requires exactly one IVALID and one OVALID, or neither (request pipelines may omit OVALID)");
         pipe.codelines = entry.body;
         pipe.codelines_debug = context.bodyDebugLocs(entry);
         context.temp.pipelines.push_back(std::move(pipe));

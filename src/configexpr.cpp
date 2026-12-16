@@ -76,6 +76,16 @@ unique_ptr<vector<Token>> tokenizeConfigValueExpression(const string &expr, uint
             ++i;
             while (i < n && (std::isalnum(static_cast<unsigned char>(expr[i])) || expr[i] == '_')) ++i;
             string ident = expr.substr(start, i - start);
+            if (ident == "true" || ident == "false") {
+                Token t;
+                t.type = TokenType::Number;
+                t.value = ident == "true";
+                t.text = ident;
+                t.pos = start;
+                out->push_back(std::move(t));
+                skipSpaces();
+                continue;
+            }
             if (ident == "clog2") {
                 size_t lookahead = i;
                 while (lookahead < n && std::isspace(static_cast<unsigned char>(expr[lookahead]))) ++lookahead;

@@ -67,13 +67,24 @@ void staticalizeResources(InstantiationContext &ctx) {
         instance.registers.push_back(std::move(static_reg));
     }
 
+    std::unordered_set<string> pipeline_requests;
     for (const auto &pipe : temp.pipelines) {
         VulStaticPipeline result;
         result.name = pipe.name;
         result.declaration_loc = pipe.declaration_loc;
         VulErrorContextGuard pipeline_location{pipe.declaration_loc.file + ":" + std::to_string(pipe.declaration_loc.line)};
-        auto latency = calculateConstexprValue(pipe.latency, local_config_lib);
+        ConfigRealValue last = 0;
+        for (const auto &[name, expression] : pipe.requests) {
+            if (!instance.requests.contains(name)) throw VulException("Unknown PIPELINE REQUEST: " + name);
+            if (!pipeline_requests.insert(name).second) throw VulException("REQUEST belongs to multiple pipelines: " + name);
+            const auto stage = calculateConstexprValue(expression, local_config_lib);
+            if (stage < 1 || stage > 2147483647) throw VulException("PIPELINE REQUEST stage must be a positive int: " + name);
+            result.requests.emplace(name, static_cast<int>(stage));
+            last = std::max(last, stage);
+        }
+        const auto latency = pipe.latency.empty() ? last : calculateConstexprValue(pipe.latency, local_config_lib);
         if (latency <= 0 || latency > 2147483647) throw VulException("PIPELINE latency must be a positive int: " + pipe.name);
+        if (last > latency) throw VulException("PIPELINE REQUEST stage exceeds latency: " + pipe.name);
         result.latency = static_cast<int>(latency);
         result.endpoints = pipe.endpoints;
         result.codelines = pipe.codelines;

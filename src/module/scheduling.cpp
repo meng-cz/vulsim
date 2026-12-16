@@ -23,7 +23,7 @@
 
 using namespace vulmodule::detail;
 
-void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
+void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks) {
     VulErrorContextGuard top_guard("Setting up update sequence for instance '" + top->simClassName() + "'");
     unordered_map<VulInstanceID, shared_ptr<VulStaticModuleInstance>> instance_id_map;
     std::deque<shared_ptr<VulStaticModuleInstance>> bfs_queue{top};
@@ -85,7 +85,11 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
         return out;
     };
     unordered_map<uint64_t, vector<uint64_t>> logic_block_call_graph;
-    auto scan = [&](const shared_ptr<VulStaticModuleInstance> &inst, uint64_t source, const vector<string> &lines, uint32_t slot, const VulDebugLocs &locations) {
+    vector<vector<uint64_t>> stage_roots;
+    auto scan = [&](const shared_ptr<VulStaticModuleInstance> &inst, uint64_t source,
+                    const vector<string> &lines, uint32_t slot, const VulDebugLocs &locations) {
+        // Expand ports in lexical call order, independent of hash map iteration.
+        std::multimap<size_t, uint64_t> ordered;
         auto config = inst->connection_config;
         config["IDX"] = slot;
         vector<ConfigRealValue> service_shape;
@@ -121,12 +125,28 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
                         if (!found) throw VulException("Child service alias index out of range: " + name);
                     }
                 }
-                auto &edges = logic_block_call_graph[source];
-                edges.insert(edges.end(), targets.begin(), targets.end());
+                for (auto target : targets) ordered.emplace(offset, target);
             }
         }
+        auto &edges = logic_block_call_graph[source];
+        for (const auto &[_, target] : ordered) edges.push_back(target);
     };
     for (const auto &[id, inst] : instance_id_map) {
+        for (const auto &pipe : inst->pipelines) {
+            std::map<int, vector<uint64_t>> stages;
+            for (const auto &call : pipe.calls) {
+                VulErrorContextGuard guard("Resolving " + pipe.name + "." + call.name + " at " +
+                                           call.location.file + ":" + std::to_string(call.location.line));
+                for (auto slot : call.slots) {
+                    auto targets = resolve(inst, call.name, slot, false, {});
+                    auto &group = stages[pipe.requests.at(call.name)];
+                    group.insert(group.end(), targets.begin(), targets.end());
+                }
+            }
+            // A pipeline is not a tick caller. Keep its roots separate so a
+            // service priority cannot constrain the pipeline or its owner.
+            for (auto &[_, roots] : stages) stage_roots.push_back(std::move(roots));
+        }
         for (const auto &tick : inst->tick_blocks) {
             const uint64_t source = uint64_t(id) << 32;
             scan(inst, source, tick.codelines, 0, tick.codelines_debug);
@@ -141,7 +161,6 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
     }
     for (const auto &[id, node] : service_nodes)
         scan(instance_id_map.at(id >> 32), id, node.logic->codelines, node.index, node.logic->codelines_debug);
-    unordered_map<VulInstanceID, vector<uint64_t>> instance_tick_to_lb_call_graph;
     unordered_map<uint64_t, VulInstanceID> logic_block_id_to_instance_id;
     for (const auto &[instid, inst] : instance_id_map) {
         std::set<uint64_t> active, visited;
@@ -155,7 +174,6 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
             }
             active.insert(id); visited.insert(id);
             if ((id & 0xFFFFFFFF) != 0) {
-                instance_tick_to_lb_call_graph[instid].push_back(id);
                 auto [previous, inserted] = logic_block_id_to_instance_id.emplace(id, instid);
                 if (!inserted && previous->second != instid)
                     throw VulException("Logic block '" + debug_lb_name_by_id(id) + "' is called by multiple instances: '" + debug_lb_name_by_id(uint64_t(previous->second) << 32) + "' and '" + debug_lb_name_by_id(uint64_t(instid) << 32) + "'.");
@@ -164,6 +182,38 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top) {
             active.erase(id); path.pop_back();
         };
         visit(uint64_t(instid) << 32);
+    }
+
+    // Validate pipeline routes and order their same-stage TestMain callbacks
+    // without registering any of these services as sources of update edges.
+    // This includes indirect calls through intermediate SERVICE bodies.
+    std::set<uint64_t> pipeline_services, active_services;
+    std::map<ServiceEndpoint, size_t> callback_slots;
+    for (size_t i = 0; i < callbacks.size(); ++i) callback_slots.emplace(callbacks[i].endpoint, i);
+    for (const auto &roots : stage_roots) {
+        vector<size_t> slots;
+        vector<ServiceEndpoint> ordered;
+        std::function<void(uint64_t)> collect = [&](uint64_t id) {
+            if (active_services.contains(id))
+                throw VulException("Cyclic call in PIPELINE service route: " + debug_lb_name_by_id(id));
+            if (logic_block_id_to_instance_id.contains(id) || !pipeline_services.insert(id).second)
+                throw VulException("Repeated call to service on PIPELINE route: " + debug_lb_name_by_id(id));
+            if (instance_id_map.at(id >> 32)->module_name == "TestMain") {
+                const auto &node = service_nodes.at(id);
+                ServiceEndpoint endpoint{node.port, node.index};
+                if (auto it = callback_slots.find(endpoint); it != callback_slots.end()) {
+                    slots.push_back(it->second);
+                    ordered.push_back(endpoint);
+                }
+                return;
+            }
+            active_services.insert(id);
+            for (auto target : logic_block_call_graph.at(id)) collect(target);
+            active_services.erase(id);
+        };
+        for (auto root : roots) collect(root);
+        std::sort(slots.begin(), slots.end());
+        for (size_t i = 0; i < slots.size(); ++i) callbacks[slots[i]] = {ordered[i], true};
     }
 
     VulErrorContextGuard order_guard("Determining instance update order");

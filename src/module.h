@@ -133,13 +133,25 @@ inline bool pipelineOutput(VulRegisterRole r) { return r == VulRegisterRole::Out
 
 struct VulTempPipeline {
     string name, latency;
+    map<string, string> requests;
     VulDebugLoc declaration_loc;
     vector<string> endpoints, codelines;
     VulDebugLocs codelines_debug;
 };
+// Byte ranges refer to the normalized pipeline body, before either lowering.
+struct VulPipelineCall {
+    string name, coordinates;
+    vector<uint32_t> slots; // Empty in a discarded if constexpr branch.
+    uint32_t begin, args_begin, end; // Offsets in the original body, after ( and ) respectively.
+    VulDebugLoc location;
+};
+
 struct VulStaticPipeline {
     string name;
     int latency = 1;
+    map<string, int> requests; // Module REQUEST name -> one-based call stage.
+    vector<VulPipelineCall> calls; // Closing parenthesis order, so arguments precede their caller.
+    vector<uint32_t> returns; // Only returns from this pipeline, excluding lambdas.
     VulDebugLoc declaration_loc;
     vector<string> endpoints, codelines;
     VulDebugLocs codelines_debug;
@@ -770,6 +782,15 @@ struct VulStaticModuleInstance {
     unordered_set<ReqServName> exported_services; // services that are connected to parent instance, and should not be connected or called within the module itself
     vector<VulInstanceID> update_seq; // topological order of instance update in simulation
 
+    int maxRequestPipelineLatency() const {
+        int maximum = 0;
+        for (const auto &pipe : pipelines)
+            if (!pipe.requests.empty()) maximum = std::max(maximum, pipe.latency);
+        for (const auto &child : children)
+            maximum = std::max(maximum, child->maxRequestPipelineLatency());
+        return maximum;
+    }
+
     InstanceName instance_decl_name; // empty for top / synthetic instances
     vector<ConfigRealValue> instance_array_indices; // empty for scalar instance or top
 };
@@ -784,7 +805,12 @@ void instantiateModule(
 
 void detectRequestCallInLogicBlocks(VulStaticModuleInstance &module_instance);
 
-void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top);
+using ServiceEndpoint = std::pair<ReqServName, uint32_t>;
+struct ServiceCallback {
+    ServiceEndpoint endpoint;
+    bool from_pipeline = false;
+};
+void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks);
 
 
 struct VulStaticTestHarnessModule {
@@ -795,6 +821,7 @@ struct VulStaticTestHarnessModule {
 
     unordered_map<ReqServName, VulTempReq>      requests;
     unordered_map<ReqServName, VulTempServ>      services;
+    vector<ServiceCallback>                     callback_order; // resolved TestMain callbacks, including array indices
     vector<ReqServName>                         service_order; // deterministic TestMain callback order
     unordered_map<ReqServName, VulStaticQuery>  queries;
 

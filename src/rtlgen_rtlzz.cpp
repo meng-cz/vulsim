@@ -62,28 +62,49 @@ LogicRTLResult appendLogicRTL(
     bool use_circt,
     std::function<void(const std::string &)> progress_callback
 ) {
+    const RTLzzCompileConfig defaults{
+        .lib_include_dir = lib_include_dir,
+        .unroll_limit = unroll_limit,
+        .release = release,
+        .use_circt = use_circt,
+        .progress_callback = std::move(progress_callback),
+    };
     vector<string> pipeline_debug;
     std::map<string, vector<std::uint64_t>> output_reset_values;
     for (const auto &unit : result.pipelines) {
         const string path = logic_hls_filepath + ".pipeline_" + unit.name + ".cpp";
         struct Cleanup { string path; bool enabled; ~Cleanup() { if (enabled) { std::error_code ec; std::filesystem::remove(path, ec); } } } cleanup{path, release};
         { std::ofstream file(path); if (!file) throw VulException("Cannot write pipeline source: " + path); for (const auto &line : unit.source) file << line; }
-        const string reset_path = path + ".reset.cpp";
-        Cleanup reset_cleanup{reset_path, release};
-        { std::ofstream file(reset_path); if (!file) throw VulException("Cannot write reset source: " + reset_path); for (const auto &line : unit.reset_source) file << line; }
-        auto reset_inputs = generateLogicRTLWithRTLzz(reset_path, unit.reset_top, lib_include_dir, {}, unroll_limit, release, false, progress_callback, 0, true, {}, true);
-        if (!reset_inputs.ok) {
-            LogicRTLResult error;
-            error.ok = false;
-            error.error = "Input reset values for pipeline '" + unit.name + "': " + reset_inputs.error;
-            error.error_debug_codelines = std::move(reset_inputs.error_debug_codelines);
-            return error;
+        auto config = defaults;
+        auto &pipeline = config.pipeline;
+        pipeline.register_stages = unit.latency - 1;
+        pipeline.port_stages = unit.port_stages;
+        pipeline.input_valid_name = unit.input_valid_name;
+        pipeline.output_valid_name = unit.output_valid_name;
+        if (unit.kind == PipelineKind::Compute) {
+            const string reset_path = path + ".reset.cpp";
+            Cleanup reset_cleanup{reset_path, release};
+            { std::ofstream file(reset_path); if (!file) throw VulException("Cannot write reset source: " + reset_path); for (const auto &line : unit.reset_source) file << line; }
+            auto probe = defaults;
+            probe.use_circt = false;
+            probe.pipeline.reset_enabled = true;
+            probe.pipeline.reset_probe = true;
+            auto reset_inputs = generateLogicRTLWithRTLzz(reset_path, unit.reset_top, {}, probe);
+            if (!reset_inputs.ok) {
+                LogicRTLResult error;
+                error.ok = false;
+                error.error = "Input reset values for pipeline '" + unit.name + "': " + reset_inputs.error;
+                error.error_debug_codelines = std::move(reset_inputs.error_debug_codelines);
+                return error;
+            }
+            pipeline.reset_enabled = true;
+            pipeline.input_reset_values = std::move(reset_inputs.output_reset_values);
         }
         if (!release) vulDebugWriteMapToFile(vulDebugBuildGeneratedMap(unit.debug), path + ".dbgmap");
         const string step = "pipeline " + unit.name + ": latency=" + std::to_string(unit.latency) + (use_circt ? ", CIRCT" : ", native RTLZZ");
-        if (progress_callback) progress_callback(step);
+        if (defaults.progress_callback) defaults.progress_callback(step);
         else std::cerr << "[vulrtlgen] module " << module.simClassName() << ": " << step << "\n";
-        auto compiled = generateLogicRTLWithRTLzz(path, unit.top_function, lib_include_dir, unit.bindings, unroll_limit, release, use_circt, progress_callback, unit.latency - 1, true, reset_inputs.output_reset_values, false, unit.input_valid_name, unit.output_valid_name);
+        auto compiled = generateLogicRTLWithRTLzz(path, unit.top_function, unit.bindings, config);
         if (!compiled.ok) {
             LogicRTLResult error;
             error.ok = false;
@@ -136,16 +157,7 @@ LogicRTLResult appendLogicRTL(
 
     VulErrorContextGuard rtlzz_err("running RTLzz for logic submodule: " + module.simClassName());
     const auto logic_module_name = LogicSubModuleName(module.rtlConcreteClassName());
-    RTLzzLogicRTLResult logic_rtl = generateLogicRTLWithRTLzz(
-        logic_hls_filepath,
-        logic_module_name,
-        lib_include_dir,
-        result.logic_port_bindings,
-        unroll_limit,
-        release,
-        use_circt,
-        std::move(progress_callback)
-    );
+    auto logic_rtl = generateLogicRTLWithRTLzz(logic_hls_filepath, logic_module_name, result.logic_port_bindings, defaults);
     if (!logic_rtl.ok) {
         LogicRTLResult out;
         out.ok = false;

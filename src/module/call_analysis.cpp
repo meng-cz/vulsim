@@ -138,7 +138,7 @@ size_t statementEnd(const string &text, size_t position) {
         if (next != string::npos && keywordAt(text, next, "else")) end = statementEnd(text, next + 4);
         return end;
     }
-    if (keywordAt(text, position, "for") || keywordAt(text, position, "while")) {
+    if (keywordAt(text, position, "for") || keywordAt(text, position, "while") || keywordAt(text, position, "switch")) {
         const size_t open = text.find('(', position);
         return statementEnd(text, balancedEnd(text, open, '(', ')') + 1);
     }

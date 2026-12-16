@@ -63,6 +63,10 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
     }
 
     for (const auto &pipe : mod.pipelines) {
+        if (!pipe.requests.empty()) {
+            emitRequestPipeline(ctx, pipe);
+            continue;
+        }
         const string prefix = "__vul_pipeline_" + pipe.name;
         decl_private_field.push_back("struct " + prefix + "_scope {\n");
         vulDebugAppendLines(decl_private_field, decl_private_field_debug, mod.helper_codes, mod.helper_codes_debug);
@@ -186,6 +190,8 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
     decl.push_back("#include \"common.h\"\n");
     decl.push_back("#include \"header.hpp\"\n");
     decl.push_back("#include \"vullib.h\"\n");
+    const bool scheduled = mod.maxRequestPipelineLatency() > 0;
+    if (scheduled) decl.push_back("#include \"pipeline.hpp\"\n");
     decl.push_back("#include <stdexcept>\n");
     decl.push_back("\n");
 
@@ -227,6 +233,7 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
 
     // entry declarations
     decl.push_back("public:\n");
+    if (scheduled) decl.push_back("vulpipeline::Scheduler &__vul_pipeline_clock();\n");
     decl.push_back("void " + TickFunctionName + "();\n");
     decl.push_back("void " + ApplyTickFunctionName + "();\n");
     decl.push_back("void __sys_reset();\n");
@@ -268,6 +275,8 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
     VulDebugLocs impl_debug;
 
     impl.push_back("#include \"" + mod.simDeclPath() + "\"\n");
+    if (scheduled) impl.push_back("vulpipeline::Scheduler &" + mod_class_name +
+        "::__vul_pipeline_clock() { return __parent->__vul_pipeline_clock(); }\n");
     impl.push_back("\n");
 
     // tick function implementations

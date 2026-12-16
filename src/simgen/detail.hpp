@@ -68,10 +68,19 @@ const VulStaticModuleInstance &findChildTemplateByName(const VulStaticModuleInst
 string _genStaticMemberTypeStr(const VulStaticBundleMember &member);
 vector<string> _genStaticBundle(const VulStaticBundle &bundle);
 void emitLocalDeclarations(ModuleGenContext &ctx);
+struct ServiceCallGuard {
+    ServiceCallGuard(const string &module, const VulStaticReqServ &port);
+    string declaration, clear;
+    void emitCheck(vector<string> &out) const;
+private:
+    string flag, message;
+};
+
 void emitTransactions(ModuleGenContext &ctx);
 void emitResources(ModuleGenContext &ctx);
 void emitHierarchy(ModuleGenContext &ctx);
 void emitTicksAndHelpers(ModuleGenContext &ctx);
+void emitRequestPipeline(ModuleGenContext &ctx, const VulStaticPipeline &pipe);
 void emitTracing(ModuleGenContext &ctx);
 
 } // namespace simgen::detail

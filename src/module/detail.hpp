@@ -35,6 +35,7 @@ void staticalizeResources(InstantiationContext &ctx);
 void staticalizeChildren(InstantiationContext &ctx);
 void staticalizeTicks(InstantiationContext &ctx);
 void staticalizeConnections(InstantiationContext &ctx);
+void analyzePipelines(VulStaticModuleInstance &mod);
 
 string joinCode(const vector<string> &lines);
 vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name);

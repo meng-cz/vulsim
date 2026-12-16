@@ -246,7 +246,7 @@ bool overlapsExisting(const vector<Replacement> &repls, uint32_t start, uint32_t
     return false;
 }
 
-vector<TokenInfo> tokenizeWithLibclang(const string &code) {
+vector<TokenInfo> tokenizeWithLibclang(const string &code, CXCursorVisitor visitor, CXClientData data) {
     const char *args[] = {
         "-std=c++20",
         "-xc++",
@@ -275,6 +275,7 @@ vector<TokenInfo> tokenizeWithLibclang(const string &code) {
         return out;
     }
 
+    if (visitor) clang_visitChildren(clang_getTranslationUnitCursor(tu), visitor, data);
     CXFile file = clang_getFile(tu, filename.c_str());
     CXSourceLocation start = clang_getLocationForOffset(tu, file, 0);
     CXSourceLocation end = clang_getLocationForOffset(tu, file, static_cast<unsigned>(code.size()));

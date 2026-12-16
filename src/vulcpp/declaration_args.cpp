@@ -38,7 +38,8 @@ const std::map<string, Spec> specs = {
     {"STRUCT", {{"name"}, 1, {"name"}}},
     {"ENUM", {{"name"}, 1, {"name"}}},
     {"ALIAS", {{"name", "type", "dims"}, 2, {"name", "type"}}},
-    {"PIPELINE_ATTR", {{"name", "latency"}, 2, {"name", "latency"}}},
+    {"PIPELINE_ATTR", {{"name", "latency"}, 2, {"name"}}},
+    {"PIPELINE_REQUEST", {{"name", "stage"}, 2, {"name", "stage"}}},
     {"IREG", {{"name", "type", "ports"}, 2, {"name", "type"}}},
     {"OREG", {{"name", "type"}, 2, {"name", "type"}}},
     {"IVALID", {{"name", "ports"}, 1, {"name"}}},
@@ -108,13 +109,25 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
             auto a = trim(entry.args[count]);
             const auto open = a.find('(');
             const string kind = trim(a.substr(0, open));
-            if (kind == "IREG" || kind == "OREG" || kind == "IVALID" || kind == "OVALID") break;
+            if (kind == "IREG" || kind == "OREG" || kind == "IVALID" || kind == "OVALID" || kind == "REQUEST") break;
             ++count;
         }
         // Normalize fixed attributes independently of the nested declaration tail.
         attributes.args.resize(count);
         attributes.name = "PIPELINE_ATTR";
         auto normalized = normalizeDeclaration(attributes, location);
+        if (normalized.args.size() == 1) {
+            bool request = false, output = false;
+            for (size_t i = count; i < entry.args.size(); ++i) {
+                const auto kind = trim(entry.args[i].substr(0, entry.args[i].find('(')));
+                request |= kind == "REQUEST";
+                output |= kind == "OREG" || kind == "OVALID";
+            }
+            if (!request || output)
+                throw VulException("PIPELINE requires parameter 'latency' at " + (location.empty() ?
+                    "line " + std::to_string(entry.pos.line + 1) : location));
+            normalized.args.emplace_back(); // Infer from the last request after parameter specialization.
+        }
         normalized.name = "PIPELINE";
         normalized.arg_pos.assign(normalized.args.size(), entry.pos);
         for (size_t i = count; i < entry.args.size(); ++i) {
