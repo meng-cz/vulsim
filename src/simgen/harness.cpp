@@ -113,8 +113,8 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
         const bool is_arrayed = resolved.is_arrayed;
 
         const ServiceCallGuard guard("Main", resolved);
-        member_field.push_back(guard.declaration);
-        clear_service_guards.push_back(CodeTab + guard.clear);
+        guard.emitDeclaration(member_field);
+        guard.emitClear(clear_service_guards);
         if (is_arrayed) {
             public_member_field.push_back("template <uint32_t IDX = 0>\n");
         }

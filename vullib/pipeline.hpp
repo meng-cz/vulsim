@@ -17,7 +17,6 @@
 #include <coroutine>
 #include <cstdint>
 #include <exception>
-#include <map>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -64,22 +63,31 @@ struct Checkpoint {
     decltype(auto) await_resume() { return invoke(); }
 };
 
+// Clang 14 lacks aggregate template argument deduction for this awaiter.
+template<class F>
+Checkpoint(int, const char *, F) -> Checkpoint<F>;
+
 // One clock per simulation. Dispatch in module update order, so a resumed
 // request observes the same transaction ordering as an ordinary tick.
 class Scheduler {
     // Every suspension lasts 1..max_latency-1 cycles. A resumed task can
     // never append to the bucket being visited. Retain capacity across laps.
     struct Bucket {
-        std::map<const void *, std::vector<Task>> tasks;
+        std::vector<std::vector<Task>> tasks;
         std::size_t pending = 0;
     };
     std::vector<Bucket> wheel;
-    std::size_t cursor = 0;
+    std::size_t cursor = 0, owner_count = 0;
 public:
+    // Each generated scope lives with one simulation. Assign an index
+    // lazily on its first suspension, and keep it across resets.
+    struct Owner {
+        std::size_t index = static_cast<std::size_t>(-1);
+    };
     explicit Scheduler(std::size_t max_latency) : wheel(max_latency) {
         if (!max_latency) throw std::invalid_argument("Empty PIPELINE scheduler");
     }
-    void resume(const void *owner, Task task) {
+    void resume(Owner &owner, Task task) {
         auto h = task.handle;
         h.resume();
         const auto &p = h.promise();
@@ -87,16 +95,19 @@ public:
         if (h.done()) return;
         if (p.delay <= 0 || std::size_t(p.delay) >= wheel.size())
             throw std::logic_error("Invalid PIPELINE wakeup delay");
-        auto &bucket = wheel[(cursor + p.delay) % wheel.size()];
-        bucket.tasks[owner].push_back(std::move(task));
+        std::size_t slot = cursor + p.delay;
+        if (slot >= wheel.size()) slot -= wheel.size();
+        auto &bucket = wheel[slot];
+        if (owner.index == static_cast<std::size_t>(-1)) owner.index = owner_count++;
+        if (owner.index >= bucket.tasks.size()) bucket.tasks.resize(owner.index + 1);
+        bucket.tasks[owner.index].push_back(std::move(task));
         ++bucket.pending;
     }
-    void wake(const void *owner) {
+    void wake(Owner &owner) {
         auto &bucket = wheel[cursor];
-        if (!bucket.pending) return;
-        auto it = bucket.tasks.find(owner);
-        if (it == bucket.tasks.end()) return;
-        auto &tasks = it->second;
+        if (!bucket.pending || owner.index >= bucket.tasks.size()) return;
+        auto &tasks = bucket.tasks[owner.index];
+        if (tasks.empty()) return;
         bucket.pending -= tasks.size();
         for (auto &task : tasks) resume(owner, std::move(task));
         tasks.clear();

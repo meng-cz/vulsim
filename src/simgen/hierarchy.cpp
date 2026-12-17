@@ -14,6 +14,7 @@
 
 #include "detail.hpp"
 #include "port_shape.h"
+#include <algorithm>
 
 namespace simgen::detail {
 
@@ -192,6 +193,21 @@ void emitServiceAliases(ModuleGenContext &ctx) {
         port.port_dims = ctx.mod.child_service_shapes.at(name);
         port.is_arrayed = first.alias_indexed;
         port.array_size = uses.size();
+        // A whole child port array is already indexed by a compile-time
+        // coordinate. Forward that index directly, including bulk calls in
+        // row-major order. Keep general routing for permutations and meshes.
+        if (array_port && port.is_arrayed && std::all_of(uses.begin(), uses.end(), [&](const auto &use) {
+                return use.instance_name == first.instance_name && use.service_name == first.service_name &&
+                       use.alias_index == use.service_port_index;
+            })) {
+            const string method = first.service_name + "<__vul_index>";
+            out.push_back("template<uint32_t __vul_index>\n");
+            out.push_back(port.returnType() + " " + portFlatName(name) + "(" + port.signatureArgOnly() + ") {\n");
+            emitDispatch(out, {childTarget(ctx, first.instance_name, method)}, port.signatureArgNameList());
+            out.push_back("}\n");
+            out.push_back(portRequestFacade(port));
+            continue;
+        }
         vector<Target> targets(uses.size());
         for (const auto &use : uses) {
             string method = use.service_name;

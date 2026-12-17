@@ -445,13 +445,13 @@
 | `common.cpp` | `genCurrentTimeString` 与内部 `genHeaderPrelude` 生成文件头。 |
 | `array.cpp` | `ChildLayout` 按具体类分组，记录每个物理实例在组内的下标。`emitChildStorage` 生成连续对象数组、初始化、复位和提交循环。`emitSchedule` 按已分析的顺序合并连续调度。`indexExpression` 选择常量、等差下标或静态表。 |
 | `headers.cpp` | `genStaticConfigHeaderCode`、`genStaticBundle`、`genStaticBundleHeaderCode`、`genStaticGlobalHelperHeaderCode`、`genStaticProjectHeaderCode`。 |
-| `module.cpp` | `genStaticModuleCodeHpp`；为每组参数生成一个类，按实例的局部更新顺序生成 Tick 调度，组装声明和实现；在模块自身执行节点调用隔离的流水线计算作用域，普通流水线读取旧缓冲队尾，提交阶段推进 `latency−1` 级数据和 valid 缓冲。输入全部复位后执行一次组合函数，设置输出复位值并填满所有缓冲；构造和再次复位均无条件执行。有 valid 时跳过无效输入计算和无效数据搬移，valid 在全部数据搬移后推进，无需填充计数。 |
-| `pipeline.cpp` | `emitRequestPipeline` 生成保存输入副本和局部变量的协程。`checkpoints` 生成请求包装函数，按值保存 ARG，按引用保存 RESP，实参求值后等待调用级。只将流水线外层的 return 转到末级写回。 |
-| `transactions.cpp` | `emitTransactions`；Request、Service、Query 包装及边界 Service 转发，阵列内的请求携带运行时对象下标，直接调用父类包装函数。共享子类对应多种父类时用 `std::visit` 选择父类。`ServiceCallGuard` 为模块和 Main 生成按端口检查的每周期调用断言。 |
+| `module.cpp` | `genStaticModuleCodeHpp` 为每组参数生成一个类，组装声明、实现与局部 Tick 调度。普通流水线用长度为 `latency−1` 的环形缓冲保存各输出和 valid，执行时读最老槽位，提交时覆盖该槽位并推进共享游标。无效输入只更新 valid，复位时计算初值并填满所有槽位。 |
+| `pipeline.cpp` | `emitRequestPipeline` 生成保存输入副本和局部变量的协程。`checkpoints` 生成请求包装函数，按值保存 ARG，按引用保存 RESP，实参求值后等待调用级。只将流水线外层的 return 转到末级写回。每个协程作用域在首次挂起时取得调度索引，直接访问时间轮中对应的任务列表。 |
+| `transactions.cpp` | `emitTransactions`；Request、Service、Query 包装及边界 Service 转发，阵列内的请求携带运行时对象下标，直接调用父类包装函数。共享子类对应多种父类时用 `std::visit` 选择父类。`ServiceCallGuard` 为模块和 Main 生成按端口检查的每周期调用断言，定义 `NDEBUG` 后省去标记存储和清理。 |
 | `resources.cpp` | `emitResources` 生成状态组件实例、复位代码、周期提交和资源清单。`keyTraits` 为组相联表和优先级组件生成哈希函数，为组相联表生成完整键比较。流水线端点使用独立存储和半寄存器包装，普通输出由流水线计算函数复位。 |
-| `hierarchy.cpp` | `emitHierarchy`；为父类中每种子类的每个 REQUEST 生成一个包装函数。`emitNeighborDispatch` 处理相邻偏移和边界端口，`emitRoutes` 保持广播顺序，`emitDispatch` 合并目标相同的调用。子服务和通配 QUERY 共用数组下标映射。 |
+| `hierarchy.cpp` | `emitHierarchy`；为父类中每种子类的每个 REQUEST 生成一个包装函数。`emitNeighborDispatch` 处理相邻偏移和边界端口，`emitRoutes` 保持广播顺序，`emitDispatch` 合并目标相同的调用。同一子服务数组的恒等映射直接转发编译期下标，其余子服务和通配 QUERY 共用数组下标映射。 |
 | `tracing.cpp` | `emitTracing`；合并同一类的追踪信号，按实例编号注册完整路径并逐周期采样；流水线端点直接追踪底层存储，避免向用户开放输入读接口。 |
-| `harness.cpp` | `genStaticTestHarnessCodeHpp`、`genStaticTestHarnessHpp`、`genStaticTestMainHpp`；测试绑定、trace／断点集成及 main。Main 的服务在判断握手前检查调用次数，提交和复位时清空标记。按最大请求流水线延迟配置共享协程调度器的环形队列，提交时推进时钟，复位时清空任务。 |
+| `harness.cpp` | `genStaticTestHarnessCodeHpp`、`genStaticTestHarnessHpp`、`genStaticTestMainHpp`；测试绑定、trace／断点集成及 main。调试构建中 Main 的服务在判断握手前检查调用次数，提交和复位时清空标记。按最大请求流水线延迟配置共享协程调度器的环形队列，提交时推进时钟，复位时清空任务。 |
 | `detail.hpp` | `simgen::detail::ModuleGenContext`；引用参数组的代表实例和追踪表，保存子实例布局、父类集合、类名及各代码段／调试映射，生命周期覆盖所有阶段。 |
 
 RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成框架。

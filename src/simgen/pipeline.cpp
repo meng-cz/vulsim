@@ -69,6 +69,7 @@ void emitRequestPipeline(ModuleGenContext &ctx, const VulStaticPipeline &pipe) {
         }
     }
     out.push_back("struct " + prefix + "_scope {\n" + ctx.mod_class_name + " *__vul_pipeline_owner;\n");
+    out.push_back("vulpipeline::Scheduler::Owner __vul_tasks{};\n");
     if (!ov.empty()) out.push_back("bool __vul_pipeline_completed = false;\n");
     vulDebugAppendLines(out, ctx.decl_private_field_debug, ctx.mod.helper_codes, ctx.mod.helper_codes_debug);
     auto body = checkpoints(ctx, pipe);
@@ -85,9 +86,9 @@ void emitRequestPipeline(ModuleGenContext &ctx, const VulStaticPipeline &pipe) {
     out.push_back("co_return;\n}\n} " + prefix + "_instance{this};\n");
     out.push_back("void " + prefix + "_execute() {\nauto &scope = " + prefix + "_instance;\n");
     if (!ov.empty()) out.push_back("scope.__vul_pipeline_completed = false;\n");
-    out.push_back("auto &scheduler = __vul_pipeline_clock();\nscheduler.wake(&scope);\n");
+    out.push_back("auto &scheduler = __vul_pipeline_clock();\nscheduler.wake(scope.__vul_tasks);\n");
     if (!iv.empty()) out.push_back("if (__vul_store_" + iv + ".get()) ");
-    out.push_back("scheduler.resume(&scope, scope.compute(" + args + "));\n");
+    out.push_back("scheduler.resume(scope.__vul_tasks, scope.compute(" + args + "));\n");
     if (!ov.empty()) out.push_back("__vul_store_" + ov + ".setnext(scope.__vul_pipeline_completed);\n");
     out.push_back("}\n");
 }

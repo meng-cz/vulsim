@@ -39,13 +39,17 @@ class VulMap {
     static unsigned index(const Key &key) {
         if constexpr (Sets == 1) return 0;
         const Int<Traits::width> bits(Traits::hash(key));
-        if constexpr (Traits::width <= 64) {
+        if constexpr (Traits::width <= 64 || (Sets & (Sets - 1)) == 0) {
             return bits.template to<uint64_t>() % Sets;
         } else {
-            // The wide-bit pick API has no index bits for Int<1>.
+            // The remainder fits in 32 bits. Reduce two half-limbs per
+            // iteration, including the zero-padded most significant limb.
+            const auto words = bits.get_data();
             uint64_t rem = 0;
-            for (unsigned i = Traits::width; i > 0; --i)
-                rem = (2 * rem + bool(bits.pick(i - 1))) % Sets;
+            for (auto i = words.size(); i-- > 0;) {
+                rem = ((rem << 32) | (words[i] >> 32)) % Sets;
+                rem = ((rem << 32) | uint32_t(words[i])) % Sets;
+            }
             return rem;
         }
     }
@@ -71,7 +75,9 @@ class VulMap {
     void lookup(Read &r) {
         const auto &row = rows[r.set];
         r.way = find(row, r.key);
-        r.value = r.way == Ways ? Value{} : row[r.way].value;
+        if constexpr (Sync && HasValue) {
+            if (r.way != Ways) r.value = row[r.way].value;
+        }
     }
     void request(Read &r, const Key &key) {
         assert(!r.pending);
@@ -102,7 +108,11 @@ public:
     template<unsigned P = 0> requires (HasValue && P < ReadPorts)
     Value value() const {
         assert(Sync || reads[P].pending);
-        return reads[P].value;
+        const auto &r = reads[P];
+        if (r.way == Ways) return {};
+        if constexpr (Sync) return r.value;
+        // Asynchronous reads and value() see the same immutable row until commit.
+        else return rows[r.set][r.way].value;
     }
     template<unsigned P = 0> requires (!HasValue && P < WritePorts)
     void writenext(const Key &key) { modify(P, Op::Write, key); }
@@ -114,9 +124,12 @@ public:
     void clrnext() { modify(P, Op::Clear, {}); }
 
     void apply_next_tick() {
-        for (auto &r : reads) {
-            if (!r.pending) r = {};
-            else if constexpr (Sync) lookup(r);
+        if constexpr (Sync) {
+            for (auto &r : reads) {
+                if (!r.pending) r.way = Ways;
+                else if constexpr (!WriteFirst) lookup(r);
+                else if constexpr (Ways > 1 && Policy != FIFO) r.way = find(rows[r.set], r.key);
+            }
         }
 
         // Earlier writes participate in victim selection, same-cycle reads do not.
@@ -135,7 +148,9 @@ public:
             }
             const bool insert = w.way == Ways;
             if (insert) w.way = victim(row);
-            if (insert || Policy != FIFO) touch(row, w.way);
+            if constexpr (Ways > 1) {
+                if (insert || Policy != FIFO) touch(row, w.way);
+            }
             auto &entry = row[w.way];
             entry.key = w.key;
             entry.value = w.value;
@@ -143,9 +158,9 @@ public:
         }
 
         // Replay write promotions after read hits so writes remain most recent.
-        if constexpr (Policy != FIFO) {
+        if constexpr (Ways > 1 && Policy != FIFO) {
             for (const auto &r : reads)
-                if (r.way != Ways) touch(rows[r.set], r.way);
+                if (r.pending && r.way != Ways) touch(rows[r.set], r.way);
             for (const auto &w : writes)
                 if (w.op == Op::Write) touch(rows[w.set], w.way);
         }

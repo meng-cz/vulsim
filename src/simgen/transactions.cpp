@@ -29,10 +29,21 @@ ServiceCallGuard::ServiceCallGuard(const string &module, const VulStaticReqServ 
     if (port.is_arrayed) message += " (for each array index)";
 }
 
+// Keep directives on distinct generated lines for source locations.
+void ServiceCallGuard::emitDeclaration(vector<string> &out) const {
+    out.insert(out.end(), {"#ifndef NDEBUG\n", declaration, "#endif\n"});
+}
+
+void ServiceCallGuard::emitClear(vector<string> &out) const {
+    out.insert(out.end(), {"#ifndef NDEBUG\n", clear, "#endif\n"});
+}
+
 void ServiceCallGuard::emitCheck(vector<string> &out) const {
     // A rejected handshake also consumes this port's attempt for the cycle.
+    out.push_back("#ifndef NDEBUG\n");
     out.push_back(CodeTab + "assert(!" + flag + " && \"" + message + "\");\n");
     out.push_back(CodeTab + flag + " = true;\n");
+    out.push_back("#endif\n");
 }
 
 void emitTransactions(ModuleGenContext &ctx) {
@@ -90,9 +101,9 @@ void emitTransactions(ModuleGenContext &ctx) {
         string arglists = serv.signatureArgOnly();
         const bool is_arrayed = serv.is_arrayed;
 
-        decl_private_field.push_back(guard.declaration);
-        impl_sys_reset_field.push_back(guard.clear);
-        impl_commit_field.push_back(guard.clear);
+        guard.emitDeclaration(decl_private_field);
+        guard.emitClear(impl_sys_reset_field);
+        guard.emitClear(impl_commit_field);
 
         if (is_arrayed) {
             decl_public_field.push_back("template <uint32_t IDX = 0>\n");

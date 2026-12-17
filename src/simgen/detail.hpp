@@ -94,10 +94,11 @@ vector<string> _genStaticBundle(const VulStaticBundle &bundle);
 void emitLocalDeclarations(ModuleGenContext &ctx);
 struct ServiceCallGuard {
     ServiceCallGuard(const string &module, const VulStaticReqServ &port);
-    string declaration, clear;
+    void emitDeclaration(vector<string> &out) const;
+    void emitClear(vector<string> &out) const;
     void emitCheck(vector<string> &out) const;
 private:
-    string flag, message;
+    string declaration, clear, flag, message;
 };
 
 void emitTransactions(ModuleGenContext &ctx);

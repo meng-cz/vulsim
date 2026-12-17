@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstdint>
 
@@ -8,7 +9,21 @@ template<unsigned Size, unsigned AllocPorts = 1, unsigned FreePorts = 1,
          bool RoundRobin = false, bool FreeFirst = true>
 class VulIDPool {
     static_assert(Size && AllocPorts && FreePorts);
-    std::array<bool, Size> busy{};
+    // Invalid tail bits are never available. Port arbitration still uses
+    // the old allocation state to validate all simultaneous frees.
+    static constexpr unsigned Words = 1 + (Size - 1) / 64;
+    std::array<uint64_t, Words> free_bits{};
+    static uint64_t bit(unsigned id) { return uint64_t{1} << (id % 64); }
+
+    unsigned firstFree() const {
+        unsigned word = cursor / 64;
+        uint64_t bits = free_bits[word] & (~uint64_t{} << (cursor % 64));
+        while (!bits) {
+            if (++word == Words) word = 0;
+            bits = free_bits[word];
+        }
+        return word * 64 + std::countr_zero(bits);
+    }
     uint32_t remaining = Size, cursor = 0;
     std::array<bool, AllocPorts> requests{}, grants{};
     std::array<uint32_t, AllocPorts> ids{};
@@ -19,11 +34,12 @@ class VulIDPool {
     void applyFrees() {
         for (unsigned p = 0; p < FreePorts; ++p) {
             if (!released[p]) continue;
-            busy[targets[p]] = false;
+            free_bits[targets[p]/64] |= bit(targets[p]);
             ++remaining;
         }
     }
 public:
+    VulIDPool() { reset(); }
     uint32_t available() const { return remaining; }
     void clrnext() { clear = true; }
     template<unsigned P = 0> requires (P < AllocPorts)
@@ -42,7 +58,8 @@ public:
     bool freed() const { return released[P]; }
 
     void reset() {
-        busy = {};
+        free_bits.fill(~uint64_t{});
+        if constexpr (Size % 64) free_bits.back() = bit(Size) - 1;
         remaining = Size;
         cursor = 0;
         clear = false;
@@ -57,7 +74,7 @@ public:
         // Validate against the old state even when allocations are processed first.
         for (unsigned p = 0; p < FreePorts; ++p) {
             const auto id = targets[p];
-            released[p] = releases[p] && id < Size && busy[id];
+            released[p] = releases[p] && id < Size && !(free_bits[id/64] & bit(id));
             for (unsigned i = 0; i < p; ++i)
                 if (released[i] && targets[i] == id) released[p] = false;
             releases[p] = false;
@@ -68,9 +85,8 @@ public:
             requests[p] = false;
             ids[p] = 0;
             if (!grants[p]) continue;
-            unsigned id = cursor;
-            while (busy[id]) id = (id + 1) % Size;
-            busy[id] = true;
+            const unsigned id = firstFree();
+            free_bits[id/64] &= ~bit(id);
             --remaining;
             ids[p] = id;
             if constexpr (RoundRobin) cursor = (id + 1) % Size;
