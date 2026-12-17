@@ -205,9 +205,10 @@ public:
         pipe.declaration_loc = context.toDebugLoc(entry.pos);
         pipe.name = entry.args.at(0);
         pipe.latency = entry.args.at(1);
+        pipe.decomp = entry.args.at(2);
         context.declareName(pipe.name, "PIPELINE", entry);
         int inputs = 0, outputs = 0, iv = 0, ov = 0;
-        for (size_t i = 2; i < entry.args.size(); ++i) {
+        for (size_t i = 3; i < entry.args.size(); ++i) {
             auto endpoint = parseMacroFragment(entry.args[i], entry.arg_pos.at(i));
             const string kind = endpoint.name;
             if (kind == "REQUEST") {

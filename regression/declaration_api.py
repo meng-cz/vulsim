@@ -41,6 +41,12 @@ int main() {
     equivalent("QUERY(status, Word, true);", "QUERY(debug=true, type=Word, name=status);");
     equivalent("PIPELINE(p, 2, IREG(x, Word), OREG(y, Word)) { y=x; }",
                "PIPELINE(latency=2, name=p, IREG(x, Word), OREG(y, Word)) { y=x; }");
+    equivalent("PIPELINE(p, 2, 1, IREG(x, Word), OREG(y, Word)) { y=x; }",
+               "PIPELINE(decomp=1, name=p, latency=2, IREG(x, Word), OREG(y, Word)) { y=x; }");
+    equivalent("PIPELINE(p, REQUEST(r, 3)) { r(); }",
+               "PIPELINE(p, decomp=0, REQUEST(r, 3)) { r(); }");
+    rejected("PIPELINE(p, 2, decomp=0, decomp=1, REQUEST(r, 1)) {}", "more than once");
+    rejected("PIPELINE(p, decomp=1, IREG(x, Word), OREG(y, Word)) {}", "requires parameter 'latency'");
     equivalent("IREG(x, Word, 2);", "IREG(type=Word, ports=2, name=x);");
     equivalent("OREG(y, Word);", "OREG(type=Word, name=y);");
     equivalent("IVALID(v, 2);", "IVALID(ports=2, name=v);");

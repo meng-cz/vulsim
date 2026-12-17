@@ -25,6 +25,8 @@
 #include "module.h"
 #include "project.h"
 
+struct PipelineTimingConfig;
+
 namespace rtlgen {
 
 inline string LogicSubModuleName(const ModuleName &module_name) {
@@ -39,6 +41,7 @@ struct PipelineRTLUnit {
     string name, top_function;
     string input_valid_name, output_valid_name;
     int latency = 1;
+    bool decomp = false;
     VulDebugLoc declaration_loc;
     vector<string> source, reset_source;
     string reset_top;
@@ -88,7 +91,8 @@ LogicRTLResult appendLogicRTL(
     int unroll_limit = 1024,
     bool release = false,
     bool use_circt = false,
-    std::function<void(const std::string &)> progress_callback = {}
+    std::function<void(const std::string &)> progress_callback = {},
+    const PipelineTimingConfig* timing = nullptr
 );
 
 vector<string> genVerilatorTestMainCpp(

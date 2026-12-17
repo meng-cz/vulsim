@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "rtlzz_bridge.hpp"
+#include "pipeline_config.hpp"
 
 #include "errormsg.hpp"
 
@@ -120,6 +121,11 @@ RTLzzLogicRTLResult generateLogicRTLWithRTLzz(
     options.rtl_module_body = true;
     options.use_circt = config.use_circt;
     options.register_stages = pipeline.register_stages;
+    options.decomp = pipeline.decomp;
+    if (pipeline.timing) {
+        options.delay_model = pipeline.timing->delays;
+        options.timing_relaxation_ratio = pipeline.timing->relaxation;
+    }
     options.port_stages = pipeline.port_stages;
     options.input_valid_name = pipeline.input_valid_name;
     options.output_valid_name = pipeline.output_valid_name;
@@ -169,8 +175,19 @@ RTLzzLogicRTLResult generateLogicRTLWithRTLzz(
     out.ok = true;
     out.rtl_text = output.str();
     out.debug_codelines = std::move(result.debug_codelines);
-    if (pipeline.register_stages > 0 && result.pipeline_report) {
+    if (pipeline.timing && !config.release && result.pipeline_report) {
+        const auto& timing = *pipeline.timing;
+        out.debug_codelines.push_back("pipeline delay_model=" + timing.source.string() +
+            " timing_relaxation_ratio=" + std::to_string(timing.relaxation) + "\n");
+    }
+    if (result.pipeline_report && !result.pipeline_report->stage_delays.empty()) {
         const auto &r = *result.pipeline_report;
+        if (pipeline.decomp && pipeline.register_stages > 0) {
+            out.debug_codelines.push_back("pipeline decomp=1 intact_delay=" + std::to_string(r.intact_delay)
+                + " rewrites=" + std::to_string(r.decompositions.size()) + "\n");
+            for (const auto &plan : r.decompositions)
+                out.debug_codelines.push_back("pipeline decomp " + plan + "\n");
+        }
         out.debug_codelines.push_back("pipeline baseline_delay=" + std::to_string(r.baseline_delay) + " allowed_delay=" + std::to_string(r.allowed_delay) + " final_delay=" + std::to_string(r.final_delay) + " baseline_register_bits=" + std::to_string(r.baseline_register_bits) + " register_bits=" + std::to_string(r.register_bits) + "\n");
         for (size_t i = 0; i < r.stage_delays.size(); ++i) out.debug_codelines.push_back("pipeline stage=" + std::to_string(i) + " delay=" + std::to_string(r.stage_delays[i]) + "\n");
     }

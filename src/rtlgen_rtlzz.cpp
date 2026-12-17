@@ -60,7 +60,8 @@ LogicRTLResult appendLogicRTL(
     int unroll_limit,
     bool release,
     bool use_circt,
-    std::function<void(const std::string &)> progress_callback
+    std::function<void(const std::string &)> progress_callback,
+    const PipelineTimingConfig* timing
 ) {
     const RTLzzCompileConfig defaults{
         .lib_include_dir = lib_include_dir,
@@ -78,6 +79,8 @@ LogicRTLResult appendLogicRTL(
         auto config = defaults;
         auto &pipeline = config.pipeline;
         pipeline.register_stages = unit.latency - 1;
+        pipeline.decomp = unit.decomp;
+        pipeline.timing = timing;
         pipeline.port_stages = unit.port_stages;
         pipeline.input_valid_name = unit.input_valid_name;
         pipeline.output_valid_name = unit.output_valid_name;

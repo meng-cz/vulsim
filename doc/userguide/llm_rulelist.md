@@ -328,6 +328,8 @@ SIMULATION() {
 ## PIPELINE
 
 - `PIPELINE(name, latency, IREG(...), OREG(...), IVALID(...), OVALID(...)) { ... }` 只在模块实现中使用。普通计算流水线至少各有一个 IREG 和 OREG。输入在边沿 k 生效，输出在边沿 k+latency 生效。
+- 在端点前写 `decomp=1` 可让 RTLZZ 尝试拆分宽乘法、加减法和 AddCarry。此配置取 0 或 1，默认 0。它保留 latency、请求级数和 valid 时序，单级流水线不拆分。
+- 用 `vulrtlgen -d DIR` 或 `--config-dir DIR` 读取 [DIR/pipeline-delays.xml](pipeline-delays.md)，缺省使用可执行文件旁的 config。vulsimgen 预留同名选项，当前不读取延迟配置。
 - IREG 可设 ports 和复位块，外部只写。OREG 禁止 ports 和复位块，外部只读。均禁止 dims 和数组类型，允许结构体含数组。内部输入只读，OREG 必须在所有路径赋值。仅可使用端点、类型、配置常量、纯帮助函数和本流水线声明的请求。
 - 在模块中声明请求签名，在端点列表用 `REQUEST(name, stage=N)` 引用。每个请求由一条流水线独占。流水线请求不参与模块更新顺序推导，不得依赖流水线与其他服务或 TICK 的相对执行顺序。N 为 1 到 latency 的常量，调用周期从边沿 k+N−1 开始。含请求时可无 IREG 和 OREG。无 OREG、OVALID 时可省略 latency，取最大 N。
 - 请求直接写在流水线函数体内，不能放入局部 lambda。循环中可调用请求，同一端口每周期至多调用一次，握手被拒绝也计数。嵌套调用先求实参，再执行外层请求。每个具体端口只允许一处调用，批量调用占用全部端口，`if constexpr` 舍弃的分支不计。

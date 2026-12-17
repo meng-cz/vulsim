@@ -17,6 +17,7 @@
 #include "simgen.h"
 #include "debugmap.hpp"
 #include "argparse.hpp"
+#include "config_dir.hpp"
 #include "breakpoint.hpp"
 #include "trace.hpp"
 #include "vullib.hpp"
@@ -80,6 +81,7 @@ struct SimGenArgs {
     uint64_t break_cycles = 1024;
     bool force = false;
     vulcomponent::Imports imports;
+    std::filesystem::path config_dir; // Reserved for simulation configuration.
 };
 
 int simgenStatic(const SimGenArgs &args) {
@@ -364,6 +366,7 @@ static int runVulSimGen(int argc, char * argv[]) {
     parser.add_argument("-l", "--lib")
         .help("sets the directory for runtime library files (default: ./vullib)")
         .default_value(std::string("./vullib"));
+    addConfigDirectoryOption(parser);
     parser.add_argument("-c", "--component").append().help("import a component directory or .vulcomp");
     parser.add_argument("-C", "--component-lib").append().help("import packages from a component library directory");
     parser.add_argument("-f", "--force")
@@ -410,7 +413,8 @@ static int runVulSimGen(int argc, char * argv[]) {
     uint64_t break_cycles = parser.get<uint64_t>("--breakcycles");
     bool force = parser.get<bool>("--force");
     SimGenArgs args{top_file, main_file, proj_dir, out_dir, lib_dir, trace_file, trace_line, break_file, break_line, break_cycles, force,
-        {parser.get<vector<string>>("--component"), parser.get<vector<string>>("--component-lib")}};
+        {parser.get<vector<string>>("--component"), parser.get<vector<string>>("--component-lib")},
+        configDirectory(parser, argv[0], out_dir)};
 
     return simgenStatic(args);
 }

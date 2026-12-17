@@ -116,7 +116,7 @@ inline bool pipelineInput(VulRegisterRole r) { return r == VulRegisterRole::Inpu
 inline bool pipelineOutput(VulRegisterRole r) { return r == VulRegisterRole::Output || r == VulRegisterRole::OutputValid; }
 
 struct VulTempPipeline {
-    string name, latency;
+    string name, latency, decomp = "0";
     map<string, string> requests;
     VulDebugLoc declaration_loc;
     vector<string> endpoints, codelines;
@@ -133,6 +133,7 @@ struct VulPipelineCall {
 struct VulStaticPipeline {
     string name;
     int latency = 1;
+    bool decomp = false;
     map<string, int> requests; // Module REQUEST name -> one-based call stage.
     vector<VulPipelineCall> calls; // Closing parenthesis order, so arguments precede their caller.
     vector<uint32_t> returns; // Only returns from this pipeline, excluding lambdas.

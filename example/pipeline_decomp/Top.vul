@@ -1,0 +1,19 @@
+#include "header.uh"
+
+// Mixed signed/unsigned multiply-accumulate, modulo 2^170.
+PIPELINE(mac, latency=LATENCY, decomp=1,
+    IREG(x, Int<97>) { x = ~Int<97>(0); },
+    IREG(y, Int<73>) { y = 7; },
+    IREG(bias, Int<170>) { bias = 2; },
+    IVALID(iv), OREG(z, Int<170>), OVALID(ov)) {
+    z = x.sint() * y + bias;
+}
+
+SERVICE(push, ARG(Int<97>) a, ARG(Int<73>) b, ARG(Int<170>) c, ARG(bool) v) {
+    x.setnext(a);
+    y.setnext(b);
+    bias.setnext(c);
+    iv.setnext(v);
+}
+QUERY(result, Int<170>) { return z.get(); }
+QUERY(valid, bool) { return ov; }

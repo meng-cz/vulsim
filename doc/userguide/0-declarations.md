@@ -40,7 +40,7 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 | `CONNECT_CR_S` | `srcchild, srcreq, dstserv` |
 | `CONNECT_CR_R` | `srcchild, srcreq, dstreq` |
 | `CONNECT_S_CS` | `srcserv, dstchild, dstserv` |
-| `PIPELINE` | `name, latency`，末尾 IREG／OREG／IVALID／OVALID／REQUEST 声明序列。含请求且无写回时可省略 latency |
+| `PIPELINE` | `name, latency, decomp=0`，decomp 取 0 或 1，末尾 IREG／OREG／IVALID／OVALID／REQUEST 声明序列。含请求且无写回时可省略 latency |
 | `PIPELINE` 内的 `REQUEST` | `name, stage`，引用本模块已有的请求，级数从 1 开始 |
 | `IREG` | `name, type, ports=1`，禁止 dims |
 | `OREG` | `name, type`，禁止 ports、dims 和复位块 |

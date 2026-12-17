@@ -53,13 +53,13 @@ VULIDE、自动化测试、IP核库、更多示例项目等正在规划中。
 
 ## 依赖
 
-基于 CMake 构建系统，支持 Linux 平台，Windows 下仍需测试。依赖 CMake 3.20 及以上版本，LLVM/Clang 18 的开发包，以及预制件终端向导所用的 ncurses 宽字符开发库。
+基于 CMake 构建系统，支持 Linux 平台，Windows 下仍需测试。依赖 CMake 3.20 及以上版本，LLVM/Clang 18 和 libxml2 的开发包，以及预制件终端向导所用的 ncurses 宽字符开发库。
 
 安装环境（以 Ubuntu / apt 工具为例，如果发行版仓库已经提供 LLVM 18）：
 
 ```bash
 sudo apt update
-sudo apt install git gcc g++ make cmake libncurses-dev \
+sudo apt install git gcc g++ make cmake libncurses-dev libxml2-dev \
     llvm-18-dev clang-18 libclang-18-dev
 ```
 
@@ -71,7 +71,7 @@ sudo apt install wget gnupg software-properties-common
 wget https://apt.llvm.org/llvm.sh
 chmod +x llvm.sh
 sudo ./llvm.sh 18
-sudo apt install llvm-18-dev clang-18 libclang-18-dev
+sudo apt install git gcc g++ make cmake libncurses-dev libxml2-dev llvm-18-dev clang-18 libclang-18-dev
 ```
 
 安装后可检查版本：
@@ -155,6 +155,7 @@ bash regression.sh full --no-circt
 - `vulsimgen`：VulCPP 仿真代码生成工具，用于将 VulCPP 项目转换为可执行的仿真代码
 - `vulrtlgen`：VulCPP RTL 代码生成工具，用于将 VulCPP 项目转换为可综合的 RTL 代码
 - `vullib`：VulCPP 运行库目录，供生成的仿真/RTL代码使用；默认从当前目录下的 `./vullib` 读取，也可通过 `-l/--lib` 指定
+- `config` 包含 [流水线延迟配置](config/pipeline-delays.xml)，构建时也复制到 `build/install/config`。详见[延迟模型与配置](doc/userguide/pipeline-delays.md)。
 - `userguide`：用户手册文档目录
 - `example`：示例代码目录
 
@@ -167,6 +168,7 @@ bash regression.sh full --no-circt
 # -t/--top: 可选，覆盖 Main 中 TOP(...) 声明的顶层模块路径
 # -p/--project: 可选，覆盖 Main 中 PROJECT(...) 声明的项目目录
 # -l/--lib: 运行库目录（默认 ./vullib）
+# -d/--config-dir 指定配置目录，仿真器预留此接口，当前不读取 XML
 # -o/--out: 仿真代码输出目录（默认 ./simout）
 # -f/--force: 输出目录非空时跳过确认并清空；未指定时会询问
 # 可用 -T/--tracefile 或 --trace 配置追踪，用 -B/--breakfile 或 --break 配置断点
@@ -187,6 +189,7 @@ source build.sh
 # -t/--top: 指定顶层模块文件；也可用 -m/--main 指定带 TOP(...) 的 TestMain 文件
 # -p/--project: 项目目录（默认顶层模块文件所在目录）
 # -l/--lib: 运行库目录（默认 ./vullib）
+# -d/--config-dir 指定含有 pipeline-delays.xml 的目录，默认为可执行文件旁的 config
 # -o/--out: RTL 输出目录（默认 ./rtlout）
 # -j: 并行模块生成数（默认 1）
 # -r/--release: 不保留中间 C++、调试文件和 TestMain C++ 文件

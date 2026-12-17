@@ -38,7 +38,7 @@ const std::map<string, Spec> specs = {
     {"STRUCT", {{"name"}, 1, {"name"}}},
     {"ENUM", {{"name"}, 1, {"name"}}},
     {"ALIAS", {{"name", "type", "dims"}, 2, {"name", "type"}}},
-    {"PIPELINE_ATTR", {{"name", "latency"}, 2, {"name"}}},
+    {"PIPELINE_ATTR", {{"name", "latency", "decomp"}, 2, {"name"}}},
     {"PIPELINE_REQUEST", {{"name", "stage"}, 2, {"name", "stage"}}},
     {"IREG", {{"name", "type", "ports"}, 2, {"name", "type"}}},
     {"OREG", {{"name", "type"}, 2, {"name", "type"}}},
@@ -116,6 +116,13 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
         attributes.args.resize(count);
         attributes.name = "PIPELINE_ATTR";
         auto normalized = normalizeDeclaration(attributes, location);
+        // Keep the latency slot distinct when a request-only pipeline
+        // supplies decomp but infers latency from its last REQUEST.
+        string decomp = "0";
+        if (normalized.args.back().starts_with("decomp=")) {
+            decomp = normalized.args.back().substr(7);
+            normalized.args.pop_back();
+        }
         if (normalized.args.size() == 1) {
             bool request = false, output = false;
             for (size_t i = count; i < entry.args.size(); ++i) {
@@ -128,6 +135,7 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
                     "line " + std::to_string(entry.pos.line + 1) : location));
             normalized.args.emplace_back(); // Infer from the last request after parameter specialization.
         }
+        normalized.args.push_back(decomp);
         normalized.name = "PIPELINE";
         normalized.arg_pos.assign(normalized.args.size(), entry.pos);
         for (size_t i = count; i < entry.args.size(); ++i) {

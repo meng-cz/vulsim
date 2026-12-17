@@ -249,6 +249,7 @@ RTLGenResult genModuleRTL(
         unit.name = pipe.name;
         unit.declaration_loc = pipe.declaration_loc;
         unit.latency = pipe.latency;
+        unit.decomp = pipe.decomp;
         unit.top_function = logic_module_name + "_pipeline_" + pipe.name;
         auto &source = unit.source;
         source = {"#include <array>\n", "#include <cstdint>\n", "#include <type_traits>\n", "#include <fixint.hpp>\n", "using std::array;\n",

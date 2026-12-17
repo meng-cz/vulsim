@@ -32,8 +32,12 @@ struct RTLzzLogicRTLResult {
     std::map<std::string, std::vector<std::uint64_t>> output_reset_values;
 };
 
+struct PipelineTimingConfig;
+
 struct RTLzzPipelineConfig {
+    const PipelineTimingConfig* timing = nullptr;
     int register_stages = 0;
+    bool decomp = false;
     bool reset_enabled = false;
     bool reset_probe = false;
     std::map<std::string, std::vector<std::uint64_t>> input_reset_values;

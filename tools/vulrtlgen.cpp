@@ -19,6 +19,8 @@
 #include "instance_graph.h"
 #include "debugmap.hpp"
 #include "argparse.hpp"
+#include "config_dir.hpp"
+#include "pipeline_config.hpp"
 #include "vullib.hpp"
 #include "output_dir.hpp"
 #include "resource_utils.hpp"
@@ -347,6 +349,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
     parser.add_argument("-l", "--lib")
         .help("sets the directory for runtime library files (default: ./vullib)")
         .default_value(std::string("./vullib"));
+    addConfigDirectoryOption(parser);
     parser.add_argument("-p", "--project")
         .help("sets the first directory searched for header.uh or header/**/*.uh, before Main/Top PROJECT and the Top directory")
         .default_value(std::string(""));
@@ -384,6 +387,8 @@ static int runVulRTLGen(int argc, char * argv[]) {
     string lib_dir = parser.get<std::string>("--lib");
     bool force = parser.get<bool>("--force");
     const unsigned processes = positiveCount(parser.get<std::string>("-j"), "-j");
+    const auto config_dir = configDirectory(parser, argv[0], out_dir);
+    const auto timing = loadPipelineConfig(config_dir / "pipeline-delays.xml");
 
     if (top_file.empty() && main_file.empty()) {
         std::cerr << "Error: Specify -t/--top, -m/--main, or a TestMain with TOP(...)." << std::endl;
@@ -481,7 +486,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
                                   1024, release, use_circt,
                                   processes > 1
                                       ? std::function<void(const std::string &)>([&reporter](const std::string &step) { reporter.progress(step); })
-                                      : std::function<void(const std::string &)>{});
+                                      : std::function<void(const std::string &)>{}, &timing);
         if (!rtlzz_result.ok) {
             std::filesystem::path error_dbg_path;
             if (!release) {

@@ -86,6 +86,10 @@ void staticalizeResources(InstantiationContext &ctx) {
         if (latency <= 0 || latency > 2147483647) throw VulException("PIPELINE latency must be a positive int: " + pipe.name);
         if (last > latency) throw VulException("PIPELINE REQUEST stage exceeds latency: " + pipe.name);
         result.latency = static_cast<int>(latency);
+        const auto decomp = calculateConstexprValue(pipe.decomp, local_config_lib);
+        if (decomp != 0 && decomp != 1)
+            throw VulException("PIPELINE decomp must be 0 or 1: " + pipe.name);
+        result.decomp = decomp == 1;
         result.endpoints = pipe.endpoints;
         result.codelines = pipe.codelines;
         result.codelines_debug = pipe.codelines_debug;
