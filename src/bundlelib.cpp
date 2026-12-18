@@ -281,7 +281,10 @@ void flatten_member(
             }
             if (sub_ptr == nullptr) {
                 uint32_t w = get_basic_width(m.type.type);
-                out.push_back({cur_name, offset, w, false, ""});
+                const auto &type = m.type.type;
+                const bool signed_value = type == "char" ? std::is_signed_v<char>
+                    : type != "bool" && !type.starts_with("u");
+                out.push_back({cur_name, offset, w, false, "", signed_value});
                 offset += w;
                 return;
             }

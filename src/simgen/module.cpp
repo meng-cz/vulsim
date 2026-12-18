@@ -160,12 +160,12 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
 StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, const VulTraceTable &trace_table) {
     ModuleGenContext ctx(definition, trace_table);
     emitLocalDeclarations(ctx);
+    emitTracing(ctx);
     emitTransactions(ctx);
     emitResources(ctx);
     emitHierarchy(ctx);
     emitAsync(ctx);
     emitTicksAndHelpers(ctx);
-    emitTracing(ctx);
 
     const auto &mod = ctx.mod;
     const auto &mod_class_name = ctx.mod_class_name;
@@ -238,6 +238,7 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
     if (scheduled) decl.push_back("vulpipeline::Scheduler &__vul_pipeline_clock();\n");
     decl.push_back("void " + TickFunctionName + "();\n");
     decl.push_back("void " + ApplyTickFunctionName + "();\n");
+    if (!trace_table.empty()) decl.push_back("void __vul_trace_registers(bool recursive);\n");
     decl.push_back("void __sys_reset();\n");
     decl.push_back("void __init_reg_reset_values();\n");
     decl.push_back("void __reg_reset();\n");
@@ -298,7 +299,19 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
     impl.push_back("void " + mod_class_name + "::" + ApplyTickFunctionName + "() {\n");
     if (local_clock) impl.push_back("__vul_tasks.advance();\n");
     vulDebugAppendLines(impl, impl_debug, impl_commit_field, impl_commit_field_debug);
+    if (!ctx.register_samples.empty()) impl.push_back("__vul_trace_registers(false);\n");
     impl.push_back("}\n");
+
+    // Reset is visible even when a divided or independent clock is idle.
+    if (!trace_table.empty()) {
+        impl.push_back("void " + mod_class_name + "::__vul_trace_registers(bool recursive) {\n");
+        impl.insert(impl.end(), ctx.register_samples.begin(), ctx.register_samples.end());
+        for (const auto &group : ctx.children.groups) {
+            const auto access = group.indexed() ? "for (auto &cell : " + group.field + ") cell." : group.field + "->";
+            impl.push_back("if (recursive) " + access + "__vul_trace_registers(true);\n");
+        }
+        impl.push_back("}\n");
+    }
 
     // sys reset function implementations
     impl.push_back("void " + mod_class_name + "::__sys_reset() {\n");

@@ -114,6 +114,7 @@ struct FlatField {
     uint32_t    width;
     bool        is_fixint = false;
     std::string enum_type; // empty means non-enum
+    bool is_signed = false;
 };
 
 void flatten_bundle(

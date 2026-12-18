@@ -49,7 +49,21 @@ struct ChildLayout {
     const VulStaticModuleInstance &node(const string &name) const;
 };
 
+struct PortTrace {
+    vector<string> inputs, responses, returns;
+    void begin(vector<string> &out, const VulStaticReqServ &port) const;
+    void end(vector<string> &out, const VulStaticReqServ &port) const;
+};
+
 struct ModuleGenContext {
+    std::map<string, PortTrace> port_traces;
+    vector<string> register_samples;
+    const PortTrace &portTrace(const string &name) const {
+        static const PortTrace empty;
+        auto it = port_traces.find(name);
+        return it == port_traces.end() ? empty : it->second;
+    }
+
     const VulStaticModuleInstance &mod;
     const ModuleDefinition &definition;
     const VulTraceTable &trace_table;

@@ -48,14 +48,7 @@
 （5）提供函数接口close，结束记录阶段，关闭文件并清理资源。
  */
 
-#ifndef VULSIM_TRACE_BREAK_CONDITION_SPEC_DEFINED
-#define VULSIM_TRACE_BREAK_CONDITION_SPEC_DEFINED
-struct TraceBreakConditionSpec {
-    std::string signal_name;
-    std::string expected_bits;
-    std::string expected_display;
-};
-#endif
+#include "trace.hpp"
 
 class GlobalVCDRecord {
 public:
@@ -68,7 +61,7 @@ public:
         }
     }
 
-    uint32_t registe(const std::string &signal_name, uint32_t signal_width) {
+    uint32_t registe(const std::string &signal_name, uint32_t signal_width, bool transaction = false) {
         ensure_state(State::Registering, "registe");
         if (signal_name.empty()) {
             throw std::runtime_error("Signal name cannot be empty");
@@ -78,12 +71,17 @@ public:
         }
 
         const uint32_t id = static_cast<uint32_t>(signals_.size());
-        signals_.push_back(SignalInfo{signal_name, signal_width, make_vcd_id(id), std::nullopt, std::nullopt, false});
+        signals_.push_back(SignalInfo{signal_name, signal_width, make_vcd_id(id), transaction});
+        auto &sig = signals_.back();
+        if (signal_width > 64) sig.words.resize((signal_width - 1) / 64 + 1);
+        // Even a port that is never called has a known first sample.
+        if (transaction) mark_changed(id, sig);
         return id;
     }
 
     void set_break_history_cycles(uint64_t cycle_count) {
         ensure_state(State::Registering, "set_break_history_cycles");
+        if (!cycle_count) throw std::runtime_error("Breakpoint history must be positive");
         break_history_cycles_ = cycle_count;
     }
 
@@ -112,9 +110,10 @@ public:
             }
             bp.conditions.push_back(BreakCondition{
                 static_cast<uint32_t>(std::distance(signals_.begin(), it)),
-                cond_spec.signal_name,
                 cond_spec.expected_bits,
-                cond_spec.expected_display
+                cond_spec.comparison,
+                cond_spec.is_signed,
+                cond_spec.require_sample
             });
         }
         break_points_.push_back(std::move(bp));
@@ -132,7 +131,6 @@ public:
             throw std::runtime_error("Cycle time must be greater than 0");
         }
 
-        trace_filename_ = filename;
         cycle_time_ = cycle_time;
         write_interval_ = write_interval;
         cycle_count_ = 0;
@@ -140,12 +138,14 @@ public:
         history_.clear();
         breakpoint_mode_ = !break_points_.empty();
 
-        if (!breakpoint_mode_) {
+        if (breakpoint_mode_) {
+            history_base_.resize(signals_.size());
+        } else {
             ofs_.open(filename, std::ios::out | std::ios::trunc);
             if (!ofs_.is_open()) {
                 throw std::runtime_error("Failed to open VCD file: " + filename);
             }
-            write_header(ofs_, std::vector<std::optional<std::string>>(signals_.size(), std::nullopt));
+            write_header(ofs_, {});
         }
         state_ = State::Recording;
     }
@@ -164,8 +164,11 @@ public:
             }
         }
 
-        sig.pending_bits = to_bits(signal_value, sig.width);
-        sig.has_pending = true;
+        sample(signal_id, sig);
+        if (sig.scalar != signal_value || !sig.last_bits) {
+            sig.scalar = signal_value;
+            mark_changed(signal_id, sig);
+        }
     }
 
     void record(uint32_t signal_id, const std::vector<uint64_t> &signal_value) {
@@ -175,62 +178,72 @@ public:
     void record(uint32_t signal_id, std::span<const uint64_t> signal_value) {
         ensure_state(State::Recording, "record");
         SignalInfo &sig = get_signal(signal_id);
-        const uint32_t words = (sig.width + 63U) / 64U;
-        if (signal_value.size() < words) {
+        const size_t count = (sig.width - 1) / 64 + 1;
+        if (signal_value.size() < count)
             throw std::runtime_error("Insufficient vector<uint64_t> words for signal width");
+        for (auto word : signal_value.subspan(count))
+            if (word) throw std::runtime_error("High words contain non-zero bits beyond declared width");
+        const auto used = sig.width % 64;
+        if (used && (signal_value[count-1] >> used))
+            throw std::runtime_error("Signal value exceeds declared width");
+        if (count == 1) return record(signal_id, signal_value.front());
+        sample(signal_id, sig);
+        if (!sig.last_bits || !std::equal(sig.words.begin(), sig.words.end(), signal_value.begin())) {
+            std::copy_n(signal_value.begin(), count, sig.words.begin());
+            mark_changed(signal_id, sig);
         }
+    }
 
-        if (sig.width <= 64) {
-            uint64_t v = signal_value.empty() ? 0ULL : signal_value[0];
-            record(signal_id, v);
-            return;
+    void discard_transactions() {
+        ensure_state(State::Recording, "discard_transactions");
+        for (auto id : active_) {
+            signals_[id].sampled = false;
+            clear_transaction(id);
         }
-
-        sig.pending_bits = to_bits(signal_value, sig.width);
-        sig.has_pending = true;
+        active_.clear();
     }
 
     void commit() {
         ensure_state(State::Recording, "commit");
         ++cycle_count_;
-
-        std::vector<std::optional<std::string>> snapshot_before;
-        if (breakpoint_mode_) {
-            snapshot_before.reserve(signals_.size());
-            for (const auto &sig : signals_) {
-                snapshot_before.push_back(sig.last_bits);
-            }
-        }
-
-        std::string cycle_changes;
-        for (auto &sig : signals_) {
-            if (!sig.has_pending) {
-                continue;
-            }
-
-            if (!sig.last_bits.has_value() || sig.pending_bits.value() != sig.last_bits.value()) {
-                cycle_changes += format_value_change(sig, sig.pending_bits.value());
-                sig.last_bits = sig.pending_bits;
-            }
-
-            sig.pending_bits.reset();
-            sig.has_pending = false;
-        }
-
-        if (!cycle_changes.empty()) {
-            buffer_ += "#" + std::to_string(cycle_count_ * cycle_time_) + "\n";
-            buffer_ += cycle_changes;
-        }
+        // A transaction is a one-cycle pulse. Only the previous cycle's active ports
+        // can need clearing, including when their local clock has stopped.
+        for (auto id : previous_)
+            if (!signals_[id].sampled) clear_transaction(id);
 
         if (breakpoint_mode_) {
-            history_.push_back(CycleFrame{cycle_count_, std::move(snapshot_before), cycle_changes});
-            while (history_.size() > break_history_cycles_) {
+            if (history_.size() == break_history_cycles_) {
+                for (auto &[id, bits] : history_.front().changes)
+                    history_base_[id] = std::move(bits);
                 history_.pop_front();
             }
-            handle_breakpoints_if_hit();
-        } else if (write_interval_ != 0 && (cycle_count_ % write_interval_ == 0)) {
-            flush_buffer();
+            history_.push_back({cycle_count_, {}});
         }
+        bool timestamp = false;
+        for (auto id : changed_) {
+            auto &sig = signals_[id];
+            sig.changed = false;
+            auto bits = sig.width <= 64 ? to_bits(sig.scalar, sig.width) : to_bits(sig.words, sig.width);
+            // A second write may have restored the committed value.
+            if (sig.last_bits == bits) continue;
+            sig.last_bits = std::move(bits);
+            if (breakpoint_mode_) {
+                history_.back().changes.emplace_back(id, *sig.last_bits);
+            } else {
+                if (!timestamp) {
+                    buffer_ += "#" + std::to_string(cycle_count_ * cycle_time_) + "\n";
+                    timestamp = true;
+                }
+                buffer_ += format_value_change(sig, *sig.last_bits);
+            }
+        }
+        changed_.clear();
+        if (breakpoint_mode_) handle_breakpoints_if_hit();
+        else if (write_interval_ && cycle_count_ % write_interval_ == 0) flush_buffer();
+
+        for (auto id : active_) signals_[id].sampled = false;
+        previous_.swap(active_);
+        active_.clear();
     }
 
     void close() {
@@ -249,13 +262,16 @@ public:
         }
 
         signals_.clear();
+        changed_.clear();
+        previous_.clear();
+        active_.clear();
+        history_base_.clear();
         buffer_.clear();
         cycle_time_ = 0;
         write_interval_ = 0;
         cycle_count_ = 0;
         break_history_cycles_ = 64;
         breakpoint_mode_ = false;
-        trace_filename_.clear();
         history_.clear();
         break_points_.clear();
         state_ = State::Closed;
@@ -272,16 +288,42 @@ private:
         std::string name;
         uint32_t width;
         std::string vcd_id;
+        bool transaction;
+        bool sampled = false;
+        bool changed = false;
+        uint64_t scalar = 0;
+        std::vector<uint64_t> words;
         std::optional<std::string> last_bits;
-        std::optional<std::string> pending_bits;
-        bool has_pending;
     };
+
+    void sample(uint32_t id, SignalInfo &sig) {
+        if (sig.transaction && !sig.sampled) {
+            active_.push_back(id);
+            sig.sampled = true;
+        }
+    }
+
+    void mark_changed(uint32_t id, SignalInfo &sig) {
+        if (!sig.changed) {
+            changed_.push_back(id);
+            sig.changed = true;
+        }
+    }
+
+    void clear_transaction(uint32_t id) {
+        auto &sig = signals_[id];
+        if (!sig.scalar && std::all_of(sig.words.begin(), sig.words.end(), [](auto word) { return !word; })) return;
+        sig.scalar = 0;
+        std::fill(sig.words.begin(), sig.words.end(), 0);
+        mark_changed(id, sig);
+    }
 
     struct BreakCondition {
         uint32_t signal_id;
-        std::string signal_name;
         std::string expected_bits;
-        std::string expected_display;
+        std::string comparison;
+        bool is_signed;
+        bool require_sample;
     };
 
     struct BreakPoint {
@@ -293,8 +335,7 @@ private:
 
     struct CycleFrame {
         uint64_t cycle_index;
-        std::vector<std::optional<std::string>> snapshot_before;
-        std::string changes;
+        std::vector<std::pair<uint32_t, std::string>> changes;
     };
 
 private:
@@ -317,6 +358,8 @@ private:
         }
         if (!buffer_.empty()) {
             ofs_ << buffer_;
+            ofs_.flush();
+            if (!ofs_) throw std::runtime_error("Failed to write VCD data");
             buffer_.clear();
         }
     }
@@ -343,33 +386,9 @@ private:
     }
 
     std::string to_bits(std::span<const uint64_t> words, uint32_t width) const {
-        const uint32_t need_words = (width + 63U) / 64U;
-        std::string bits;
-        bits.reserve(width);
-
-        for (int32_t i = static_cast<int32_t>(width) - 1; i >= 0; --i) {
-            const uint32_t wi = static_cast<uint32_t>(i) / 64U;
-            const uint32_t bi = static_cast<uint32_t>(i) % 64U;
-            if (wi >= words.size()) {
-                throw std::runtime_error("Insufficient vector<uint64_t> words for conversion");
-            }
-            bits.push_back(((words[wi] >> bi) & 1ULL) ? '1' : '0');
-        }
-
-        for (size_t i = need_words; i < words.size(); ++i) {
-            if (words[i] != 0ULL) {
-                throw std::runtime_error("High words contain non-zero bits beyond declared width");
-            }
-        }
-
-        const uint32_t extra_bits = need_words * 64U - width;
-        if (extra_bits > 0U) {
-            const uint64_t upper_mask = (~0ULL) << (64U - extra_bits);
-            if ((words[need_words - 1U] & upper_mask) != 0ULL) {
-                throw std::runtime_error("Signal value exceeds declared width");
-            }
-        }
-
+        std::string bits(width, '0');
+        for (uint32_t i = 0; i < width; ++i)
+            bits[width - 1 - i] += (words[i / 64] >> (i % 64)) & 1U;
         return bits;
     }
 
@@ -383,9 +402,15 @@ private:
     bool break_point_is_true(const BreakPoint &bp) const {
         for (const auto &cond : bp.conditions) {
             const SignalInfo &sig = signals_.at(cond.signal_id);
-            if (!sig.last_bits.has_value() || sig.last_bits.value() != cond.expected_bits) {
-                return false;
-            }
+            if (!sig.last_bits || (cond.require_sample && !sig.sampled)) return false;
+            const auto &bits = *sig.last_bits;
+            int order = bits.compare(cond.expected_bits);
+            if (cond.is_signed && bits.front() != cond.expected_bits.front())
+                order = bits.front() == '1' ? -1 : 1;
+            const auto &op = cond.comparison;
+            if (!(op == "==" ? order == 0 : op == "!=" ? order != 0 :
+                  op == "<" ? order < 0 : op == "<=" ? order <= 0 :
+                  op == ">" ? order > 0 : op == ">=" && order >= 0)) return false;
         }
         return true;
     }
@@ -527,7 +552,7 @@ private:
         os << "$version\n";
         os << "  GlobalVCDRecord\n";
         os << "$end\n";
-        os << "$timescale " << cycle_time_ << "ns $end\n";
+        os << "$timescale 1ns $end\n";
         os << "$scope module logic $end\n";
 
         ScopeNode root;
@@ -551,17 +576,16 @@ private:
         os << "$dumpvars\n";
         for (size_t i = 0; i < signals_.size(); ++i) {
             const auto &sig = signals_[i];
-            const auto &bits = (i < initial_values.size() ? initial_values[i] : std::optional<std::string>{});
-            if (!bits.has_value()) {
+            if (i >= initial_values.size() || !initial_values[i]) {
                 if (sig.width == 1) {
                     os << "x" << sig.vcd_id << "\n";
                 } else {
                     os << "b" << std::string(sig.width, 'x') << " " << sig.vcd_id << "\n";
                 }
             } else if (sig.width == 1) {
-                os << bits.value()[0] << sig.vcd_id << "\n";
+                os << initial_values[i]->front() << sig.vcd_id << "\n";
             } else {
-                os << "b" << bits.value() << " " << sig.vcd_id << "\n";
+                os << "b" << *initial_values[i] << " " << sig.vcd_id << "\n";
             }
         }
         os << "$end\n";
@@ -578,17 +602,15 @@ private:
         if (!dump_ofs.is_open()) {
             throw std::runtime_error("Failed to open breakpoint dump VCD file: " + outpath);
         }
-        std::vector<std::optional<std::string>> initial_values(signals_.size(), std::nullopt);
-        if (!history_.empty()) {
-            initial_values = history_.front().snapshot_before;
-        }
-        write_header(dump_ofs, initial_values);
+        write_header(dump_ofs, history_base_);
         for (const auto &frame : history_) {
             if (frame.changes.empty()) continue;
             dump_ofs << "#" << (frame.cycle_index * cycle_time_) << "\n";
-            dump_ofs << frame.changes;
+            for (const auto &[id, bits] : frame.changes)
+                dump_ofs << format_value_change(signals_[id], bits);
         }
         dump_ofs.flush();
+        if (!dump_ofs) throw std::runtime_error("Failed to write breakpoint history: " + outpath);
     }
 
 private:
@@ -600,8 +622,9 @@ private:
     uint64_t cycle_count_ = 0;
     uint64_t break_history_cycles_ = 64;
     bool breakpoint_mode_ = false;
-    std::string trace_filename_;
     std::string buffer_;
+    std::vector<uint32_t> changed_, previous_, active_;
+    std::vector<std::optional<std::string>> history_base_;
     std::deque<CycleFrame> history_;
     std::vector<BreakPoint> break_points_;
 };

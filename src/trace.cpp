@@ -13,316 +13,169 @@
 // limitations under the License.
 
 #include "trace.hpp"
+#include "instance_graph.h"
+#include "port_shape.h"
 #include "stringop.hpp"
 
+#include <algorithm>
 #include <deque>
-#include <map>
-#include <unordered_set>
+#include <set>
 
-VulTraceMatcher parseTraceMatcher(const string &matcher_str) {
-    VulTraceMatcher matcher;
-
-    if (matcher_str.empty()) {
-        matcher.instance_path_matcher = "*";
-        matcher.signal_path_matcher = "*";
-        return matcher;
-    }
-
-    // "*" is a shorthand of "*.*" (trace all signals of all instances).
-    if (matcher_str == "*") {
-        matcher.instance_path_matcher = "*";
-        matcher.signal_path_matcher = "*";
-        return matcher;
-    }
-
-    matcher.uses_double_colon = matcher_str.find("::") != string::npos;
-
-    // As documented in UserGuide 8-debugging:
-    // split by the first '.'; the left side is instance path using "::",
-    // and the right side is signal path using '.'.
-    size_t dot_pos = matcher_str.find('.');
-    if (dot_pos == string::npos) {
-        // No explicit signal matcher: treat as tracing all signals in this instance.
-        matcher.instance_path_matcher = matcher_str;
-        matcher.signal_path_matcher = "*";
-        return matcher;
-    }
-
-    matcher.instance_path_matcher = matcher_str.substr(0, dot_pos);
-    matcher.signal_path_matcher = matcher_str.substr(dot_pos + 1);
-
-    if (matcher.instance_path_matcher.empty()) matcher.instance_path_matcher = "*";
-    if (matcher.signal_path_matcher.empty()) matcher.signal_path_matcher = "*";
-
-    return matcher;
+VulTraceMatcher parseTraceMatcher(const string &text) {
+    const size_t dot = text.find('.');
+    string instance = text.substr(0, dot);
+    string signal = dot == string::npos ? "" : text.substr(dot + 1);
+    return {instance.empty() ? "*" : instance, signal.empty() ? "*" : signal};
 }
 
 namespace {
-
-struct IndexedSegment {
+struct Segment {
     string base;
     vector<string> indices;
 };
+using Path = vector<Segment>;
 
-IndexedSegment parseIndexedSegment(const string &seg) {
-    IndexedSegment out;
-    size_t i = 0;
-    while (i < seg.size() && seg[i] != '[') ++i;
-    out.base = seg.substr(0, i);
-
-    while (i < seg.size()) {
-        if (seg[i] != '[') {
-            break;
+Path parsePath(const string &text, const string &separator) {
+    Path path;
+    for (size_t start = 0;;) {
+        const size_t end = text.find(separator, start);
+        const string part = text.substr(start, end - start);
+        size_t pos = part.find('[');
+        Segment segment{part.substr(0, pos), {}};
+        auto invalid = [&] { return VulException("Invalid trace path '" + text + "'"); };
+        if (segment.base.empty() || segment.base.find_first_of(":]") != string::npos ||
+            (segment.base != "*" && segment.base.find('*') != string::npos)) throw invalid();
+        while (pos < part.size()) {
+            const size_t close = part.find(']', pos);
+            if (part[pos] != '[' || close == string::npos || segment.base == "*") throw invalid();
+            string index = stringop::trim(part.substr(pos + 1, close - pos - 1));
+            if (index != "*") {
+                if (index.empty() || index.find_first_not_of("0123456789") != string::npos) throw invalid();
+                index.erase(0, std::min(index.find_first_not_of('0'), index.size()-1));
+            }
+            segment.indices.push_back(std::move(index));
+            pos = close + 1;
         }
-        size_t close = seg.find(']', i + 1);
-        if (close == string::npos) {
-            break;
-        }
-        out.indices.push_back(seg.substr(i + 1, close - i - 1));
-        i = close + 1;
+        path.push_back(std::move(segment));
+        if (end == string::npos) return path;
+        start = end + separator.size();
     }
-    return out;
 }
 
-bool matchSegmentWithIndexRule(const string &lhs, const string &rhs) {
-    IndexedSegment a = parseIndexedSegment(lhs);
-    IndexedSegment b = parseIndexedSegment(rhs);
-    if (a.base != b.base) return false;
-
-    // 若任一侧无索引，则仅比较名称。
-    if (a.indices.empty() || b.indices.empty()) return true;
-
-    // 若两侧均有索引，则比较共同前缀索引（允许一侧有更多维）。
-    size_t common = std::min(a.indices.size(), b.indices.size());
-    for (size_t i = 0; i < common; ++i) {
-        if (a.indices[i] != "*" && b.indices[i] != "*" && a.indices[i] != b.indices[i]) return false;
-    }
+bool matches(const Segment &pattern, const Segment &value) {
+    if (pattern.base != value.base) return false;
+    if (pattern.indices.empty()) return true;
+    if (pattern.indices.size() != value.indices.size()) return false;
+    for (size_t i = 0; i < pattern.indices.size(); ++i)
+        if (pattern.indices[i] != "*" && pattern.indices[i] != value.indices[i]) return false;
     return true;
 }
 
-bool matchPathSegments(const string &pattern, const string &value, const string &sep) {
-    vector<string> p = (sep == "::" ? stringop::split(pattern, sep) : stringop::split(pattern, sep[0]));
-    vector<string> v = (sep == "::" ? stringop::split(value, sep) : stringop::split(value, sep[0]));
-
-    // dp[i][j]: pattern前i段是否可匹配value前j段
-    // 规则：
-    // - 普通分段：精确匹配1段
-    // - "*"：匹配任意个(>=1)分段，不允许匹配0段
-    vector<vector<uint8_t>> dp(p.size() + 1, vector<uint8_t>(v.size() + 1, 0));
-    dp[0][0] = 1;
-
-    for (size_t i = 0; i < p.size(); ++i) {
-        for (size_t j = 0; j <= v.size(); ++j) {
-            if (!dp[i][j]) continue;
-            if (p[i] == "*") {
-                for (size_t k = j + 1; k <= v.size(); ++k) {
-                    dp[i + 1][k] = 1;
-                }
-            } else {
-                if (j < v.size() && matchSegmentWithIndexRule(p[i], v[j])) {
-                    dp[i + 1][j + 1] = 1;
-                }
-            }
-        }
+// A standalone star consumes at least one level. Retry the most recent
+// star on a mismatch without allocating a DP matrix for every signal.
+bool matches(const Path &pattern, const Path &value) {
+    size_t i = 0, j = 0, retry = 0, consumed = 0;
+    while (j < value.size()) {
+        if (i < pattern.size() && pattern[i].base == "*") {
+            retry = ++i;
+            consumed = ++j;
+        } else if (i < pattern.size() && matches(pattern[i], value[j])) {
+            ++i;
+            ++j;
+        } else if (retry) {
+            i = retry;
+            j = ++consumed;
+        } else return false;
     }
-
-    return dp[p.size()][v.size()] != 0;
+    return i == pattern.size();
 }
 
-vector<string> splitPathSegments(const string &path, const string &sep) {
-    return (sep == "::" ? stringop::split(path, sep) : stringop::split(path, sep[0]));
-}
-
-string firstSignalSegmentBase(const string &signal_path) {
-    if (signal_path.empty()) return "";
-    string first_seg = stringop::split(signal_path, '.')[0];
-    return parseIndexedSegment(first_seg).base;
-}
-
-vector<ConfigRealValue> currentInstanceArrayDims(const shared_ptr<VulStaticModuleInstance> &instance_ptr) {
-    if (!instance_ptr->parent) return {};
-    auto it = instance_ptr->parent->instances.find(instance_ptr->instance_decl_name.empty() ? instance_ptr->instance_path.back() : instance_ptr->instance_decl_name);
-    if (it == instance_ptr->parent->instances.end()) return {};
-    return it->second.array_dims;
-}
-
-vector<std::optional<ConfigRealValue>> extractInstanceIndexFilter(
-    const string &matcher_instance_path,
-    const string &sep,
-    const shared_ptr<VulStaticModuleInstance> &instance_ptr
-) {
-    const auto dims = currentInstanceArrayDims(instance_ptr);
-    if (dims.empty()) {
-        return {};
-    }
-    auto matcher_segments = splitPathSegments(matcher_instance_path, sep);
-    if (matcher_segments.empty()) {
-        return {};
-    }
-    IndexedSegment leaf = parseIndexedSegment(matcher_segments.back());
-    if (leaf.base == "*") {
-        return {};
-    }
-    if (leaf.base != (instance_ptr->instance_decl_name.empty() ? instance_ptr->instance_path.back() : instance_ptr->instance_decl_name)) {
-        return {};
-    }
-    if (leaf.indices.empty()) {
-        return {};
-    }
-    if (leaf.indices.size() != dims.size()) {
-        throw VulException(
-            "Trace matcher '" + matcher_instance_path +
-            "' specifies " + std::to_string(leaf.indices.size()) +
-            " indices, but instance '" + instance_ptr->concatInstancePath(".", false) +
-            "' has " + std::to_string(dims.size()) + " dimensions"
-        );
-    }
-    vector<std::optional<ConfigRealValue>> out;
-    out.reserve(dims.size());
-    for (size_t i = 0; i < dims.size(); ++i) {
-        const string idx = stringop::trim(leaf.indices[i]);
-        if (idx == "*") {
-            out.push_back(std::nullopt);
-            continue;
-        }
-        char *end = nullptr;
-        errno = 0;
-        long long parsed = std::strtoll(idx.c_str(), &end, 0);
-        if (errno != 0 || end == nullptr || *end != '\0') {
-            throw VulException("Invalid trace matcher index '" + idx + "' in '" + matcher_instance_path + "'");
-        }
-        if (parsed < 0 || parsed >= dims[i]) {
-            throw VulException(
-                "Trace matcher index '" + idx + "' out of range for dimension " + std::to_string(i) +
-                " of instance '" + instance_ptr->concatInstancePath(".", false) + "'"
-            );
-        }
-        out.push_back(static_cast<ConfigRealValue>(parsed));
-    }
-    return out;
-}
-
-
+struct Rule {
+    Path instance, signal;
+    bool matched = false;
+};
 } // namespace
 
-VulTraceTable parseTraceOptions(const VulStaticProject &project, const vector<VulTraceMatcher> &trace_matchers) {
+VulTraceTable parseTraceOptions(const VulStaticProject &project, const vector<VulTraceMatcher> &matchers) {
+    VulTraceTable table;
+    if (matchers.empty()) return table;
+    VulErrorContextGuard context("parsing trace options");
+    vector<Rule> rules;
+    for (const auto &m : matchers)
+        rules.push_back({parsePath(m.instance_path_matcher, "::"), parsePath(m.signal_path_matcher, ".")});
 
-    VulErrorContextGuard context_guard("parsing trace options");
-
-    VulTraceTable trace_table;
-
-    std::deque<shared_ptr<VulStaticModuleInstance>> bfs_queue;
-    bfs_queue.push_back(project.top_module_instance);
-
-    while (!bfs_queue.empty()) {
-        auto instance_ptr = bfs_queue.front();
-        bfs_queue.pop_front();
-
-        for (const auto &child : instance_ptr->children) {
-            bfs_queue.push_back(child);
-        }
-
-        VulErrorContextGuard instance_context_guard("processing instance " + instance_ptr->concatInstancePath("::", true));
-
-        VulStaticBundleLib local_bundlelib = instance_ptr->local_bundles;
-        local_bundlelib.insert(local_bundlelib.end(), project.global_bundlelib.begin(), project.global_bundlelib.end());
-
-        struct AppliedSignalMatcher {
-            SignalPath signal_path_matcher;
-            bool trace_all_instances = true;
-            vector<std::optional<ConfigRealValue>> instance_index_filter;
+    std::deque<shared_ptr<VulStaticModuleInstance>> todo{project.top_module_instance};
+    while (!todo.empty()) {
+        const auto node = todo.front();
+        todo.pop_front();
+        todo.insert(todo.end(), node->children.begin(), node->children.end());
+        const string name = node->concatInstancePath("::");
+        const auto instance = parsePath(name, "::");
+        vector<Rule *> applied;
+        for (auto &rule : rules)
+            if (matches(rule.instance, instance)) applied.push_back(&rule);
+        if (applied.empty()) continue;
+        VulErrorContextGuard guard("tracing instance " + name);
+        auto bundles = node->local_bundles;
+        bundles.insert(bundles.end(), project.global_bundlelib.begin(), project.global_bundlelib.end());
+        auto &signals = table[node->instance_id];
+        std::set<string> names;
+        auto select = [&](VulTracedSignal signal) {
+            const auto path = parsePath(signal.signal_path, ".");
+            bool selected = false;
+            for (auto *rule : applied) {
+                // Naming a transaction selects the entire port, including
+                // its argument and response subtrees, for that coordinate.
+                if (matches(rule->signal, path) ||
+                    (signal.kind != TraceKind::Register && rule->signal.size() == 1 &&
+                     matches(rule->signal.front(), path.front()))) {
+                    rule->matched = selected = true;
+                }
+            }
+            if (!selected) return;
+            if (!names.insert(signal.signal_path).second)
+                throw VulException("Duplicate trace signal: " + name + "." + signal.signal_path);
+            signals.push_back(std::move(signal));
         };
-        vector<AppliedSignalMatcher> applied_signal_path_matchers;
-        for (const auto &matcher : trace_matchers) {
-            string instance_path_colon = instance_ptr->concatInstancePath("::", false);
-            string instance_path_dot = instance_ptr->concatInstancePath(".", false);
-            bool matched_instance = false;
-            vector<std::optional<ConfigRealValue>> index_filter;
-            if (matcher.instance_path_matcher.find("::") != string::npos) {
-                matched_instance = matchPathSegments(matcher.instance_path_matcher, instance_path_colon, "::");
-                if (matched_instance) {
-                    index_filter = extractInstanceIndexFilter(matcher.instance_path_matcher, "::", instance_ptr);
-                }
-            } else {
-                matched_instance = matchPathSegments(matcher.instance_path_matcher, instance_path_dot, ".");
-                if (matched_instance) {
-                    index_filter = extractInstanceIndexFilter(matcher.instance_path_matcher, ".", instance_ptr);
-                }
-            }
-            if (matched_instance) {
-                applied_signal_path_matchers.push_back({matcher.signal_path_matcher, index_filter.empty(), std::move(index_filter)});
-            }
-        }
-
-        vector<VulTracedSignal> all_signals;
-        for (const auto &reg : instance_ptr->registers) {
-            vector<FlatField> flat_fields;
+        for (const auto &reg : node->registers) {
+            vector<FlatField> fields;
             uint32_t offset = 0;
-            flatten_type_signature(reg.signature, local_bundlelib, reg.name, offset, flat_fields);
-            for (const auto &f : flat_fields) {
-                VulTracedSignal signal;
-                signal.signal_path = f.name;
-                signal.bit_width = f.width;
-                signal.is_fixint = f.is_fixint;
-                all_signals.push_back(std::move(signal));
+            flatten_member({reg.name, reg.signature, reg.dims}, bundles, reg.name, offset, fields);
+            for (const auto &f : fields) select({f.name, f.width, f.is_fixint, f.is_signed});
+        }
+        auto transaction = [&](const string &port, const VulStaticReqServ &decl,
+                               const vector<ConfigRealValue> &dims, uint32_t slot) {
+            const string prefix = port + portSubscript(slot, dims) + ".";
+            select({prefix + "__call__", 1, false, false, TraceKind::Call, slot});
+            if (decl.has_handshake)
+                select({prefix + "__return__", 1, false, false, TraceKind::Return, slot});
+            auto parameters = [&](const auto &args, TraceKind kind) {
+                vector<FlatField> fields;
+                uint32_t offset = 0;
+                for (const auto &arg : args)
+                    flatten_type_signature(arg.type, bundles, prefix + arg.name, offset, fields);
+                for (const auto &f : fields) select({f.name, f.width, f.is_fixint, f.is_signed, kind, slot});
+            };
+            parameters(decl.args, TraceKind::Argument);
+            parameters(decl.rets, TraceKind::Response);
+        };
+        for (const auto *ports : {&node->requests, &node->services})
+            for (const auto &[port, decl] : *ports)
+                for (uint32_t slot = 0; slot < decl.array_size; ++slot)
+                    transaction(port, decl, decl.port_dims, slot);
+        if (!node->child_service_uses.empty()) {
+            const ConcreteChildIndex children(*node);
+            for (const auto &use : node->child_service_uses) {
+                const auto &child = children.at(use.instance_name);
+                transaction(use.alias_name, child->services.at(use.service_name),
+                            node->child_service_shapes.at(use.alias_name), use.alias_index);
             }
         }
-
-        std::unordered_set<string> child_instance_names;
-        for (const auto &child : instance_ptr->children) {
-            child_instance_names.insert(child->instance_decl_name.empty() ? child->instance_path.back() : child->instance_decl_name);
-        }
-
-        for (const auto &matcher : trace_matchers) {
-            if (matcher.uses_double_colon || matcher.signal_path_matcher.empty() || matcher.signal_path_matcher == "*") {
-                continue;
-            }
-            string instance_path = instance_ptr->concatInstancePath("::", false);
-            if (!matchPathSegments(matcher.instance_path_matcher, instance_path, "::")) {
-                continue;
-            }
-            string first_base = firstSignalSegmentBase(matcher.signal_path_matcher);
-            if (first_base.empty()) {
-                continue;
-            }
-            if (child_instance_names.count(first_base)) {
-                throw VulException(
-                    "Invalid trace matcher '" +
-                    matcher.instance_path_matcher + "." + matcher.signal_path_matcher +
-                    "': instance paths must use '::', for example '" +
-                    instance_path + "::" + matcher.signal_path_matcher + "'"
-                );
-            }
-        }
-
-        std::map<SignalPath, VulTracedSignal> traced_signal_map;
-        for (const auto &signal : all_signals) {
-            for (const auto &applied : applied_signal_path_matchers) {
-                if (!matchPathSegments(applied.signal_path_matcher, signal.signal_path, ".")) {
-                    continue;
-                }
-                auto &dst = traced_signal_map[signal.signal_path];
-                dst.signal_path = signal.signal_path;
-                dst.bit_width = signal.bit_width;
-                dst.is_fixint = signal.is_fixint;
-                if (applied.trace_all_instances) {
-                    dst.trace_all_instances = true;
-                    dst.instance_index_filters.clear();
-                } else if (dst.trace_all_instances && dst.instance_index_filters.empty()) {
-                    dst.trace_all_instances = false;
-                    dst.instance_index_filters.push_back(applied.instance_index_filter);
-                } else {
-                    dst.instance_index_filters.push_back(applied.instance_index_filter);
-                }
-            }
-        }
-
-        vector<VulTracedSignal> &traced_signals = trace_table[instance_ptr->instance_id];
-        for (auto &[_, sig] : traced_signal_map) {
-            traced_signals.push_back(std::move(sig));
-        }
-
     }
-
-    return trace_table;
+    for (size_t i = 0; i < rules.size(); ++i)
+        if (!rules[i].matched)
+            throw VulException("Trace matcher '" + matchers[i].instance_path_matcher + "." +
+                matchers[i].signal_path_matcher + "' matches no signals. Use '::' between instances "
+                "and check array dimensions and indices.");
+    return table;
 }

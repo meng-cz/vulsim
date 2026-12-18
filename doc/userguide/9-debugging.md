@@ -3,31 +3,31 @@
 在运行 `vulsimgen` 时可以通过命令行参数启用波形追踪功能，通过字符串匹配指定的实例名和信号名，将选中的信号波形记录到 `trace.vcd` 文件中。如：
 
 ```bash
-./vulsimgen -t example/prodcon/TopModule.vul -m example/prodcon/Main.utb --trace "top::conn.*"
+./vulsimgen -t example/prodcon/TopModule.vul -m example/prodcon/Main.utb --trace "top::cons.*"
 ```
 
 或是：
 
 ```bash
-echo "top::conn.*" > trace_config.txt
+echo "top::cons.*" > trace_config.txt
 ./vulsimgen -t example/prodcon/TopModule.vul -m example/prodcon/Main.utb -T trace_config.txt
 ```
 
-上述命令将在运行时记录 `top::conn` 实例中所有寄存器信号。
+上述命令将在运行时记录 `top::cons` 实例的全部寄存器和事务。
 
 ## 1. 波形匹配字符串
 
 波形匹配字符串的基本格式为 `实例路径.信号路径`。其中实例路径用 `::` 分层（如 `top::u1::alu`），信号路径用 `.` 分层（如 `state.valid`）。
 
-解析时按第一个 `.` 分割：左边是实例匹配规则，右边是信号匹配规则。若不写 `.`，则表示“该实例下所有信号”，例如 `top::conn` 等价于 `top::conn.*`。
+解析时按第一个 `.` 分割：左边是实例匹配规则，右边是信号匹配规则。若不写 `.`，则表示“该实例下所有信号”，例如 `top::cons` 等价于 `top::cons.*`。
 
-特殊的，若匹配字符串仅为 `*` 或空字符串，则等价于 `*.*`，即追踪所有实例的所有信号。
+特殊的，若匹配字符串仅为 `*`，则等价于 `*.*`，即追踪所有实例的所有信号。
 
-匹配中唯一的通配符是 `*`，其匹配任意个（非0个）分层。普通分层必须完全相等，`*` 可以吞并后续的 1 层或多层。如实例规则 `top::*` 既能匹配 `top::conn`，也能匹配 `top::a::conn`；信号规则 `state.*` 既能匹配 `state.valid`，也能匹配 `state.pipe.ready`。但通配符不能跨越实例-信号分界匹配，例如 `top.*.valid` 不能匹配 `top::conn.state.valid`，必须写成 `top::*.*.valid`。
+独立的 `*` 匹配一层或多层路径。普通分层的名称必须完全相等。如实例规则 `top::*` 既能匹配 `top::cons`，也能匹配 `top::a::cons`；信号规则 `state.*` 既能匹配 `state.valid`，也能匹配 `state.pipe.ready`。但通配符不能跨越实例-信号分界匹配，例如 `top.*.valid` 不能匹配 `top::cons.state.valid`，必须写成 `top::*.*.valid`。
 
 对于数组信号，可以仅使用名称来匹配所有数组元素，例如 `regfile` 可以匹配 `regfile[0]`、`regfile[1]` 等等；也可以使用 `regfile[3]` 来精确匹配 `regfile[3]` 这个元素。
 
-常见写法示例：`top::conn.*` 表示追踪 `top::conn` 实例下所有层级的信号路径；`top::*.*` 表示追踪 `top` 下任意深度子实例中的所有信号；`top::cpu.regfile.*` 表示追踪 `top::cpu` 实例中 `regfile` 下所有层级子信号；`*.valid` 表示任意实例中最终变量名恰好为 `valid` 的信号。
+常见写法示例：`top::cons.*` 表示追踪 `top::cons` 实例下所有层级的信号路径；`top::*.*` 表示追踪 `top` 下任意深度子实例中的所有信号；`top::cpu.regfile.*` 表示追踪 `top::cpu` 实例中 `regfile` 下所有层级子信号；`*.valid` 匹配任意实例中名为 `valid` 的顶层信号。`*.*.valid` 匹配至少嵌套一层的 `valid` 字段。
 
 ### 阵列化子实例的匹配
 
@@ -70,6 +70,33 @@ top::lane.datareg
 - `top::mesh[0].datareg`
   这会报错，因为 `mesh` 是二维阵列，但这里只写了 1 维索引
 
+### 事务调用波形
+
+追踪 `REQUEST`、`SERVICE` 或 `USE_CHILD_SERVICE` 别名时，可选整个端口，也可只选具体字段。以下命令在项目根目录执行，同时观察生产者发起的请求和消费者收到的服务调用。
+
+```bash
+build/vulsimgen -m example/prodcon/Main.utb -o build/prodcon-trace \
+    --trace 'top::prod.send,top::cons.recv,top::cons.sum'
+build/prodcon-trace/run.sh
+```
+
+打开 `build/prodcon-trace/trace.vcd`，在 `logic.top.prod.send` 下查看各字段。实例层级在命令中用 `::`，在 VCD 中用嵌套作用域。合成的 `logic` 根作用域不写入匹配规则。
+
+| 字段 | 未调用 | 握手拒绝 | 正常完成 |
+| --- | --- | --- | --- |
+| `__call__` | 0 | 1 | 1 |
+| `__return__`，仅握手事务有此字段 | 0 | 0 | 1 |
+| `ARG` 的声明名，例如 `d` | 0 | 调用时的值 | 调用时的值 |
+| `RESP` 的声明名 | 0 | 调用返回时的实际值 | 调用返回时的实际值 |
+
+握手拒绝时，`RESP` 仍可能携带组合逻辑输出。追踪器会读取调用返回时的值。若某条路径不写 `RESP`，请在调用前给响应变量设置明确的初值。
+
+普通事务返回 `void`，输出数据使用 `RESP` 的名字。结构体和数组按整数叶字段展开。例如 `top.ask.answer.tag` 只选择 `answer` 中的 `tag`，`top.push[*][0].__call__` 只选择二维端口第 0 列的调用标记。`top.push[1][0]` 选择该端口的全部字段。省略下标会选中所有坐标，显式下标须写全维数。批量调用逐坐标记录。转发两端使用各自的参数名。查询端口 `QUERY` 不属于事务。
+
+每次全局 `sim_commit()` 产生一个采样点，寄存器显示本周期提交后的值，事务显示本周期的调用。局部时钟停拍时，寄存器保持，事务回零。`sim_reset()` 丢弃本周期尚未提交的事务，复位值在下次提交时可见。VCD 只写变化，连续两拍调用时 `__call__` 可连续保持为 1。
+
+多条匹配规则取并集。命令行用逗号分隔，文件每行一条，可用 `#` 或 `//` 写行尾注释。规则没有匹配到任何信号时，生成器报告对应的规则。
+
 ## 2. 断点
 
 当启用了波形追踪后，可以进一步为仿真加入断点。断点在运行时基于**已被 trace 的具体信号路径和值**进行判断，命中后暂停仿真，并允许用户导出最近若干周期的波形。
@@ -81,7 +108,7 @@ top::lane.datareg
 可用参数如下：
 - `--break "EXPR"`：直接在命令行中给出一个断点表达式
 - `-B, --breakfile FILE`：从文件中读取断点表达式，文件中每一行代表一个断点
-- `--breakcycles N`：在断点模式下缓存最近 `N` 个周期的波形，默认值为 `1024`
+- `--breakcycles N`：在断点模式下缓存最近 `N` 个周期的波形，必须大于 0，默认值为 `64`
 
 示例：
 
@@ -108,34 +135,19 @@ EOF
 
 ### 2.2 断点表达式格式
 
-单个断点表达式目前支持如下形式：
-- 由若干个“相等比较”子句组成
-- 子句之间用 `&&` 连接
-- 每个子句写成 `信号路径 == 常量`
+一个断点包含一个或多个条件，用 `&&` 连接。条件可以是事务调用，或一个已追踪的整数叶字段与常量的比较。支持 `==`、`!=`、`<`、`<=`、`>` 和 `>=`。例如下面的断点会在发送数据达到 3 且握手被拒时暂停。
 
-例如：
-
-```text
-(top::mesh[0][0].datareg == 0) && (top::mesh[0][1].datareg == 1)
+```bash
+build/vulsimgen -m example/prodcon/Main.utb -o build/prodcon-break \
+    --trace 'top::prod.send,top::cons.sum' \
+    --break 'top::prod.send.d >= 3 && top::prod.send.__return__ == 0'
+build/prodcon-break/run.sh
 ```
 
-这里需要注意：
-- 左侧必须是**一个精确的 traced 信号路径**
-- 不允许在断点信号路径中使用 `*`
-- 实例路径仍然必须使用 `::`
-- 阵列化子实例若要指定某个单元，必须把完整索引写全
-
-因此：
-- `top::mesh[0][0].datareg` 是合法的
-- `top::mesh[*][0].datareg` 在 trace 规则中可以合法，但在断点条件中不允许，因为它不是一个单一精确信号
-- `top.mesh[0][0].datareg` 不合法，因为实例路径分隔符错误
-
-右侧常量目前支持：
-- 十进制，如 `10`
-- 二进制，如 `0b1010`
-- 十六进制，如 `0x0A`
-
-生成时会检查该常量是否能放入对应 traced 信号的位宽中，超宽会直接报错。
+- `--break 'top::prod.send'`、`--break 'top::prod.send.__call__'` 和 `--break 'top::prod.send.__call__ == 1'` 等价，均要求追踪调用标记。显式比较 `__call__ == 0` 可检查空闲周期。
+- `ARG`、`RESP` 和握手返回值在发生调用时参与比较，包括握手被拒绝的周期。例如，`top.ask.answer.tag == 3 && top.ask.__return__ == 1` 只在握手成功时检查响应标签。即使只追踪单个字段，空闲周期的零也不会误触发 `字段 == 0`。
+- 顶层信号可写 `top.count`。子实例须用 `::`，数组须指定具体坐标，如 `top::mesh[0][1].load.x`。断点不允许使用 `*`、信号间比较或结构体整体比较。
+- 常量支持十进制、二进制和十六进制，如 `10`、`0b1010`、`0x0A`。有符号字段支持负数，十进制数须在类型范围内，二进制和十六进制还可表示该宽度的补码位串。`Int<N>` 按无符号值比较。越界常量在生成阶段报错。
 
 ### 2.3 断点文件的语义
 

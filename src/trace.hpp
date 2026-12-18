@@ -15,7 +15,6 @@
 #pragma once
 
 #include "project.h"
-#include <optional>
 
 using InstancePath = string;
 using SignalPath = string;
@@ -23,15 +22,17 @@ using SignalPath = string;
 struct VulTraceMatcher {
     InstancePath instance_path_matcher;
     SignalPath signal_path_matcher;
-    bool uses_double_colon = false;
 };
+
+enum class TraceKind { Register, Call, Argument, Response, Return };
 
 struct VulTracedSignal {
     SignalPath signal_path;
     uint32_t bit_width;
     bool is_fixint = false;
-    bool trace_all_instances = true;
-    vector<vector<std::optional<ConfigRealValue>>> instance_index_filters;
+    bool is_signed = false;
+    TraceKind kind = TraceKind::Register;
+    uint32_t slot = 0;
 };
 
 VulTraceMatcher parseTraceMatcher(const string &matcher_str);

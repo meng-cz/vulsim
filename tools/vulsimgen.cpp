@@ -20,6 +20,7 @@
 #include "config_dir.hpp"
 #include "breakpoint.hpp"
 #include "trace.hpp"
+#include "stringop.hpp"
 #include "vullib.hpp"
 #include "output_dir.hpp"
 #include "resource_utils.hpp"
@@ -143,6 +144,7 @@ int simgenStatic(const SimGenArgs &args) {
             if ((commentpos = line.find("//")) != string::npos) {
                 line = line.substr(0, commentpos);
             }
+            line = stringop::trim(line);
             if (line.empty()) {
                 continue;
             }
@@ -157,6 +159,7 @@ int simgenStatic(const SimGenArgs &args) {
         std::stringstream ss(trace_line);
         string matcher_str;
         while (std::getline(ss, matcher_str, ',')) {
+            matcher_str = stringop::trim(matcher_str);
             if (matcher_str.empty()) {
                 continue;
             }
@@ -173,7 +176,7 @@ int simgenStatic(const SimGenArgs &args) {
     std::vector<VulBreakPointSpec> break_specs;
     if (!break_file.empty() || !break_line.empty()) {
         VulErrorContextGuard _err("parsing breakpoint descriptions");
-        break_specs = parseBreakSpecs(break_file, break_line, collectTracedSignalWidths(project, trace_table));
+        break_specs = parseBreakSpecs(break_file, break_line, collectBreakTargets(project, trace_table));
         if (args.break_cycles == 0) {
             throw VulException("Breakpoint history cycles must be greater than 0");
         }

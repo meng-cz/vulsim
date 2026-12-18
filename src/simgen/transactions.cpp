@@ -83,11 +83,14 @@ void emitTransactions(ModuleGenContext &ctx) {
         }
         if (is_arrayed) impl_field.push_back("template <uint32_t IDX>\n");
         impl_field.push_back(rettype + " " + mod_class_name + "::" + callname + "(" + arglists + ") {\n");
+        const auto &trace = ctx.portTrace(req.name);
+        trace.begin(impl_field, req);
         const string call = target + "(" + argnames + ")";
         if (ctx.parent_types.size() > 1)
             impl_field.push_back(CodeTab + "return std::visit([&](auto *p) { return p->" + call + "; }, __parent);\n");
         else
             impl_field.push_back(CodeTab + "return __parent->" + call + ";\n");
+        trace.end(impl_field, req);
         impl_field.push_back("}\n");
         impl_field.push_back("\n");
     }
@@ -95,6 +98,7 @@ void emitTransactions(ModuleGenContext &ctx) {
     // generate service declarations
     for (const auto &serv_entry : mod.services) {
         const auto &serv = serv_entry.second;
+        const auto &trace = ctx.portTrace(serv.name);
         const ServiceCallGuard guard(mod.module_name, serv);
         string rettype = serv.returnType();
         string argnames = serv.signatureArgNameList();
@@ -130,7 +134,9 @@ void emitTransactions(ModuleGenContext &ctx) {
                 }
                 impl_field.push_back("void " + mod_class_name + "::" + serv_entry.first + "(" + arglists + ") {\n");
                 guard.emitCheck(impl_field);
+                trace.begin(impl_field, serv);
                 vulDebugAppendLines(impl_field, impl_field_debug, lowerPortIndexDims(lb_iter->second.codelines, serv.port_dims, mod.connection_config), lb_iter->second.codelines_debug);
+                trace.end(impl_field, serv);
                 impl_field.push_back("}\n");
             } else {
                 if (is_arrayed) {
@@ -148,6 +154,7 @@ void emitTransactions(ModuleGenContext &ctx) {
                 }
                 impl_field.push_back("bool " + mod_class_name + "::" + serv_entry.first + "(" + arglists + ") {\n");
                 guard.emitCheck(impl_field);
+                trace.begin(impl_field, serv);
                 if (is_arrayed) {
                     impl_field.push_back(CodeTab + "bool cond = __cond_" + serv_entry.first + "<IDX>(" + argnames + ");\n");
                     impl_field.push_back(CodeTab + "if (cond) __impl_" + serv_entry.first + "<IDX>(" + argnames + ");\n");
@@ -156,6 +163,7 @@ void emitTransactions(ModuleGenContext &ctx) {
                     impl_field.push_back(CodeTab + "if (cond) __impl_" + serv_entry.first + "(" + argnames + ");\n");
                 }
                 impl_field.push_back(CodeTab + "return cond;\n");
+                trace.end(impl_field, serv);
                 impl_field.push_back("}\n");
 
                 if (is_arrayed) {
@@ -178,7 +186,9 @@ void emitTransactions(ModuleGenContext &ctx) {
             if (is_arrayed) impl_field.push_back("template <uint32_t IDX>\n");
             impl_field.push_back(rettype + " " + mod_class_name + "::" + serv_entry.first + "(" + arglists + ") {\n");
             guard.emitCheck(impl_field);
+            trace.begin(impl_field, serv);
             emitForwardService(ctx, serv);
+            trace.end(impl_field, serv);
             impl_field.push_back("}\n");
         }
         decl_public_field.push_back("\n");

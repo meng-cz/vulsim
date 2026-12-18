@@ -26,8 +26,8 @@
 
 GlobalVCDRecord global_vcd_record;
 
-uint32_t trace_registe_signal(const std::string &signal_name, uint32_t signal_width) {
-    return global_vcd_record.registe(signal_name, signal_width);
+uint32_t trace_registe_signal(const std::string &signal_name, uint32_t signal_width, bool transaction) {
+    return global_vcd_record.registe(signal_name, signal_width, transaction);
 }
 
 void trace_init(const std::string &filename, uint64_t cycle_time, uint64_t write_interval) {
@@ -54,12 +54,17 @@ void trace_record(uint32_t signal_id, const std::vector<uint64_t> &signal_value)
     trace_record(signal_id, std::span<const uint64_t>(signal_value));
 }
 
+void trace_discard_transactions() {
+    global_vcd_record.discard_transactions();
+}
+
 void trace_commit() {
     global_vcd_record.commit();
 }
 
 void sim_exit() {
-    global_vcd_record.commit();
+    // Only sim_commit advances waveform time. An extra commit would clear
+    // the last transaction pulse or fail if tracing was never enabled.
     global_vcd_record.close();
     exit(1);
 }

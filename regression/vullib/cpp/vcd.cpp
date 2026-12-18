@@ -57,7 +57,7 @@ void test_width1_manual_close_flush() {
     rec.close();
 
     const std::string content = read_all(path);
-    assert(content.find("$timescale 10ns $end") != std::string::npos);
+    assert(content.find("$timescale 1ns $end") != std::string::npos);
     assert(content.find("$var wire 1 ! clk $end") != std::string::npos);
     assert(content.find("#10\n0!\n") != std::string::npos);
     assert(content.find("#20\n1!\n") != std::string::npos);
@@ -77,19 +77,26 @@ void test_width64_auto_interval_and_close_tail_flush() {
     rec.record(data_id, v1);
     rec.commit(); // cycle 1, changed
 
+    // A second write restores the committed value. Cycle 2 must still
+    // flush cycle 1 on schedule, without emitting another change.
+    rec.record(data_id, v2);
     rec.record(data_id, v1);
-    rec.commit(); // cycle 2, unchanged, but触发interval flush
+    rec.commit();
+    const std::string b1 = "b" + bits_u64(v1, 64) + " !\n";
+    const std::string flushed = read_all(path);
+    assert(flushed.find("#5\n" + b1) != std::string::npos);
+    assert(flushed.find("#10") == std::string::npos);
 
     rec.record(data_id, v2);
     rec.commit(); // cycle 3, changed, wait close flush
+    assert(read_all(path) == flushed);
 
     rec.close();
 
     const std::string content = read_all(path);
-    const std::string b1 = "b" + bits_u64(v1, 64) + " !\n";
     const std::string b2 = "b" + bits_u64(v2, 64) + " !\n";
 
-    assert(content.find("$timescale 5ns $end") != std::string::npos);
+    assert(content.find("$timescale 1ns $end") != std::string::npos);
     assert(content.find("$var wire 64 ! data64 $end") != std::string::npos);
     assert(content.find("#5\n" + b1) != std::string::npos);
     assert(content.find("#10") == std::string::npos); // cycle2无变化

@@ -193,6 +193,7 @@ void emitServiceAliases(ModuleGenContext &ctx) {
         port.port_dims = ctx.mod.child_service_shapes.at(name);
         port.is_arrayed = first.alias_indexed;
         port.array_size = uses.size();
+        const auto &trace = ctx.portTrace(name);
         // A whole child port array is already indexed by a compile-time
         // coordinate. Forward that index directly, including bulk calls in
         // row-major order. Keep general routing for permutations and meshes.
@@ -203,7 +204,9 @@ void emitServiceAliases(ModuleGenContext &ctx) {
             const string method = first.service_name + "<__vul_index>";
             out.push_back("template<uint32_t __vul_index>\n");
             out.push_back(port.returnType() + " " + portFlatName(name) + "(" + port.signatureArgOnly() + ") {\n");
+            trace.begin(out, port);
             emitDispatch(out, {childTarget(ctx, first.instance_name, method)}, port.signatureArgNameList());
+            trace.end(out, port);
             out.push_back("}\n");
             out.push_back(portRequestFacade(port));
             continue;
@@ -217,7 +220,9 @@ void emitServiceAliases(ModuleGenContext &ctx) {
         const string method = port.is_arrayed ? portFlatName(name) : name;
         const string params = port.is_arrayed ? withIndex(port.signatureArgOnly()) : port.signatureArgOnly();
         out.push_back(port.returnType() + " " + method + "(" + params + ") {\n");
+        trace.begin(out, port);
         emitDispatch(out, targets, port.signatureArgNameList());
+        trace.end(out, port);
         out.push_back("}\n");
         out.push_back(portRequestFacade(port, true));
     }

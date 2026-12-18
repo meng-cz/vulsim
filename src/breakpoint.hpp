@@ -23,7 +23,6 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -32,6 +31,9 @@ struct VulBreakConditionSpec {
     std::string runtime_signal_name;
     std::string expected_bits;
     std::string expected_display;
+    std::string comparison;
+    bool is_signed;
+    bool require_sample;
 };
 
 struct VulBreakPointSpec {
@@ -47,61 +49,13 @@ inline std::string breakpointTrimCopy(const std::string &s) {
     return s.substr(l, r - l);
 }
 
-inline std::vector<ConfigRealValue> breakpointChildArrayDims(const shared_ptr<VulStaticModuleInstance> &instance_ptr) {
-    if (!instance_ptr->parent) return {};
-    std::string key = instance_ptr->instance_decl_name.empty()
-        ? (instance_ptr->instance_path.empty() ? std::string{} : instance_ptr->instance_path.back())
-        : instance_ptr->instance_decl_name;
-    if (key.empty()) return {};
-    auto it = instance_ptr->parent->instances.find(key);
-    if (it == instance_ptr->parent->instances.end()) return {};
-    return it->second.array_dims;
-}
-
-template<typename Fn>
-inline void breakpointForEachIndexTuple(const std::vector<ConfigRealValue> &dims, Fn fn) {
-    if (dims.empty()) {
-        fn(std::vector<ConfigRealValue>{});
-        return;
-    }
-    std::vector<ConfigRealValue> cur(dims.size(), 0);
-    while (true) {
-        fn(cur);
-        size_t d = dims.size();
-        while (d > 0) {
-            --d;
-            ++cur[d];
-            if (cur[d] < dims[d]) {
-                break;
-            }
-            cur[d] = 0;
-        }
-        if (d == 0 && cur[0] == 0) {
-            break;
-        }
-    }
-}
-
-inline std::string breakpointInstancePathToRuntimePath(const std::string &instance_path) {
-    std::string out;
-    for (size_t i = 0; i < instance_path.size(); ++i) {
-        if (i + 1 < instance_path.size() && instance_path[i] == ':' && instance_path[i + 1] == ':') {
-            out.push_back('.');
-            ++i;
-        } else {
-            out.push_back(instance_path[i]);
-        }
-    }
-    return out;
-}
-
 inline std::vector<std::string> breakpointSplitTopLevelAndClauses(const std::string &expr) {
     std::vector<std::string> parts;
     size_t start = 0;
     int depth = 0;
     for (size_t i = 0; i < expr.size(); ++i) {
         if (expr[i] == '(') ++depth;
-        else if (expr[i] == ')') --depth;
+        else if (expr[i] == ')') { if (--depth < 0) throw VulException("Unbalanced parentheses in breakpoint expression: " + expr); }
         else if (depth == 0 && i + 1 < expr.size() && expr[i] == '&' && expr[i + 1] == '&') {
             parts.push_back(breakpointTrimCopy(expr.substr(start, i - start)));
             i += 1;
@@ -186,10 +140,11 @@ inline std::string breakpointParseLiteralToBits(const std::string &literal, uint
                 throw VulException("Invalid binary literal in breakpoint: " + value);
             }
         }
-        if (digits.size() > width) {
+        const auto length = digits.size() - std::min(digits.find('1'), digits.size());
+        if (length > width) {
             throw VulException("Breakpoint literal exceeds traced signal width");
         }
-        return std::string(width - digits.size(), '0') + digits;
+        return std::string(width - length, '0') + digits.substr(digits.size() - length);
     }
     if (value.starts_with("0x") || value.starts_with("0X")) {
         const std::string digits = value.substr(2);
@@ -216,110 +171,71 @@ inline std::string breakpointParseLiteralToBits(const std::string &literal, uint
     return breakpointDecimalToBits(value, width);
 }
 
-inline std::map<std::string, uint32_t> collectTracedSignalWidths(
-    const VulStaticProject &project,
-    const VulTraceTable &trace_table
-) {
-    std::map<std::string, uint32_t> out;
-    std::deque<shared_ptr<VulStaticModuleInstance>> bfs_queue;
-    bfs_queue.push_back(project.top_module_instance);
-    while (!bfs_queue.empty()) {
-        auto instance_ptr = bfs_queue.front();
-        bfs_queue.pop_front();
-        for (const auto &child : instance_ptr->children) {
-            bfs_queue.push_back(child);
-        }
+// Keep the instance separator until a reference has been validated. A dotted
+// member path must not accidentally address a different module.
+struct BreakTarget {
+    std::string runtime_name;
+    const VulTracedSignal *signal;
+};
+using BreakTargets = std::map<std::string, BreakTarget>;
 
-        const auto dims = breakpointChildArrayDims(instance_ptr);
-        const bool is_array_template = !dims.empty() && instance_ptr->instance_array_indices.empty();
-        const auto it = trace_table.find(instance_ptr->instance_id);
-        if (it == trace_table.end()) {
-            continue;
-        }
-        for (const auto &sig : it->second) {
-            if (!is_array_template) {
-                out[instance_ptr->concatInstancePath(".") + "." + sig.signal_path] = sig.bit_width;
-                continue;
-            }
-            std::set<std::vector<ConfigRealValue>> selected_indices;
-            if (sig.trace_all_instances) {
-                breakpointForEachIndexTuple(dims, [&](const std::vector<ConfigRealValue> &indices) {
-                    selected_indices.insert(indices);
-                });
-            } else {
-                for (const auto &filter : sig.instance_index_filters) {
-                    breakpointForEachIndexTuple(dims, [&](const std::vector<ConfigRealValue> &indices) {
-                        bool ok = true;
-                        for (size_t dim = 0; dim < filter.size(); ++dim) {
-                            if (filter[dim].has_value() && indices[dim] != *filter[dim]) {
-                                ok = false;
-                                break;
-                            }
-                        }
-                        if (ok) {
-                            selected_indices.insert(indices);
-                        }
-                    });
-                }
-            }
-            for (const auto &indices : selected_indices) {
-                std::string path = instance_ptr->concatInstancePath(".");
-                for (auto idx : indices) {
-                    path += "[" + std::to_string(idx) + "]";
-                }
-                path += "." + sig.signal_path;
-                out[path] = sig.bit_width;
-            }
-        }
+inline BreakTargets collectBreakTargets(const VulStaticProject &project, const VulTraceTable &table) {
+    BreakTargets targets;
+    std::deque<shared_ptr<VulStaticModuleInstance>> todo{project.top_module_instance};
+    while (!todo.empty()) {
+        const auto node = todo.front();
+        todo.pop_front();
+        todo.insert(todo.end(), node->children.begin(), node->children.end());
+        const auto it = table.find(node->instance_id);
+        if (it == table.end()) continue;
+        const auto prefix = node->concatInstancePath("::") + ".";
+        const auto runtime = node->concatInstancePath(".") + ".";
+        for (const auto &sig : it->second)
+            targets.emplace(prefix + sig.signal_path, BreakTarget{runtime + sig.signal_path, &sig});
     }
-    return out;
+    return targets;
 }
 
-inline VulBreakPointSpec parseBreakExpression(
-    const std::string &expr,
-    const std::map<std::string, uint32_t> &traced_signal_widths
-) {
+inline std::string breakpointValue(const std::string &value, const VulTracedSignal &sig) {
+    if (!sig.is_signed || !value.starts_with("-")) {
+        auto bits = breakpointParseLiteralToBits(value, sig.bit_width);
+        if (sig.is_signed && bits.front() == '1' && value.find_first_not_of("0123456789") == std::string::npos)
+            throw VulException("Decimal breakpoint literal exceeds signed range");
+        return bits;
+    }
+    auto bits = breakpointParseLiteralToBits(value.substr(1), sig.bit_width);
+    if (bits.front() == '1' && bits.find('1', 1) != std::string::npos)
+        throw VulException("Negative breakpoint literal exceeds traced signal width");
+    // Convert the magnitude to two's complement at the declared width.
+    auto first = bits.find_last_of('1');
+    if (first != std::string::npos)
+        for (size_t i = 0; i < first; ++i) bits[i] = bits[i] == '1' ? '0' : '1';
+    return bits;
+}
+
+inline VulBreakPointSpec parseBreakExpression(const std::string &expr, const BreakTargets &targets) {
     VulBreakPointSpec spec;
     spec.expr_text = breakpointTrimCopy(expr);
-    if (spec.expr_text.empty()) {
-        throw VulException("Empty breakpoint expression");
-    }
-    for (const std::string &raw_clause : breakpointSplitTopLevelAndClauses(spec.expr_text)) {
-        const std::string clause = breakpointStripOneLayerParens(raw_clause);
-        const size_t eq_pos = clause.find("==");
-        if (eq_pos == std::string::npos || clause.find("==", eq_pos + 2) != std::string::npos) {
-            throw VulException("Invalid breakpoint clause: " + clause);
-        }
-        const std::string signal_ref = breakpointTrimCopy(clause.substr(0, eq_pos));
-        const std::string value_ref = breakpointTrimCopy(clause.substr(eq_pos + 2));
-        if (signal_ref.empty() || value_ref.empty()) {
-            throw VulException("Invalid breakpoint clause: " + clause);
-        }
-        if (signal_ref.find('*') != std::string::npos) {
-            throw VulException("Breakpoint signal must be an exact traced signal path, wildcard is not allowed: " + signal_ref);
-        }
-        VulTraceMatcher matcher = parseTraceMatcher(signal_ref);
-        if (!matcher.uses_double_colon) {
-            throw VulException("Breakpoint signal instance path must use '::': " + signal_ref);
-        }
-        if (matcher.signal_path_matcher.empty() || matcher.signal_path_matcher == "*") {
-            throw VulException("Breakpoint signal must name one exact traced signal: " + signal_ref);
-        }
-        const std::string runtime_signal_name =
-            breakpointInstancePathToRuntimePath(matcher.instance_path_matcher) + "." + matcher.signal_path_matcher;
-        const auto width_it = traced_signal_widths.find(runtime_signal_name);
-        if (width_it == traced_signal_widths.end()) {
-            throw VulException(
-                "Breakpoint signal '" + signal_ref +
-                "' is not a traced signal. Add a matching --trace rule first."
-            );
-        }
-        spec.conditions.push_back(VulBreakConditionSpec{
-            signal_ref,
-            runtime_signal_name,
-            breakpointParseLiteralToBits(value_ref, width_it->second),
-            value_ref
-        });
+    for (const auto &raw : breakpointSplitTopLevelAndClauses(breakpointStripOneLayerParens(spec.expr_text))) {
+        const auto clause = breakpointStripOneLayerParens(raw);
+        const auto pos = clause.find_first_of("=!<>");
+        const bool bare = pos == std::string::npos;
+        auto ref = breakpointTrimCopy(clause.substr(0, pos));
+        if (ref.find('*') != std::string::npos)
+            throw VulException("Breakpoint signal must be an exact traced signal path, wildcard is not allowed: " + ref);
+        if (bare && !ref.ends_with(".__call__")) ref += ".__call__";
+        const auto it = targets.find(ref);
+        if (it == targets.end())
+            throw VulException("Breakpoint signal '" + ref + "' is not a traced signal. Use an exact path and add a matching --trace rule first.");
+        const auto &sig = *it->second.signal;
+        const auto op = bare ? "==" : clause.substr(pos, clause[pos+1] == '=' ? 2 : 1);
+        if (op != "==" && op != "!=" && op != "<" && op != ">" && op != "<=" && op != ">=")
+            throw VulException("Invalid breakpoint comparison in: " + clause);
+        const auto value = bare ? "1" : breakpointTrimCopy(clause.substr(pos + op.size()));
+        if (bare && sig.kind != TraceKind::Call) throw VulException("Expected transaction call: " + ref);
+        const bool require_sample = sig.kind != TraceKind::Register && sig.kind != TraceKind::Call;
+        spec.conditions.push_back({ref, it->second.runtime_name, breakpointValue(value, sig), value,
+                                   op, sig.is_signed, require_sample});
     }
     return spec;
 }
@@ -327,7 +243,7 @@ inline VulBreakPointSpec parseBreakExpression(
 inline std::vector<VulBreakPointSpec> parseBreakSpecs(
     const std::string &break_file,
     const std::string &break_line,
-    const std::map<std::string, uint32_t> &traced_signal_widths
+    const BreakTargets &targets
 ) {
     std::vector<VulBreakPointSpec> specs;
     if (!break_file.empty()) {
@@ -350,11 +266,11 @@ inline std::vector<VulBreakPointSpec> parseBreakSpecs(
             }
             line = breakpointTrimCopy(line);
             if (line.empty()) continue;
-            specs.push_back(parseBreakExpression(line, traced_signal_widths));
+            specs.push_back(parseBreakExpression(line, targets));
         }
     }
     if (!break_line.empty()) {
-        specs.push_back(parseBreakExpression(break_line, traced_signal_widths));
+        specs.push_back(parseBreakExpression(break_line, targets));
     }
     return specs;
 }

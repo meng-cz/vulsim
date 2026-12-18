@@ -1,6 +1,6 @@
 # `vullib/runtime/vcdrecord.hpp` 开发文档
 
-本文档描述 `GlobalVCDRecord` 的状态机、记录语义、断点模式以及目前实现中需要确认的地方。
+`vullib/runtime/trace.hpp` 声明采样接口和断点条件。`vullib/runtime/main.cpp` 将采样请求转交给 `GlobalVCDRecord`。只有全局提交才推进波形时间，调用 `sim_exit()` 时只刷出已提交的数据。
 
 ## 1. 组件概览
 
@@ -9,6 +9,9 @@ struct TraceBreakConditionSpec {
     std::string signal_name;
     std::string expected_bits;
     std::string expected_display;
+    std::string comparison = "==";
+    bool is_signed = false;
+    bool require_sample = false;
 };
 
 class GlobalVCDRecord {
@@ -16,13 +19,15 @@ public:
     GlobalVCDRecord();
     ~GlobalVCDRecord();
 
-    uint32_t registe(const std::string &signal_name, uint32_t signal_width);
+    uint32_t registe(const std::string &signal_name, uint32_t signal_width, bool transaction = false);
     void set_break_history_cycles(uint64_t cycle_count);
     void add_break_point(const std::vector<TraceBreakConditionSpec> &conditions,
                          const std::string &expr_text);
     void init(const std::string &filename, uint64_t cycle_time, uint64_t write_interval);
     void record(uint32_t signal_id, uint64_t signal_value);
+    void record(uint32_t signal_id, std::span<const uint64_t> signal_value);
     void record(uint32_t signal_id, const std::vector<uint64_t> &signal_value);
+    void discard_transactions();
     void commit();
     void close();
 };
@@ -44,7 +49,7 @@ enum class State {
 
 - `registe()`、`set_break_history_cycles()`、`add_break_point()`、`init()`
   - 只能在 `Registering`
-- `record()`、`commit()`
+- `record()`、`discard_transactions()`、`commit()`
   - 只能在 `Recording`
 - `close()`
   - 任意状态都可调用；若已经 `Closed` 则直接返回
@@ -57,12 +62,13 @@ enum class State {
 
 ## 3. 信号注册
 
-### 3.1 `registe(name, width)`
+### 3.1 `registe(name, width, transaction = false)`
 
 - 该接口名称拼写就是 `registe`，这是现有 API 名的一部分。
 - 要求：
   - `signal_name` 非空
   - `signal_width > 0`
+- `transaction=true` 表示该信号属于一次调用。第一次提交时没有调用就记录零。
 - 返回一个连续分配的 `signal_id`，从 0 开始递增。
 
 ### 3.2 VCD 标识符生成
@@ -115,9 +121,9 @@ enum class State {
 - 若 `signal_width > 64`，抛异常。
 - 若 `signal_width < 64`，会检查高位是否越界。
 - 若 `signal_width == 64`，不做额外掩码检查。
-- 成功后把本 tick 的待提交值写入 `pending_bits`，并设置 `has_pending = true`。
+- 比较数值，首次采样或数值变化时才加入 `changed_`。事务采样还会标记本周期字段有效。
 
-## 5.2 `record(signal_id, vector<uint64_t>)`
+## 5.2 `record(signal_id, span<const uint64_t>)` 和 vector 重载
 
 - 用于任意宽度，但宽度 `<= 64` 时也允许调用。
 - 要求 `vector` 至少提供 `ceil(width / 64)` 个 word。
@@ -128,24 +134,20 @@ enum class State {
 
 ## 5.3 同一 tick 多次 `record()`
 
-- 当前实现中，同一信号若多次 `record()`，后一次会覆盖前一次的 `pending_bits`。
-- 因此是 last-wins。
+- 当前实现中，同一信号若多次 `record()`，以最后一次成功的采样为准。
+- 若最后的值与上一周期相同，不输出变化。
 
 ## 6. `commit()` 语义
 
 ### 6.1 周期推进
 
 - 每次 `commit()` 先执行 `++cycle_count_`。
-- 随后遍历所有信号：
-  - 只有 `has_pending == true` 的信号会参与本次提交
-  - 若本次值与 `last_bits` 不同，则生成 VCD value change
-  - 然后把 `pending_bits` 清空，`has_pending` 清零
+- 检查上一周期活跃的事务字段，将本周期没有采样的字段清零。
+- 只对 `changed_` 中的信号生成位串。和已提交值 `last_bits` 比较后，普通模式写入输出缓冲，断点模式保存变化并判断条件。
 
 ### 6.2 未被 `record()` 的信号
 
-- 本 tick 未 `record()` 的信号不会被改动。
-- 它会保持上一次提交后的 `last_bits`。
-- 因此该类默认采用“只记录变化信号”的模型。
+寄存器保持已提交的数值。事务仅在当次全局提交有效，下一周期无调用时回零。无论握手是否成功，调用前采样输入，返回后采样握手结果与响应字段。复位通过 `discard_transactions()` 取消未提交的事务，并重新采集各时钟域寄存器的复位值。
 
 ### 6.3 时间戳
 
@@ -174,13 +176,13 @@ void add_break_point(const std::vector<TraceBreakConditionSpec> &conditions,
 - `conditions` 不能为空。
 - 每个条件的 `signal_name` 必须对应已注册信号。
 - `expected_bits.size()` 必须与信号宽度完全一致。
-- 断点命中条件是：
-  - 所有参与信号的 `last_bits` 都等于各自 `expected_bits`
+- 同一组全部条件满足时成立。定宽二进制字符串按高位在前的顺序比较，有符号值在符号位不同时优先判断正负。
+- `require_sample` 要求字段在本周期有有效采样。事务参数、响应和握手返回值使用这一标志，空闲时的零不参与比较。
 
 ### 说明
 
 - `expr_text` 仅用于命中时打印展示。
-- `expected_display` 目前仅被保存，不参与逻辑判断。
+- `expected_display` 目前只在生成的配置中保留，不参与逻辑判断。
 
 ## 7.2 命中行为
 
@@ -197,12 +199,9 @@ void add_break_point(const std::vector<TraceBreakConditionSpec> &conditions,
 
 ## 7.4 断点历史
 
-- `history_` 保存最近若干个 cycle 的：
-  - `cycle_index`
-  - 该 cycle 提交前各信号快照
-  - 该 cycle 的变化串
-- 默认历史深度 `break_history_cycles_ = 64`。
-- `set_break_history_cycles(0)` 是允许的，结果是历史会被立即裁剪为空。
+- `history_base_` 保存窗口开始前各信号的值。`history_` 只保存窗口内每个周期的编号及变化的信号 ID 和位串。移出旧周期时，用其变化更新窗口初值。
+- 导出使用原始周期编号和窗口初值。断点模式不积累普通文件缓冲。
+- 历史深度默认 64，设置值必须大于 0。
 
 ## 8. VCD header 与作用域生成
 
@@ -221,7 +220,7 @@ void add_break_point(const std::vector<TraceBreakConditionSpec> &conditions,
 
 ### 8.2 Header 内容
 
-- `$timescale` 固定写成 `<cycle_time>ns`
+- `$timescale` 使用 `1ns`，周期长度仅在计算时间戳时乘一次。
 - 顶层固定写为：
 
 ```text
@@ -239,11 +238,3 @@ $scope module logic $end
 - 最终进入 `Closed`
 
 析构函数会调用 `close()`，并吞掉所有异常。
-
-## 10. 待确认项
-
-- 断点模式下 `init(filename, ...)` 中的 `filename` 实际不会生成正常波形文件；如果需求期望“既能断点又能正常持续写 trace”，当前实现不满足。
-- `close()` 后对象不能复用；若需求希望一个 recorder 可重复 `init/close`，当前实现不满足。
-- `expected_display` 当前未参与任何逻辑，也未在命中输出中使用，属于“已建模但未使用”字段。
-- 断点命中后使用交互式 `stdin/stdout`，并且 `q` 会直接 `std::exit(0)`；若该组件需要作为非交互库或嵌入式仿真框架组件使用，这个行为需要重点确认。
-- API 名称 `registe` 为现状拼写，若未来要对外长期暴露，建议尽早确认是否保持兼容还是增加别名接口。

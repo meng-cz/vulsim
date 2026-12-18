@@ -267,6 +267,8 @@ reg.setnext(n);
 - `vulsimgen --trace "top::inst.signal"` 或 `-T trace_config.txt` 生成 VCD。无 `.` 时等价追踪该实例所有信号；`*` 匹配一层或多层。
 - 实例层级用 `::`，信号层级用 `.`：如 `top::cpu.regfile`、`top::*.*`。
 - 阵列实例可写 `top::mesh[0][0].datareg`、`top::mesh[*][0].datareg`；省略索引表示所有单元。
+- `--trace 'top::prod.send'` 记录整笔事务。`send.__call__` 表示发生调用，`send.__return__` 表示握手结果，ARG 和 RESP 按声明名展开。未调用时所有字段清零，握手拒绝时仍记录 RESP 在调用返回时的实际值。
+- `--break 'top::prod.send'` 检查调用。整数字段支持与常量作 `== != < <= > >=` 比较，参数和返回值在发生调用时参与比较。
 - 断点必须启用 trace：`--break "(top::x.sig == 0x10) && (...)"` 或 `-B file`；断点左侧必须是已 trace 的精确信号路径，不允许 `*`。右侧支持十进制、`0b`、`0x`。
 
 ## 12. 最小模板

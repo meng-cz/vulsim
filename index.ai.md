@@ -163,10 +163,10 @@
 **主要函数/类型**
 - `VulBreakConditionSpec`：表示一个断点条件中的信号、期望位串和显示值。
 - `VulBreakPointSpec`：表示一个完整断点表达式及其条件列表。
-- `collectTracedSignalWidths(...)`：收集已 trace 信号的运行时名称和位宽。
+- `collectBreakTargets(...)`：用精确实例路径查找已追踪信号及运行时名称，保留字段类型和有符号信息。
 - `parseBreakExpression(...)`：解析单条断点表达式。
 - `parseBreakSpecs(...)`：解析命令行或文件中的断点配置。
-- `breakpointParseLiteralToBits(...)`：将断点字面量转换为固定宽度二进制字符串。
+- `breakpointParseLiteralToBits(...)`：将断点字面量转换为固定宽度二进制字符串。`breakpointValue` 处理有符号范围与补码。
 
 ## src/bundlelib.cpp
 
@@ -188,7 +188,7 @@
 **主要函数/类型**
 - `VulStaticTypeSignature`：表示静态类型签名及 `Int<N>` 位宽。
 - `VulStaticBundle`：表示静态 struct、enum 或 alias 定义。
-- `FlatField`：表示展平后的字段路径、位宽、offset、fixint 标志和 enum 类型名。
+- `FlatField`：表示展平后的字段路径、位宽、offset、有符号标志、fixint 标志和 enum 类型名。
 - `flatten_type_signature(...)`：按类型签名生成展平字段列表。
 - `flatten_bundle(...)`：声明 bundle 展平入口。
 - `flatten_member(...)`：声明成员展平入口。
@@ -425,6 +425,10 @@
 - `src/rtlgen/detail.hpp` 的 `EmissionScope` 给各资源、事务和连接新增的代码片段补上声明位置，保留用户语句与复位体位置。`src/vulcpp/context.cpp`、`module_handlers.cpp` 和 `project_parser.cpp` 记录命名声明、连接、tick 与全局辅助代码的位置。`src/module/instantiate.cpp` 和 `transactions.cpp` 将这些信息传到静态实例。
 - `src/rtlzz_bridge.cpp` 在调试模式使用 `TextAndStructured`，按编译单元过滤位置，用 `signal_lines`、`binding_lines` 分别记录内部名和外部绑定的 C++ 行号。
 
+## tools/vulsimgen.cpp
+
+- `runVulSimGen` 解析仿真、追踪和断点选项。`simgenStatic` 合并命令行与文件规则，按实例生成追踪表，校验断点目标，生成仿真模块和测试台并复制运行库。
+
 ## tools/vulrtlgen.cpp 和 tools/vul-signal-tracer.cpp
 
 - `vulrtlgen` 在普通模式为每个具体模块写出同名 `.sv.signals`，包含版本、模块名、作用域信号名、声明行和源位置列表。
@@ -475,7 +479,7 @@
 | `transactions.cpp` | `emitTransactions`；Request、Service、Query 包装及边界 Service 转发，阵列内的请求携带运行时对象下标，直接调用父类包装函数。共享子类对应多种父类时用 `std::visit` 选择父类。`ServiceCallGuard` 为模块和 Main 生成按端口检查的每周期调用断言，定义 `NDEBUG` 后省去标记存储和清理。 |
 | `resources.cpp` | `emitResources` 生成状态组件实例、复位代码、周期提交和资源清单。预制件显式列出的 ROM 数据由包统一复制，生成代码引用包内相对路径。`keyTraits` 为组相联表和优先级组件生成哈希函数，为组相联表生成完整键比较。流水线端点使用独立存储和半寄存器包装，普通输出由流水线计算函数复位。 |
 | `hierarchy.cpp` | `emitHierarchy`；为父类中每种子类的每个 REQUEST 生成一个包装函数。`emitNeighborDispatch` 处理相邻偏移和边界端口，`emitRoutes` 保持广播顺序，`emitDispatch` 合并目标相同的调用。同一子服务数组的恒等映射直接转发编译期下标，其余子服务和通配 QUERY 共用数组下标映射。 |
-| `tracing.cpp` | `emitTracing`；合并同一类的追踪信号，按实例编号注册完整路径并逐周期采样；流水线端点直接追踪底层存储，避免向用户开放输入读接口。 |
+| `tracing.cpp` | `emitTracing`；合并共享实例的采样点，按实例编号注册路径。`PortTrace::begin/end` 在调用前采集输入，返回后采集握手结果和 RESP，包括握手被拒绝的周期。寄存器在提交后采样，复位时跨时钟域递归采样。 |
 | `harness.cpp` | `genStaticTestHarnessCodeHpp`、`genStaticTestHarnessHpp`、`genStaticTestMainHpp`；测试绑定、trace／断点集成及 main。接入全局时钟调度与队列提交。调试构建中 Main 的服务在判断握手前检查调用次数，提交和复位时清空标记。按最大请求流水线延迟配置共享协程调度器的环形队列，提交时推进时钟，复位时清空任务。 |
 | `detail.hpp` | `simgen::detail::ModuleGenContext`；引用参数组的代表实例和追踪表，声明异步端口生成阶段，保存子实例布局、父类集合、类名及各代码段／调试映射，生命周期覆盖所有阶段。 |
 
@@ -512,8 +516,7 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 **主要函数**
 - `parseTraceMatcher(...)`：解析单条 trace 匹配表达式。
 - `parseTraceOptions(...)`：根据工程层次和匹配规则生成 trace 表。
-- `matchPathSegments(...)`：按路径段和通配符匹配实例或信号路径。
-- `extractInstanceIndexFilter(...)`：解析数组实例 trace 的索引过滤条件。
+- `parsePath(...)` 和 `matches(...)` 按层级、下标和通配符匹配具体实例、寄存器数组、事务端口和参数叶字段。
 
 ## src/trace.hpp
 
@@ -521,7 +524,7 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 
 **主要函数/类型**
 - `VulTraceMatcher`：表示实例路径和信号路径匹配规则。
-- `VulTracedSignal`：表示一个被 trace 的展平信号及其位宽和实例过滤。
+- `VulTracedSignal`：保存展平路径、位宽、整数属性、端口下标和 `TraceKind` 信号类别。
 - `VulTraceTable`：表示实例 ID 到 trace 信号列表的映射。
 - `parseTraceMatcher(...)`：声明 trace 规则解析入口。
 - `parseTraceOptions(...)`：声明 trace 表生成入口。
@@ -642,7 +645,11 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 | `collections/` | `idpool`、`linkedlist`、`map` 的 C++ 与 SystemVerilog 实现。 |
 | `memory/` | `storage.hpp` 实现寄存器和寄存器数组，`ram.hpp` 与 `ram_generic.sv` 提供存储器模型。 |
 | `queues/` | `queue`、`priorityqueue`、`asyncqueue` 的 C++ 与 SystemVerilog 实现。 |
-| `runtime/` | `main.cpp` 提供仿真入口，`pipeline.hpp` 管理流水线协程，`vcdrecord.hpp` 记录波形。 |
+| `runtime/` | `main.cpp` 提供仿真入口，`pipeline.hpp` 管理流水线协程，`trace.hpp` 声明采样接口和断点条件，`vcdrecord.hpp` 记录数值变化、处理事务清零和断点历史导出。 |
+
+## regression/generator_trace.py
+
+`transaction_case` 验证寄存器和事务逐周期波形、握手、过滤和断点。`array_case` 检查多维转发及停拍。`generated_case` 和 `runtime_case` 覆盖宽整数、实例路径、运行库输入检查和退出时的波形提交次数。
 
 ## regression/vullib/
 

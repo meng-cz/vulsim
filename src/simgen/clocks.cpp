@@ -86,7 +86,9 @@ void emitClockSchedule(const VulStaticModuleInstance &top, vector<string> &out,
         if (multi || i) emit(edge(i) + " = false;");
         if (c.divisor > 1) emit(phase(i) + " = " + to_string(c.resetCounter()) + "u;");
     }
+    if (tracing) emit("trace_discard_transactions();");
     emit("__instptr_top->reset();");
+    if (tracing) emit("__instptr_top->__vul_trace_registers(true);");
     emit("}");
 }
 } // namespace simgen::detail

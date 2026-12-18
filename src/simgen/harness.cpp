@@ -201,13 +201,17 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
                     const auto &cond = bp.conditions[i];
                     line += "{" + cppStringLiteral(cond.runtime_signal_name) + ", "
                                  + cppStringLiteral(cond.expected_bits) + ", "
-                                 + cppStringLiteral(cond.expected_display) + "}";
+                                 + cppStringLiteral(cond.expected_display) + ", "
+                                 + cppStringLiteral(cond.comparison) + ", "
+                                 + (cond.is_signed ? "true" : "false") + ", "
+                                 + (cond.require_sample ? "true" : "false") + "}";
                 }
                 line += "}, " + cppStringLiteral(bp.expr_text) + ");\n";
                 out_lines.push_back(line);
             }
         }
         out_lines.push_back(CodeTab + "trace_init(\"trace.vcd\", 1, 1000);\n");
+        out_lines.push_back(CodeTab + child_instptr_name + "->__vul_trace_registers(true);\n");
     }
     out_lines.push_back("}\n");
     out_lines.push_back("\n");
