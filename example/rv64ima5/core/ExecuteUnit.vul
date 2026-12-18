@@ -20,28 +20,26 @@ inline uint64_t sign_extend_width(uint64_t value, uint8_t width) {
     return value;
 }
 
-inline uint64_t do_div_signed(uint64_t lhs_u, uint64_t rhs_u) {
-    int64_t lhs = static_cast<int64_t>(lhs_u);
-    int64_t rhs = static_cast<int64_t>(rhs_u);
-    if (rhs == 0) {
-        return ~0ULL;
-    }
-    if (lhs == static_cast<int64_t>(0x8000000000000000ULL) && rhs == -1) {
-        return lhs_u;
-    }
-    return static_cast<uint64_t>(lhs / rhs);
-}
+inline uint64_t divide(uint64_t a, uint64_t b, bool signed_op, bool remainder) {
+    if (b == 0) return remainder ? a : ~0ULL;
 
-inline uint64_t do_rem_signed(uint64_t lhs_u, uint64_t rhs_u) {
-    int64_t lhs = static_cast<int64_t>(lhs_u);
-    int64_t rhs = static_cast<int64_t>(rhs_u);
-    if (rhs == 0) {
-        return lhs_u;
+    // Unsigned magnitudes handle INT64_MIN / -1 without signed overflow.
+    const bool neg_a = signed_op && (a >> 63);
+    const bool neg_b = signed_op && (b >> 63);
+    const uint64_t dividend = neg_a ? 0ULL - a : a;
+    const uint64_t divisor = neg_b ? 0ULL - b : b;
+    uint64_t quotient = 0;
+    uint64_t residue = 0;
+    // Unroll one restoring division step per bit within the execute stage.
+    for (uint32_t i = 0; i < 64; ++i) {
+        const uint64_t shifted = (residue << 1) | ((dividend >> (63U - i)) & 1ULL);
+        const bool take = shifted >= divisor;
+        residue = take ? shifted - divisor : shifted;
+        quotient = (quotient << 1) | static_cast<uint64_t>(take);
     }
-    if (lhs == static_cast<int64_t>(0x8000000000000000ULL) && rhs == -1) {
-        return 0;
-    }
-    return static_cast<uint64_t>(lhs % rhs);
+    const uint64_t result = remainder ? residue : quotient;
+    const bool negative = remainder ? neg_a : (neg_a != neg_b);
+    return negative ? 0ULL - result : result;
 }
 }
 
@@ -85,28 +83,23 @@ SERVICE(exec, ARG(ExecRequest) req, RESP(ExecResult) out) {
         out.branch_taken = take;
         out.branch_target = req.pc + dec.imm;
     } else if (dec.is_muldiv) {
-        if (dec.muldiv_op == MDU_MUL) {
-            out.result = static_cast<uint64_t>(static_cast<__int128>(lhs) * static_cast<__int128>(req.rs2_val));
-        } else if (dec.muldiv_op == MDU_MULH) {
-            __int128 prod = static_cast<__int128>(static_cast<int64_t>(lhs)) *
-                            static_cast<__int128>(static_cast<int64_t>(req.rs2_val));
-            out.result = static_cast<uint64_t>(static_cast<unsigned __int128>(prod) >> 64);
-        } else if (dec.muldiv_op == MDU_MULHSU) {
-            __int128 prod = static_cast<__int128>(static_cast<int64_t>(lhs)) *
-                            static_cast<unsigned __int128>(req.rs2_val);
-            out.result = static_cast<uint64_t>(static_cast<unsigned __int128>(prod) >> 64);
-        } else if (dec.muldiv_op == MDU_MULHU) {
-            unsigned __int128 prod = static_cast<unsigned __int128>(lhs) *
-                                     static_cast<unsigned __int128>(req.rs2_val);
-            out.result = static_cast<uint64_t>(prod >> 64);
-        } else if (dec.muldiv_op == MDU_DIV) {
-            out.result = do_div_signed(lhs, req.rs2_val);
-        } else if (dec.muldiv_op == MDU_DIVU) {
-            out.result = (req.rs2_val == 0) ? ~0ULL : (lhs / req.rs2_val);
-        } else if (dec.muldiv_op == MDU_REM) {
-            out.result = do_rem_signed(lhs, req.rs2_val);
-        } else if (dec.muldiv_op == MDU_REMU) {
-            out.result = (req.rs2_val == 0) ? lhs : (lhs % req.rs2_val);
+        if (dec.muldiv_op == MDU_MUL || dec.muldiv_op == MDU_MULH ||
+            dec.muldiv_op == MDU_MULHSU || dec.muldiv_op == MDU_MULHU) {
+            const Int<128> product = Int<64>(lhs) * Int<64>(req.rs2_val);
+            if (dec.muldiv_op == MDU_MUL) {
+                out.result = product.to<uint64_t>();
+            } else {
+                // Each negative signed operand subtracts 2^64 times its partner.
+                uint64_t high = (product >> 64U).to<uint64_t>();
+                if (dec.muldiv_op != MDU_MULHU && (lhs >> 63)) high -= req.rs2_val;
+                if (dec.muldiv_op == MDU_MULH && (req.rs2_val >> 63)) high -= lhs;
+                out.result = high;
+            }
+        } else if (dec.muldiv_op == MDU_DIV || dec.muldiv_op == MDU_DIVU ||
+                   dec.muldiv_op == MDU_REM || dec.muldiv_op == MDU_REMU) {
+            const bool signed_op = dec.muldiv_op == MDU_DIV || dec.muldiv_op == MDU_REM;
+            const bool remainder = dec.muldiv_op == MDU_REM || dec.muldiv_op == MDU_REMU;
+            out.result = divide(lhs, req.rs2_val, signed_op, remainder);
         }
     } else if (dec.is_load || dec.is_store || dec.is_atomic) {
         out.mem_addr = lhs + dec.imm;

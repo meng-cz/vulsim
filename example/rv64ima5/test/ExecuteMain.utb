@@ -144,5 +144,38 @@ SIMULATION() {
     check(out.store_data == 0x55ULL, 6, out.store_data, 0x55);
     sim_nextcycle();
 
-    std::printf("execute unit passed 7 checks\n");
+    auto check_mdu = [&](uint32_t id, uint8_t op, uint64_t a, uint64_t b, uint64_t expected) {
+        auto mdu = make_req();
+        mdu.dec.use_rs1 = mdu.dec.use_rs2 = true;
+        mdu.dec.is_muldiv = true;
+        mdu.dec.muldiv_op = op;
+        mdu.rs1_val = a;
+        mdu.rs2_val = b;
+        exec(mdu, out);
+        check(out.result == expected, id, out.result, expected);
+        sim_nextcycle();
+    };
+    // Equal input bits have different high halves for each signedness.
+    check_mdu(7, MDU_MUL, ~0ULL, ~0ULL, 1);
+    check_mdu(8, MDU_MULH, ~0ULL, ~0ULL, 0);
+    check_mdu(9, MDU_MULHSU, ~0ULL, ~0ULL, ~0ULL);
+    check_mdu(10, MDU_MULHU, ~0ULL, ~0ULL, ~1ULL);
+    check_mdu(11, MDU_MULH, 1, ~0ULL, ~0ULL);
+    check_mdu(12, MDU_MULHSU, 1, ~0ULL, 0);
+    check_mdu(13, MDU_MULHSU, 1ULL << 63, 3, ~1ULL);
+
+    check_mdu(14, MDU_DIV, -17ULL, 5, -3ULL);
+    check_mdu(15, MDU_REM, -17ULL, 5, -2ULL);
+    check_mdu(16, MDU_DIV, 17, -5ULL, -3ULL);
+    check_mdu(17, MDU_REM, 17, -5ULL, 2);
+    check_mdu(18, MDU_DIVU, ~0ULL, 1ULL << 63, 1);
+    check_mdu(19, MDU_REMU, ~0ULL, 1ULL << 63, (1ULL << 63) - 1);
+    check_mdu(20, MDU_DIV, 1ULL << 63, ~0ULL, 1ULL << 63);
+    check_mdu(21, MDU_REM, 1ULL << 63, ~0ULL, 0);
+    check_mdu(22, MDU_DIV, -17ULL, 0, ~0ULL);
+    check_mdu(23, MDU_REM, -17ULL, 0, -17ULL);
+    check_mdu(24, MDU_DIVU, 17, 0, ~0ULL);
+    check_mdu(25, MDU_REMU, 17, 0, 17);
+
+    std::printf("execute unit passed 26 checks\n");
 }
