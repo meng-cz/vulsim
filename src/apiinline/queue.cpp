@@ -325,22 +325,17 @@ InlineCode inlineQueueAPIs(
     string code = joinLines(logic_hls_codes);
     vector<TokenInfo> tokens = tokenizeWithLibclang(code);
     vector<Replacement> repls;
-    string helper_defs;
+    const size_t logic_func_pos = findLogicSubmoduleFunctionStart(code);
     for (const auto &[name, info] : queues) {
+        string helper_defs;
         helper_defs += unpackValueHelper(info);
         helper_defs += "\n";
         helper_defs += frontHelper(info);
         helper_defs += queuePortHelpers(info);
         helper_defs += "\n";
-    }
-    size_t logic_func_pos = findLogicSubmoduleFunctionStart(code);
-    size_t helper_pos = findLogicSubmoduleFunctionStart(code);
-    if (helper_pos != string::npos && !helper_defs.empty()) {
-        repls.push_back(Replacement{
-            static_cast<uint32_t>(helper_pos),
-            static_cast<uint32_t>(helper_pos),
-            helper_defs
-        });
+        if (logic_func_pos != string::npos)
+            repls.push_back({uint32_t(logic_func_pos), uint32_t(logic_func_pos),
+                             std::move(helper_defs), module.declaration(name)});
     }
     for (int i = 0; i < static_cast<int>(tokens.size()); ++i) {
         if (logic_func_pos != string::npos && tokens[i].start < logic_func_pos) {

@@ -25,6 +25,9 @@ struct RTLzzLogicRTLResult {
     bool ok = false;
     std::string rtl_text;
     std::vector<std::string> debug_codelines;
+    // Emitted identifier -> generated C++ lines, including port aliases.
+    std::map<std::string, std::vector<uint32_t>> signal_lines;
+    std::map<std::string, std::vector<uint32_t>> binding_lines;
     std::string error;
     std::vector<std::string> error_debug_codelines;
     std::string error_signal_debug_text;

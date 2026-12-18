@@ -76,6 +76,7 @@ void _procBRAMAndROM(RTLGenContext &ctx, const string &project_dir) {
     };
 
     for (const auto &bram : ctx.module.brams) {
+        EmissionScope origin(ctx, ctx.declaration(bram.name));
         VulErrorContextGuard bram_guard("processing bram " + bram.name);
 
         uint32_t data_width = 0;
@@ -239,6 +240,7 @@ void _procBRAMAndROM(RTLGenContext &ctx, const string &project_dir) {
     }
 
     for (const auto &rom : ctx.module.roms) {
+        EmissionScope origin(ctx, ctx.declaration(rom.name));
         VulErrorContextGuard rom_guard("processing rom " + rom.name);
 
         if (rom.data_width <= 0) {

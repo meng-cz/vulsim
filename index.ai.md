@@ -140,7 +140,7 @@
 - `findMatching(...)`：在 token 序列中查找匹配括号位置。
 - `splitTopLevelArgs(...)`：按顶层逗号拆分调用参数。
 - `tokenizeWithLibclang(...)`：使用 libclang 对源码进行 token 化，可同时访问同一翻译单元的 AST。
-- `applyReplacementsWithDebug(...)`：应用文本替换并同步更新 debug 行号映射。
+- `applyReplacementsWithDebug` 稳定排序替换项，按输出行维护映射。同一插入点的各组辅助函数可通过 `Replacement::origin` 分别指定资源声明位置。
 - `normalizeTemplateLambdaCalls(...)`：识别生成的泛型 lambda，并将其 `name<...>(...)` 调用规范为 C++20 的 `name.template operator()<...>(...)`。
 
 ## src/apiinline/utils.hpp
@@ -266,6 +266,7 @@
 - `vulDebugAppendLines(...)`：批量追加代码及 debug 位置。
 - `vulDebugBuildGeneratedMap(...)`：构建最终行号映射。
 - `vulDebugNormalize(...)`：规整代码行和 debug 映射长度。
+- `vulDebugSplitLines` 将多行片段拆为实际输出行并同步复制源位置，使 C++ 行号和 RTL 嵌入偏移一致。
 - `vulDebugWriteMapToFile(...)`：写出 debug map 文件。
 
 ## src/errormsg.cpp
@@ -376,6 +377,7 @@
 
 **主要函数/类型**
 - `RTLGenResult`：保存 skeleton、logic、debug map、资源文件列表及多个流水线编译单元。
+- `SignalTrace` 和 `RTLGenResult::signal_traces` 按带作用域的 SV 声明名保存 RTL 行号、关联方式和去重后的源位置。
 - `PipelineKind` 区分普通计算流水线和含请求的流水线。`PipelineRTLUnit` 保存独立流水线源码、端口布局、延迟、`decomp` 开关和映射；`reset_source` / `reset_top` 用于求值输入初值，`input_valid_name` / `output_valid_name` 指定普通流水线的 valid 端口，`port_stages` 记录事务端口在计算图中的固定级数。
 - `LogicRTLResult::output_reset_values`：按 OREG 名返回推导复位值，类型为 `map<string, vector<uint64_t>>`，低位 limb 在前，数组按逐元素布局拼接。
 - `LogicSubModuleName(...)`：生成逻辑子模块名称。
@@ -413,6 +415,14 @@
 **主要函数**
 - `appendLogicRTL(...)`：调用 RTLZZ 生成普通 logic 和各独立流水线 RTL，将流水线嵌入命名 generate 作用域，回填边界输出复位字面量，并汇集报告。每条流水线独立传递 `decomp`，共享只读的 `PipelineTimingConfig`。输入复位探测使用独立的默认配置。仅含流水线的模块也执行此步骤。
 - `appendTextAsLines(...)`：将 RTLZZ 输出文本追加为代码行。
+- `declaredSignal`、`indexSignals` 和 `finalizeDebug` 在框架及各 RTLzz 编译单元嵌入时合并真实信号名、流水线作用域、端口绑定、生成行和 VUL 源位置。单独标记直接使用点推导和外围流水线声明。
+- `src/rtlgen/detail.hpp` 的 `EmissionScope` 给各资源、事务和连接新增的代码片段补上声明位置，保留用户语句与复位体位置。`src/vulcpp/context.cpp`、`module_handlers.cpp` 和 `project_parser.cpp` 记录命名声明、连接、tick 与全局辅助代码的位置。`src/module/instantiate.cpp` 和 `transactions.cpp` 将这些信息传到静态实例。
+- `src/rtlzz_bridge.cpp` 在调试模式使用 `TextAndStructured`，按编译单元过滤位置，用 `signal_lines`、`binding_lines` 分别记录内部名和外部绑定的 C++ 行号。
+
+## tools/vulrtlgen.cpp 和 tools/vul-signal-tracer.cpp
+
+- `vulrtlgen` 在普通模式为每个具体模块写出同名 `.sv.signals`，包含版本、模块名、作用域信号名、声明行和源位置列表。
+- `vul-signal-tracer` 的 `parse`、`findSignal`、`resolve` 和 `trace` 处理参数、模块与作用域匹配、源码树重定位和源行展示。CMake 独立构建工具并放入 `build/install`。用法见[调试手册](doc/userguide/9-debugging.md)。
 
 ## src/pipeline_config.hpp / pipeline_config.cpp
 

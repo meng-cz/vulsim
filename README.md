@@ -154,6 +154,7 @@ bash regression.sh full --no-circt
 构建完成后会在 `build` 目录下生成如下文件：
 - `vulsimgen`：VulCPP 仿真代码生成工具，用于将 VulCPP 项目转换为可执行的仿真代码
 - `vulrtlgen`：VulCPP RTL 代码生成工具，用于将 VulCPP 项目转换为可综合的 RTL 代码
+- `vul-signal-tracer` 根据生成的模块名和信号名[反查 VUL 源码位置](doc/userguide/9-debugging.md#3-从-rtl-信号反查-vul-源码)。需要保留普通模式的 `*.sv.signals` 文件。
 - `vullib`：VulCPP 运行库目录，供生成的仿真/RTL代码使用；默认从当前目录下的 `./vullib` 读取，也可通过 `-l/--lib` 指定
 - `config` 包含 [流水线延迟配置](config/pipeline-delays.xml)，构建时也复制到 `build/install/config`。详见[延迟模型与配置](doc/userguide/pipeline-delays.md)。
 - `userguide`：用户手册文档目录

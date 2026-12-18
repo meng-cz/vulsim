@@ -373,6 +373,7 @@ public:
             throw VulException("TICK_IMPL does not take any arguments at " + context.getOriginalPosition(entry.pos));
         }
         context.temp.tick_blocks.push_back(entry.body);
+        context.temp.tick_locations.push_back(context.toDebugLoc(entry.pos));
         context.temp.tick_blocks_debug.push_back(context.bodyDebugLocs(entry));
     }
 };
@@ -482,6 +483,7 @@ public:
             throw VulException("CONNECT_CR_CS requires exactly 4 arguments at " + context.getOriginalPosition(entry.pos));
         }
         VulReqServConnection conn;
+        conn.source_loc = context.toDebugLoc(entry.pos);
         conn.req_instance = entry.args[0];
         conn.req_name = entry.args[1];
         conn.serv_instance = entry.args[2];
@@ -498,6 +500,7 @@ public:
             throw VulException("CONNECT_CR_S requires exactly 3 arguments at " + context.getOriginalPosition(entry.pos));
         }
         VulReqServConnection conn;
+        conn.source_loc = context.toDebugLoc(entry.pos);
         conn.req_instance = entry.args[0];
         conn.req_name = entry.args[1];
         conn.serv_instance = "";
@@ -514,6 +517,7 @@ public:
             throw VulException("CONNECT_CR_R requires exactly 3 arguments at " + context.getOriginalPosition(entry.pos));
         }
         VulReqServConnection conn;
+        conn.source_loc = context.toDebugLoc(entry.pos);
         conn.req_instance = entry.args[0];
         conn.req_name = entry.args[1];
         conn.serv_instance = "";
@@ -530,6 +534,7 @@ public:
             throw VulException("CONNECT_S_CS requires exactly 3 arguments at " + context.getOriginalPosition(entry.pos));
         }
         VulReqServConnection conn;
+        conn.source_loc = context.toDebugLoc(entry.pos);
         conn.req_instance = "";
         conn.req_name = entry.args[0];
         conn.serv_instance = entry.args[1];

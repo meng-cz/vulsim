@@ -53,6 +53,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
 
     for (const auto &ptr : ctx.module.children) {
         const auto &child = *ptr;
+        EmissionScope origin(ctx, ctx.declaration(child.instance_decl_name));
         const string name = child.instance_path.back();
         vector<string> bindings{ ".clk(clk)", ".rstn(rstn)" };
         auto emitPorts = [&](const auto &ports, bool service) {
@@ -126,6 +127,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
         ctx.rtl_inst.push_back(");\n");
     }
     for (const auto &conn : ctx.module.concrete_connections) {
+        EmissionScope origin(ctx, conn.source_loc);
         const auto &source = conn.req_instance.empty() ? ctx.module.services.at(conn.req_name) : children.at(conn.req_instance)->requests.at(conn.req_name);
         const auto &dest = conn.serv_instance.empty()
             ? (ctx.module.requests.contains(conn.serv_name) ? ctx.module.requests.at(conn.serv_name) : ctx.module.services.at(conn.serv_name))
@@ -138,7 +140,16 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
             const uint32_t di = conn.serv_port_index >= 0 ? conn.serv_port_index : idx;
             const string ss = source.is_arrayed ? "[" + std::to_string(si) + "]" : "";
             const string ds = dest.is_arrayed ? "[" + std::to_string(di) + "]" : "";
-            auto wire = [&](string dst, string src) { ctx.rtl_logic.push_back("assign " + dst + " = " + src + ";\n"); };
+            auto wire = [&](string dst, string src) {
+                ctx.rtl_logic.push_back("assign " + dst + " = " + src + ";\n");
+                if (ctx.release || !conn.source_loc.valid()) return;
+                for (auto *signal : {&dst, &src}) {
+                    auto &locs = ctx.connection_locations[signal->substr(0, signal->find('['))];
+                    if (locs.empty() || locs.back().line != conn.source_loc.line ||
+                        locs.back().column != conn.source_loc.column)
+                        locs.push_back(conn.source_loc);
+                }
+            };
             wire(reqservVldPort(dstbase) + ds, reqservVldPort(srcbase) + ss);
             if (source.has_handshake) wire(reqservRdyPort(srcbase) + ss, reqservRdyPort(dstbase) + ds);
             for (size_t a = 0; a < source.args.size(); ++a) wire(reqservArgPort(dstbase, dest.args[a].name) + ds, reqservArgPort(srcbase, source.args[a].name) + ss);
@@ -154,6 +165,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
         const string &alias_name = group_entry.first;
         const auto &group = group_entry.second;
         const auto &target_child = *children.at(group.front().instance_name);
+        EmissionScope origin(ctx, ctx.declaration(target_child.instance_decl_name));
         auto serv_iter = target_child.services.find(group.front().service_name);
         if (serv_iter == target_child.services.end()) {
             throw VulException("Service " + group.front().service_name + " not found in child " + target_child.module_name);
@@ -277,6 +289,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
         const string &alias_name = group_entry.first;
         const auto &group = group_entry.second;
         const auto &target_child = *children.at(group.front().instance_name);
+        EmissionScope origin(ctx, ctx.declaration(target_child.instance_decl_name));
         auto query_iter = target_child.queries.find(group.front().query_name);
         if (query_iter == target_child.queries.end()) {
             throw VulException("Query " + group.front().query_name + " not found in child " + target_child.module_name);

@@ -252,6 +252,7 @@ void staticalizeTicks(InstantiationContext &ctx) {
         const auto &tb = temp.tick_blocks[tb_idx];
         VulErrorContextGuard _err{"Processing tick block"};
         VulTickBlock tick_block;
+        if (tb_idx < temp.tick_locations.size()) tick_block.declaration_loc = temp.tick_locations[tb_idx];
         tick_block.codelines = tb;
         if (tb_idx < temp.tick_blocks_debug.size()) {
             tick_block.codelines_debug = temp.tick_blocks_debug[tb_idx];

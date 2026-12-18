@@ -4,6 +4,7 @@ namespace rtlgen::detail {
 
 void _procSchedulers(RTLGenContext &ctx) {
     for (const auto &q : ctx.module.priority_queues) {
+        EmissionScope origin(ctx, ctx.declaration(q.name));
         const string p = q.name + "__pq_";
         string inst = "VulPriorityQueue #(\n  .Depth(" + std::to_string(q.depth) +
             "), .KW(" + std::to_string(q.key_width) + "), .VW(" + std::to_string(q.value_width) +
@@ -30,6 +31,7 @@ void _procSchedulers(RTLGenContext &ctx) {
         ctx.rtl_inst.push_back(inst + "\n);\n");
     }
     for (const auto &pool : ctx.module.id_pools) {
+        EmissionScope origin(ctx, ctx.declaration(pool.name));
         const string p = pool.name + "__pool_";
         string inst = "VulIDPool #(\n  .Size(" + std::to_string(pool.size) +
             "), .AllocPorts(" + std::to_string(pool.alloc_ports) + "), .FreePorts(" + std::to_string(pool.free_ports) +

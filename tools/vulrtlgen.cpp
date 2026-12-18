@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <iostream>
 #include <fstream>
+#include <iomanip>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -465,7 +466,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
             project.global_configlib,
             project.global_bundlelib,
             project.global_helper_codes,
-            release, proj_dir
+            release, proj_dir, project.global_helper_debug
         );
         // Shared resources are copied only by the coordinator, once per path.
         for (const auto& resource : codes.resource_files) {
@@ -527,6 +528,19 @@ static int runVulRTLGen(int argc, char * argv[]) {
             std::move(rtlzz_result.debug_codelines);
         writeLinesToFile(codes.rtl_skeleten_codes, (out_path / sv_path).string());
         if (!release) vulDebugWriteMapToFile(codes.rtl_skeleten_debug_lines, (out_path / (sv_path + ".dbgmap")).string());
+        if (!release) {
+            const auto path = out_path / (sv_path + ".signals");
+            std::ofstream index(path);
+            index << "VUL-SIGNALS 1 " << mod_instance->rtlConcreteClassName() << '\n';
+            for (const auto &[name, trace] : codes.signal_traces) {
+                index << name << ' ' << trace.rtl_line << ' ' << trace.relation;
+                for (const auto &loc : trace.locations)
+                    index << ' ' << std::quoted(loc.file) << ' ' << loc.line << ' ' << loc.column;
+                index << '\n';
+            }
+            index.close();
+            if (!index) throw VulException("Failed to write signal index " + path.string());
+        }
         if (!release && !rtlzz_debug_codelines.empty()) {
             writeLinesToFile(rtlzz_debug_codelines, (out_path / (sv_path + ".dbg")).string());
         }

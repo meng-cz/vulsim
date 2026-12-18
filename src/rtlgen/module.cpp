@@ -112,7 +112,8 @@ RTLGenResult genModuleRTL(
     const VulStaticBundleLib &bundlelib,
     const vector<string> &global_helper_codes,
     bool release,
-    const string &project_dir
+    const string &project_dir,
+    const VulDebugLocs &global_helper_debug
 ) {
     VulStaticConfigLib local_configlib = configlib;
     for (const auto &entry : module.local_parameters) {
@@ -137,7 +138,7 @@ RTLGenResult genModuleRTL(
         }
     }
 
-    RTLGenContext ctx(module, local_configlib, local_bundlelib, global_helper_codes, release);
+    RTLGenContext ctx(module, local_configlib, local_bundlelib, global_helper_codes, global_helper_debug, release);
 
     _procConstAndBundle(ctx);
     _procWires(ctx);
@@ -157,6 +158,8 @@ RTLGenResult genModuleRTL(
     _procRegisters(ctx);
 
     RTLGenResult result;
+    for (auto &[name, locs] : ctx.connection_locations)
+        result.signal_traces[name].locations = std::move(locs);
     result.has_logic_submodule = !ctx.hls_arguments.empty();
     for (const auto &connection : ctx.rtl_logicports) {
         const size_t open = connection.find('(');
@@ -207,10 +210,12 @@ RTLGenResult genModuleRTL(
             hls.push_back("\n");
         }
 
-        for (const auto &argument : ctx.hls_arguments) {
-            const HLSGlobalPortDecl port = globalizeHLSArgument(argument);
-            hls.push_back("#pragma " + port.direction + " " + port.name + "\n");
-            hls.push_back(port.declaration + "\n");
+        vulDebugNormalize(ctx.hls_arguments, ctx.hls_arguments_debug);
+        for (size_t i = 0; i < ctx.hls_arguments.size(); ++i) {
+            const auto port = globalizeHLSArgument(ctx.hls_arguments[i]);
+            const auto &loc = ctx.hls_arguments_debug[i];
+            vulDebugAppendLine(hls, hls_debug, "#pragma " + port.direction + " " + port.name + "\n", loc);
+            vulDebugAppendLine(hls, hls_debug, port.declaration + "\n", loc);
         }
         hls.push_back("\n");
 
@@ -241,7 +246,7 @@ RTLGenResult genModuleRTL(
         append_lines(hls, hls_debug, ctx.hls_final, ctx.hls_final_debug);
         hls.push_back("}\n");
         hls.push_back("\n");
-        vulDebugNormalize(result.logic_hls_codes, result.logic_hls_debug);
+        vulDebugSplitLines(result.logic_hls_codes, result.logic_hls_debug);
     }
 
     for (const auto &pipe : module.pipelines) {
@@ -264,8 +269,12 @@ RTLGenResult genModuleRTL(
         string signature = "void " + compute + "(";
         string arguments;
         vector<string> body, pack;
+        VulDebugLocs body_debug, pack_debug;
         const bool check_order = !release && pipe.requests.size() > 1;
-        if (transactional) emitPipelineRequests(ctx, pipe, unit, body, check_order);
+        if (transactional) {
+            emitPipelineRequests(ctx, pipe, unit, body, check_order);
+            body_debug.resize(body.size(), pipe.declaration_loc);
+        }
         for (const auto &name : pipe.endpoints) {
             const auto it = std::find_if(module.registers.begin(), module.registers.end(), [&](const auto &r) { return r.name == name; });
             const auto &reg = *it;
@@ -283,8 +292,8 @@ RTLGenResult genModuleRTL(
             const bool valid = reg.role == VulRegisterRole::InputValid || reg.role == VulRegisterRole::OutputValid;
             if (valid) port_type = "bool";
             const string port = "__vul_port_" + name;
-            source.push_back("#pragma " + string(input ? "input_port " : "output_port ") + port + "\n");
-            source.push_back(port_type + " " + port + ";\n");
+            vulDebugAppendLine(source, unit.debug, "#pragma " + string(input ? "input_port " : "output_port ") + port + "\n", reg.declaration_loc);
+            vulDebugAppendLine(source, unit.debug, port_type + " " + port + ";\n", reg.declaration_loc);
             if (input) {
                 unit.reset_source.push_back("#pragma output_port " + port + "\n" + port_type + " " + port + ";\n");
                 reset_body.push_back("{\n" + type + " " + name + "{};\n");
@@ -327,9 +336,11 @@ RTLGenResult genModuleRTL(
             if (!arguments.empty()) { arguments += ", "; signature += ", "; }
             signature += (input ? "const " : "") + type + " &" + name;
             arguments += value;
+            body_debug.resize(body.size(), reg.declaration_loc);
+            pack_debug.resize(pack.size(), reg.declaration_loc);
         }
         if (transactional) {
-            auto lowered = apiinline::inlinePipelineRequests(module, local_bundlelib, pipe, check_order, source);
+            auto lowered = apiinline::inlinePipelineRequests(module, local_bundlelib, pipe, check_order, source, unit.debug);
             source.push_back(signature + ") {\n");
             if (check_order) source.push_back("uint32_t __vul_pipeline_previous = 0;\n");
             vulDebugAppendLines(source, unit.debug, lowered.lines, lowered.debug);
@@ -339,9 +350,9 @@ RTLGenResult genModuleRTL(
         }
         source.push_back("}\n");
         source.push_back("void " + unit.top_function + "() {\n");
-        source.insert(source.end(), body.begin(), body.end());
+        vulDebugAppendLines(source, unit.debug, body, body_debug);
         source.push_back(compute + "(" + arguments + ");\n");
-        source.insert(source.end(), pack.begin(), pack.end());
+        vulDebugAppendLines(source, unit.debug, pack, pack_debug);
         source.push_back("}\n");
         unit.reset_source.push_back("void " + unit.reset_top + "() {\n");
         unit.reset_source.insert(unit.reset_source.end(), reset_body.begin(), reset_body.end());
@@ -350,7 +361,9 @@ RTLGenResult genModuleRTL(
         unit.bindings.emplace_back("__vul_pipeline_rstn", "rstn");
         unit.bindings.emplace_back("__vul_pipeline_clk", "clk");
         for (auto &line : source) if (line.empty() || line.back() != '\n') line.push_back('\n');
-        vulDebugNormalize(source, unit.debug);
+        vulDebugSplitLines(source, unit.debug);
+        for (auto &loc : unit.debug)
+            if (!loc.valid()) loc = pipe.declaration_loc;
         result.pipelines.push_back(std::move(unit));
     }
 
@@ -365,27 +378,28 @@ RTLGenResult genModuleRTL(
     rtl.push_back("\n");
     rtl.push_back("module " + module_name + "(\n");
     for (size_t i = 0; i < ports.size(); ++i) {
-        rtl.push_back("  " + ports[i] + (i + 1 == ports.size() ? "" : ",") + "\n");
+        const auto loc = i >= 2 && i - 2 < ctx.rtl_ports_debug.size() ? ctx.rtl_ports_debug[i - 2] : VulDebugLoc{};
+        vulDebugAppendLine(rtl, result.rtl_skeleten_debug, "  " + ports[i] + (i + 1 == ports.size() ? "" : ",") + "\n", loc);
     }
     rtl.push_back(");\n");
     rtl.push_back("\n");
 
-    rtl.insert(rtl.end(), ctx.rtl_decl.begin(), ctx.rtl_decl.end());
+    vulDebugAppendLines(rtl, result.rtl_skeleten_debug, ctx.rtl_decl, ctx.rtl_decl_debug);
     if (!ctx.rtl_decl.empty()) {
         rtl.push_back("\n");
     }
-    rtl.insert(rtl.end(), ctx.rtl_logic.begin(), ctx.rtl_logic.end());
+    vulDebugAppendLines(rtl, result.rtl_skeleten_debug, ctx.rtl_logic, ctx.rtl_logic_debug);
     if (!ctx.rtl_logic.empty()) {
         rtl.push_back("\n");
     }
 
-    rtl.insert(rtl.end(), ctx.rtl_inst.begin(), ctx.rtl_inst.end());
+    vulDebugAppendLines(rtl, result.rtl_skeleten_debug, ctx.rtl_inst, ctx.rtl_inst_debug);
     if (!ctx.rtl_inst.empty()) {
         rtl.push_back("\n");
     }
     rtl.push_back("endmodule\n");
     rtl.push_back("\n");
-    vulDebugNormalize(result.rtl_skeleten_codes, result.rtl_skeleten_debug);
+    vulDebugSplitLines(result.rtl_skeleten_codes, result.rtl_skeleten_debug);
 
     result.resource_files = std::move(ctx.resource_files);
     if (result.has_logic_submodule) {
@@ -393,7 +407,7 @@ RTLGenResult genModuleRTL(
         result.logic_hls_codes = std::move(inlined.lines);
         result.logic_hls_debug = std::move(inlined.debug);
         replaceHLSResetInitAnchor(result.logic_hls_codes, result.logic_hls_debug, ctx.hls_reset_init, ctx.hls_reset_init_debug);
-        vulDebugNormalize(result.logic_hls_codes, result.logic_hls_debug);
+        vulDebugSplitLines(result.logic_hls_codes, result.logic_hls_debug);
     }
     result.logic_hls_debug_lines = vulDebugBuildGeneratedMap(result.logic_hls_debug);
     result.rtl_skeleten_debug_lines = vulDebugBuildGeneratedMap(result.rtl_skeleten_debug);

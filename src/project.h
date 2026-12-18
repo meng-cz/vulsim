@@ -30,6 +30,7 @@ struct VulStaticProject {
     VulStaticConfigLib          global_configlib;
     VulStaticBundleLib          global_bundlelib;
     vector<string>              global_helper_codes;
+    VulDebugLocs                global_helper_debug;
     std::unordered_map<string, string> global_names;
 
     vulcomponent::Extractions   component_extractions;

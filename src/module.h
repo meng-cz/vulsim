@@ -81,6 +81,7 @@ struct VulReqServConnection {
 
     int64_t req_port_index = -1;
     int64_t serv_port_index = -1;
+    VulDebugLoc source_loc;
 
     inline string toString() const {
         string req_side = "'" + req_instance + "'.'" + req_name + "'";
@@ -363,11 +364,13 @@ struct VulTempModule {
     vector<VulTempInstance> instances;
     vector<VulTempTickBlock> tick_blocks;
     vector<VulTempTickBlockDebug> tick_blocks_debug;
+    VulDebugLocs tick_locations;
     vector<VulReqServConnection>  req_connections;
     vector<VulTempChildServiceUse> child_service_uses;
     vector<VulTempChildQueryUse> child_query_uses;
     vector<string> helper_codes;
     VulDebugLocs helper_codes_debug;
+    unordered_map<string, VulDebugLoc> declaration_locs;
 };
 
 using VulTempModuleCache = std::unordered_map<string, VulTempModule>; // map from module name to its parsed temp module
@@ -392,6 +395,7 @@ struct VulTickBlock {
     vector<string> codelines;
     VulDebugLocs codelines_debug;
     vector<ReqServName> external_requests; // synthetic TestMain sources, in declaration order
+    VulDebugLoc declaration_loc;
 };
 
 struct VulStaticInstanceDecl {
@@ -611,6 +615,11 @@ struct VulStaticModuleInstance {
     std::map<string, vector<ConfigRealValue>> child_service_shapes;
     bool child_service_ports_materialized = false;
 
+    VulDebugLoc declaration(const string &name) const {
+        auto it = declaration_locs.find(name);
+        return it == declaration_locs.end() ? VulDebugLoc{} : it->second;
+    }
+
     inline vector<string> normalizedInstancePath() const {
         vector<const VulStaticModuleInstance *> chain;
         const VulStaticModuleInstance *cur = this;
@@ -741,6 +750,7 @@ struct VulStaticModuleInstance {
     vector<VulTickBlock> tick_blocks;
     vector<string> helper_codes;
     VulDebugLocs helper_codes_debug;
+    unordered_map<string, VulDebugLoc> declaration_locs;
 
     unordered_map<InstanceName, VulStaticInstanceDecl> instances;
 

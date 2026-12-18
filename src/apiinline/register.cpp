@@ -316,21 +316,16 @@ InlineCode inlineRegisterAPIs(
         if (tokens[i + 2].spelling == "resetnext") found->second.uses_reset = true;
     }
     vector<Replacement> repls;
-    string helper_defs;
+    const size_t logic_func_pos = findLogicSubmoduleFunctionStart(code);
     for (const auto &entry : registers) {
+        string helper_defs;
         if (!pipelineInput(entry.second.reg->role)) helper_defs += readRegisterHelper(entry.second);
         if (!pipelineOutput(entry.second.reg->role)) helper_defs += registerWriteHelper(entry.second);
         if (entry.second.reg->role == VulRegisterRole::Ordinary) helper_defs += registerControlHelpers(entry.second);
         helper_defs += "\n";
-    }
-    size_t logic_func_pos = findLogicSubmoduleFunctionStart(code);
-    size_t helper_pos = findLogicSubmoduleFunctionStart(code);
-    if (helper_pos != string::npos && !helper_defs.empty()) {
-        repls.push_back(Replacement{
-            static_cast<uint32_t>(helper_pos),
-            static_cast<uint32_t>(helper_pos),
-            helper_defs
-        });
+        if (logic_func_pos != string::npos)
+            repls.push_back({uint32_t(logic_func_pos), uint32_t(logic_func_pos),
+                             std::move(helper_defs), module.declaration(entry.first)});
     }
     for (int i = 0; i < static_cast<int>(tokens.size()); ++i) {
         if (logic_func_pos != string::npos && tokens[i].start < logic_func_pos) {

@@ -29,6 +29,7 @@ void _procQueues(RTLGenContext &ctx) {
     };
 
     for (const auto &que : ctx.module.queues) {
+        EmissionScope origin(ctx, ctx.declaration(que.name));
 
         VulErrorContextGuard que_guard("processing queue " + que.name);
 

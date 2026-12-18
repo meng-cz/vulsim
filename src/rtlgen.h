@@ -50,7 +50,14 @@ struct PipelineRTLUnit {
     vector<pair<string, string>> bindings;
 };
 
+struct SignalTrace {
+    uint32_t rtl_line = 0;
+    string relation = "source";
+    VulDebugLocs locations;
+};
+
 struct RTLGenResult {
+    std::map<string, SignalTrace> signal_traces;
     vector<PipelineRTLUnit> pipelines;
     bool has_logic_submodule = true;
     vector<string> logic_hls_codes;
@@ -80,7 +87,8 @@ RTLGenResult genModuleRTL(
     const VulStaticBundleLib &bundlelib,
     const vector<string> &global_helper_codes,
     bool release = false,
-    const string &project_dir = "."
+    const string &project_dir = ".",
+    const VulDebugLocs &global_helper_debug = {}
 );
 
 LogicRTLResult appendLogicRTL(

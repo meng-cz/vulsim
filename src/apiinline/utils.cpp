@@ -362,69 +362,41 @@ InlineCode applyReplacementsWithDebug(
         return {};
     };
 
-    std::sort(repls.begin(), repls.end(), [](const Replacement &a, const Replacement &b) {
+    // Multiple helpers can be inserted at the same offset. Preserve their
+    // declaration order and store one origin per line, not per character.
+    std::stable_sort(repls.begin(), repls.end(), [](const Replacement &a, const Replacement &b) {
         return a.start < b.start;
     });
-
-    string out_text;
-    vector<VulDebugLoc> char_debug;
-    out_text.reserve(code.size());
-    char_debug.reserve(code.size());
-
-    auto append_text = [&](const string &text, const VulDebugLoc &loc) {
-        out_text += text;
-        char_debug.insert(char_debug.end(), text.size(), loc);
-    };
-
-    uint32_t cursor = 0;
-    for (const auto &repl : repls) {
-        if (repl.start > cursor) {
-            uint32_t p = cursor;
-            while (p < repl.start) {
-                VulDebugLoc loc = loc_for_offset(p);
-                uint32_t line_end = p;
-                while (line_end < repl.start && line_end < code.size() && code[line_end] != '\n') {
-                    ++line_end;
-                }
-                if (line_end < repl.start && line_end < code.size() && code[line_end] == '\n') {
-                    ++line_end;
-                }
-                append_text(code.substr(p, line_end - p), loc);
-                p = line_end;
+    InlineCode out;
+    auto append = [&](std::string_view text, const VulDebugLoc &loc) {
+        while (!text.empty()) {
+            if (out.lines.empty() || out.lines.back().ends_with('\n')) {
+                out.lines.emplace_back();
+                out.debug.push_back(loc);
+            } else if (!out.debug.back().valid()) {
+                out.debug.back() = loc;
             }
+            auto end = text.find('\n');
+            const auto size = end == string::npos ? text.size() : end + 1;
+            out.lines.back().append(text.substr(0, size));
+            text.remove_prefix(size);
         }
-        append_text(repl.text, loc_for_offset(repl.start));
+    };
+    uint32_t cursor = 0;
+    auto copy_until = [&](size_t end) {
+        while (cursor < end) {
+            auto next = code.find('\n', cursor);
+            auto stop = next == string::npos ? end : std::min(end, next + 1);
+            append(std::string_view(code).substr(cursor, stop - cursor), loc_for_offset(cursor));
+            cursor = stop;
+        }
+    };
+    for (const auto &repl : repls) {
+        copy_until(repl.start);
+        append(repl.text, repl.origin.valid() ? repl.origin : loc_for_offset(repl.start));
         cursor = repl.end;
     }
-    if (cursor < code.size()) {
-        uint32_t p = cursor;
-        while (p < code.size()) {
-            VulDebugLoc loc = loc_for_offset(p);
-            uint32_t line_end = p;
-            while (line_end < code.size() && code[line_end] != '\n') {
-                ++line_end;
-            }
-            if (line_end < code.size() && code[line_end] == '\n') {
-                ++line_end;
-            }
-            append_text(code.substr(p, line_end - p), loc);
-            p = line_end;
-        }
-    }
-
-    InlineCode out;
-    size_t begin = 0;
-    while (begin < out_text.size()) {
-        size_t end = out_text.find('\n', begin);
-        if (end == string::npos) {
-            out.lines.push_back(out_text.substr(begin));
-            out.debug.push_back(begin < char_debug.size() ? char_debug[begin] : VulDebugLoc{});
-            break;
-        }
-        out.lines.push_back(out_text.substr(begin, end - begin + 1));
-        out.debug.push_back(begin < char_debug.size() ? char_debug[begin] : VulDebugLoc{});
-        begin = end + 1;
-    }
+    copy_until(code.size());
     return out;
 }
 

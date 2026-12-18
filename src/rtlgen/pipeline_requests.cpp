@@ -22,6 +22,7 @@ namespace rtlgen::detail {
 void emitPipelineRequests(RTLGenContext &ctx, const VulStaticPipeline &pipe,
                           PipelineRTLUnit &unit, vector<string> &body, bool check_order) {
     const string active = "__vul_pipeline_active_" + pipe.name;
+    EmissionScope origin(ctx, pipe.declaration_loc);
     const string last = std::to_string(pipe.latency - 1);
     string valid = "1'b1";
     for (const auto &name : pipe.endpoints) {
@@ -55,6 +56,7 @@ void emitPipelineRequests(RTLGenContext &ctx, const VulStaticPipeline &pipe,
     }
 
     for (const auto &[name, stage] : pipe.requests) {
+        EmissionScope request(ctx, ctx.declaration(name));
         const auto &req = ctx.module.requests.at(name);
         const string count = std::to_string(req.array_size);
         const string raw = "__vul_pipeline_call_" + name;
@@ -64,6 +66,8 @@ void emitPipelineRequests(RTLGenContext &ctx, const VulStaticPipeline &pipe,
             if (req.is_arrayed) type = "std::array<" + type + ", " + count + ">";
             unit.source.push_back(string("#pragma ") + (input ? "input_port " : "output_port ") + signal + "\n");
             unit.source.push_back(type + " " + signal + ";\n");
+            unit.debug.resize(unit.source.size() - 2, pipe.declaration_loc);
+            unit.debug.resize(unit.source.size(), ctx.declaration(name));
             unit.bindings.emplace_back(signal, signal == vld ? raw : signal);
             unit.port_stages.emplace(signal, stage - 1);
             if (!input) {

@@ -136,7 +136,7 @@ RTLzzLogicRTLResult generateLogicRTLWithRTLzz(
     options.rtl_port_bindings = port_bindings;
     options.unroll_limit = config.unroll_limit;
     options.clang_args.push_back("-std=c++20");
-    options.rtl_debug = config.release ? rtlzz::RtlDebugMode::None : rtlzz::RtlDebugMode::Text;
+    options.rtl_debug = (config.release || pipeline.reset_probe) ? rtlzz::RtlDebugMode::None : rtlzz::RtlDebugMode::TextAndStructured;
     const std::string module_name = displayModuleName(top_function);
     std::unique_ptr<ProgressLine> progress_line;
     if (config.progress_callback) {
@@ -175,6 +175,35 @@ RTLzzLogicRTLResult generateLogicRTLWithRTLzz(
     out.ok = true;
     out.rtl_text = output.str();
     out.debug_codelines = std::move(result.debug_codelines);
+    const auto input_path = std::filesystem::absolute(source_path).lexically_normal();
+    std::map<std::string, std::string> bindings(port_bindings.begin(), port_bindings.end());
+    for (const auto &signal : result.debug_signals) {
+        std::vector<uint32_t> lines;
+        auto add = [&](const rtlzz::SourceLoc &loc) {
+            if (loc.line <= 0 || loc.file.empty()) return;
+            if (loc.file != input_path && std::filesystem::absolute(loc.file).lexically_normal() != input_path) return;
+            lines.push_back(loc.line);
+        };
+        for (const auto &loc : signal.origin_locs) add(loc);
+        for (const auto &loc : signal.primary_locs) add(loc);
+        if (signal.decl_loc) add(*signal.decl_loc);
+        for (const auto &loc : signal.related_locs) add(loc);
+        auto record = [&](const std::string &name) {
+            auto &dest = out.signal_lines[name];
+            dest.insert(dest.end(), lines.begin(), lines.end());
+        };
+        if (signal.rtl_line > 0) record(signal.signal_name);
+        for (const auto &alias : signal.rtl_aliases) record(alias);
+        if (!signal.rtl_port_name.empty()) {
+            record(signal.rtl_port_name);
+            if (config.use_circt && signal.port_element_index >= 0)
+                record(signal.rtl_port_name + "_" + std::to_string(signal.port_element_index));
+            if (auto it = bindings.find(signal.port_name); it != bindings.end()) {
+                auto &dest = out.binding_lines[it->second];
+                dest.insert(dest.end(), lines.begin(), lines.end());
+            }
+        }
+    }
     if (pipeline.timing && !config.release && result.pipeline_report) {
         const auto& timing = *pipeline.timing;
         out.debug_codelines.push_back("pipeline delay_model=" + timing.source.string() +

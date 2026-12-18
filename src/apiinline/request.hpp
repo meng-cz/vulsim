@@ -24,7 +24,7 @@ bool parseRequestCall(const string &code, const vector<TokenInfo> &tokens, int n
                       string &idx_expr, int &open_idx, int &close_idx);
 
 InlineCode inlinePipelineRequests(const VulStaticModuleInstance &module, const VulStaticBundleLib &bundlelib,
-                                  const VulStaticPipeline &pipe, bool check_order, vector<string> &helpers);
+                                  const VulStaticPipeline &pipe, bool check_order, vector<string> &helpers, VulDebugLocs &debug);
 
 vector<string> inlineRequestAPIs(
     const VulStaticModuleInstance &module,

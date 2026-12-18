@@ -30,7 +30,6 @@ InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const Vul
     const auto start = findLogicSubmoduleFunctionStart(source);
     if (start == string::npos) return code;
     const auto tokens = tokenizeWithLibclang(source);
-    string helpers;
     vector<Replacement> edits;
     auto rewrite = [&](const string &name, const string &prefix) {
         for (size_t i = 0; i + 3 < tokens.size(); ++i) {
@@ -47,25 +46,24 @@ InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const Vul
     };
     for (const auto &q : module.priority_queues) {
         const string prefix = "__vul_pq_" + q.name + "_";
-        helpers += priorityQueueHelpers(q, lib, prefix);
+        edits.push_back({uint32_t(start), uint32_t(start), priorityQueueHelpers(q, lib, prefix), module.declaration(q.name)});
         rewrite(q.name, prefix);
     }
     for (const auto &pool : module.id_pools) {
         const string prefix = "__vul_pool_" + pool.name + "_";
-        helpers += idPoolHelpers(pool, prefix);
+        edits.push_back({uint32_t(start), uint32_t(start), idPoolHelpers(pool, prefix), module.declaration(pool.name)});
         rewrite(pool.name, prefix);
     }
     for (const auto &m : module.maps) {
         const string prefix = "__vul_map_" + m.name + "_";
-        helpers += mapHelpers(m, lib, prefix);
+        edits.push_back({uint32_t(start), uint32_t(start), mapHelpers(m, lib, prefix), module.declaration(m.name)});
         rewrite(m.name, prefix);
     }
     for (const auto &l : module.linked_lists) {
         const string prefix = "__vul_list_" + l.name + "_";
-        helpers += linkedListHelpers(l, lib, prefix);
+        edits.push_back({uint32_t(start), uint32_t(start), linkedListHelpers(l, lib, prefix), module.declaration(l.name)});
         rewrite(l.name, prefix);
     }
-    edits.push_back({uint32_t(start), uint32_t(start), helpers});
     return applyReplacementsWithDebug(code.lines, code.debug, std::move(edits));
 }
 

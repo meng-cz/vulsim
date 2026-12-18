@@ -84,5 +84,6 @@ void instantiateModule(
     // helper codes
     instance.helper_codes = temp.helper_codes;
     instance.helper_codes_debug = temp.helper_codes_debug;
+    instance.declaration_locs = temp.declaration_locs;
     vulmodule::detail::analyzePipelines(instance);
 }

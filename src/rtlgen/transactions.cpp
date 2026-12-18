@@ -25,6 +25,7 @@ void _procRequests(RTLGenContext &ctx) {
 
     for (const auto &req_entry : ctx.module.requests) {
         const string &req_name = req_entry.first;
+        EmissionScope origin(ctx, ctx.declaration(req_name));
         const VulStaticReqServ &req = req_entry.second;
 
         VulErrorContextGuard req_guard("processing request " + req_name);
@@ -135,6 +136,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         vector<ArgPort> arg_ports;
         vector<ArgPort> ret_ports;
         bool is_tick = false;
+        VulDebugLoc loc;
     };
 
     auto condFuncName = [](const string &serv_name) {
@@ -172,6 +174,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
 
     for (const auto &entry : ctx.module.services) {
         const string &serv_name = entry.first;
+        EmissionScope origin(ctx, ctx.declaration(serv_name));
         const VulStaticReqServ &serv = entry.second;
 
         VulErrorContextGuard serv_guard("processing service " + serv_name);
@@ -281,6 +284,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         // cache service info for tick generation
         ServiceCache cache;
         cache.name = serv_name;
+        cache.loc = ctx.declaration(serv_name);
         cache.rettype = rettype;
         cache.argtypes = argtypes;
         cache.argnames = argnames;
@@ -296,6 +300,8 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
     // ticks
     uint32_t tick_count = 0;
     for (const auto &tb : ctx.module.tick_blocks) {
+        const auto &loc = tb.declaration_loc;
+        EmissionScope origin(ctx, loc);
         string name = "tick" + std::to_string(tick_count++) + "__";
         ctx.hls_blocks.push_back("auto " + name + " = [&]() {\n");
         vulDebugAppendLines(ctx.hls_blocks, ctx.hls_blocks_debug, tb.codelines, tb.codelines_debug);
@@ -310,6 +316,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         cache.arglists = "";
         cache.has_rdy = false;
         cache.is_tick = true;
+        cache.loc = loc;
         service_cache[0].push_back(cache);
     }
     // generate cycle logic
@@ -318,6 +325,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         int32_t key = it->first;
         const std::vector<ServiceCache>& vec = it->second;
         for (const ServiceCache& cache : vec) {
+            EmissionScope origin(ctx, cache.loc);
             if (cache.has_rdy) {
                 if (cache.is_arrayed) {
                     for (uint32_t idx = 0; idx < cache.array_size; ++idx) {
@@ -416,6 +424,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
 void _procQueries(RTLGenContext &ctx) {
     for (const auto &entry : ctx.module.queries) {
         const string &query_name = entry.first;
+        EmissionScope origin(ctx, ctx.declaration(query_name));
         const auto &query = entry.second;
         if (!ctx.emitsQuery(query)) continue;
 

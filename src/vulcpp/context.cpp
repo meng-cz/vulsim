@@ -105,6 +105,7 @@ void VCPPModuleContext::declareName(
         }
     }
     local_names[declared_name] = kind;
+    temp.declaration_locs[declared_name] = toDebugLoc(entry.pos);
 }
 
 void VCPPModuleContext::declareServiceName(const string &raw_name, bool is_declaration,

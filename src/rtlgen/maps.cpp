@@ -4,6 +4,7 @@ namespace rtlgen::detail {
 
 void _procMaps(RTLGenContext &ctx) {
     for (const auto &m : ctx.module.maps) {
+        EmissionScope origin(ctx, ctx.declaration(m.name));
         const string prefix = m.name + "__map_";
         const string reads = std::to_string(m.read_ports);
         const string writes = std::to_string(m.write_ports);

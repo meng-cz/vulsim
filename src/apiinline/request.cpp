@@ -282,7 +282,7 @@ string requestCallExpr(const RequestInfo &info, const string &idx_expr, const ve
 // The front end already resolved call boundaries, coordinates and source
 // order. Only replace those calls, never tokens in generated helpers.
 InlineCode inlinePipelineRequests(const VulStaticModuleInstance &module, const VulStaticBundleLib &bundlelib,
-                                  const VulStaticPipeline &pipe, bool check_order, vector<string> &helpers) {
+                                  const VulStaticPipeline &pipe, bool check_order, vector<string> &helpers, VulDebugLocs &debug) {
     map<string, RequestInfo> descriptions;
     vector<Replacement> replacements;
     for (const auto &call : pipe.calls) {
@@ -291,6 +291,7 @@ InlineCode inlinePipelineRequests(const VulStaticModuleInstance &module, const V
             it->second = describeRequest(module.requests.at(call.name), bundlelib);
             auto def = requestHelperDef(it->second, check_order ? pipe.requests.at(call.name) : 0);
             for (auto &line : splitLinesKeepEnds(def)) helpers.push_back(std::move(line));
+            debug.resize(helpers.size(), call.location);
         }
         // Keep argument expressions intact. They can contain their own requests.
         auto prefix = requestCallPrefix(it->second, call.coordinates);
@@ -332,7 +333,6 @@ InlineCode inlineRequestAPIs(
             repls.push_back({tokens[i].start, tokens[close].end, target});
         }
     }
-    string helper_defs;
     const size_t logic_func_pos = findLogicSubmoduleFunctionStart(code);
     for (const auto &[name, info] : requests) {
         bool used = false;
@@ -348,20 +348,9 @@ InlineCode inlineRequestAPIs(
                 break;
             }
         }
-        if (used) {
-            helper_defs += requestHelperDef(info);
-            helper_defs += "\n";
-        }
-    }
-    if (!helper_defs.empty()) {
-        size_t helper_pos = findLogicSubmoduleFunctionStart(code);
-        if (helper_pos != string::npos) {
-            repls.push_back(Replacement{
-                static_cast<uint32_t>(helper_pos),
-                static_cast<uint32_t>(helper_pos),
-                helper_defs
-            });
-        }
+        if (used && logic_func_pos != string::npos)
+            repls.push_back({uint32_t(logic_func_pos), uint32_t(logic_func_pos),
+                             requestHelperDef(info) + "\n", module.declaration(name)});
     }
     for (int i = 0; i < static_cast<int>(tokens.size()); ++i) {
         auto it = requests.find(tokens[i].spelling);

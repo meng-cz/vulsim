@@ -216,6 +216,8 @@ void importGlobalHeaderModule(
         header_module.helper_codes.begin(),
         header_module.helper_codes.end()
     );
+    project.global_helper_debug.insert(project.global_helper_debug.end(),
+        header_module.helper_codes_debug.begin(), header_module.helper_codes_debug.end());
 }
 
 static bool parseProjectHeaders(
@@ -358,6 +360,8 @@ VulStaticProject parseVcppStaticProjectImpl(
         for (const auto &bundle : header_scope.global_bundlelib) project.global_bundlelib.push_back(bundle);
         project.global_helper_codes.insert(project.global_helper_codes.end(),
             header_scope.global_helper_codes.begin(), header_scope.global_helper_codes.end());
+        project.global_helper_debug.insert(project.global_helper_debug.end(),
+            header_scope.global_helper_debug.begin(), header_scope.global_helper_debug.end());
     }
 
     path proj_dir;

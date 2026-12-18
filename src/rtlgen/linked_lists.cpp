@@ -4,6 +4,7 @@ namespace rtlgen::detail {
 
 void _procLinkedLists(RTLGenContext &ctx) {
     for (const auto &list : ctx.module.linked_lists) {
+        EmissionScope origin(ctx, ctx.declaration(list.name));
         const string prefix = list.name + "__list_";
         string inst = "VulLinkedList #(\n  .Depth(" + std::to_string(list.depth) +
             "), .Width(" + std::to_string(list.width) +

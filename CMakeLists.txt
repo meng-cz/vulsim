@@ -133,6 +133,10 @@ file(GLOB TOOL_SOURCES tools/*.cpp)
 foreach(tool ${TOOL_SOURCES})
     get_filename_component(tool_name ${tool} NAME_WE)
 
+    if (tool_name STREQUAL "vul-signal-tracer")
+        add_executable(${tool_name} ${tool})
+        continue()
+    endif()
     add_executable(${tool_name} ${tool}  $<TARGET_OBJECTS:vulcore>)
     if (tool_name STREQUAL "vulrtlgen")
         target_sources(${tool_name} PRIVATE
@@ -210,6 +214,9 @@ add_custom_target(copy_install_dir ALL
             "$<TARGET_FILE:vulrtlgen>"
             "${CMAKE_CURRENT_BINARY_DIR}/install/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:vul-signal-tracer>"
+            "${CMAKE_CURRENT_BINARY_DIR}/install/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:vul-comp-creater>"
             "${CMAKE_CURRENT_BINARY_DIR}/install/"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -224,6 +231,6 @@ add_custom_target(copy_install_dir ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_BINARY_DIR}/userguide"
             "${CMAKE_CURRENT_BINARY_DIR}/install/userguide"
-    DEPENDS vulsimgen vulrtlgen vul-comp-creater copy_project_dirs
+    DEPENDS vulsimgen vulrtlgen vul-signal-tracer vul-comp-creater copy_project_dirs
     COMMENT "Copying build artifacts into install directory"
 )

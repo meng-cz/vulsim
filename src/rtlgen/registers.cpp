@@ -67,6 +67,7 @@ vector<string> substituteConfigConstants(
 void _procRegisters(RTLGenContext &ctx) {
 
     for (const auto &reg : ctx.module.registers) {
+        EmissionScope origin(ctx, ctx.declaration(reg.name));
         VulErrorContextGuard reg_guard("processing register " + reg.name);
         const auto usage_it = ctx.register_api_usage.find(reg.name);
         const bool uses_hold = usage_it != ctx.register_api_usage.end() && usage_it->second.hold;
