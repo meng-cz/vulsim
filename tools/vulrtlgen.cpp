@@ -391,7 +391,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
     bool force = parser.get<bool>("--force");
     const unsigned processes = positiveCount(parser.get<std::string>("-j"), "-j");
     const auto config_dir = configDirectory(parser, argv[0], out_dir);
-    const auto timing = loadPipelineConfig(config_dir / "pipeline-delays.xml");
+    const auto timing = loadPipelineConfig(config_dir / "pipeline-delays.json");
 
     if (top_file.empty() && main_file.empty()) {
         std::cerr << "Error: Specify -t/--top, -m/--main, or a TestMain with TOP(...)." << std::endl;

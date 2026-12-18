@@ -126,7 +126,6 @@ add_subdirectory(rtlzz EXCLUDE_FROM_ALL)
 set(CURSES_NEED_NCURSES TRUE)
 set(CURSES_NEED_WIDE TRUE)
 find_package(Curses REQUIRED)
-find_package(LibXml2 REQUIRED)
 
 file(GLOB TOOL_SOURCES tools/*.cpp)
 
@@ -144,8 +143,8 @@ foreach(tool ${TOOL_SOURCES})
             src/pipeline_config.cpp
             src/rtlgen_rtlzz.cpp
         )
-        target_include_directories(${tool_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rtlzz/src)
-        target_link_libraries(${tool_name} predicate-expand-objects LibXml2::LibXml2)
+        target_include_directories(${tool_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rtlzz/src third_party)
+        target_link_libraries(${tool_name} predicate-expand-objects)
     endif()
     if (tool_name STREQUAL "vul-comp-creater")
         target_include_directories(${tool_name} PRIVATE ${CURSES_INCLUDE_DIRS})
@@ -205,7 +204,7 @@ add_custom_target(copy_install_dir ALL
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/install"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/install"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_BINARY_DIR}/config"
+            "${CMAKE_CURRENT_SOURCE_DIR}/config"
             "${CMAKE_CURRENT_BINARY_DIR}/install/config"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:vulsimgen>"

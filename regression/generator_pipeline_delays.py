@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Exercise deployed profiles, both CLI spellings, diagnostics and the actual scheduled RTL."""
 from pathlib import Path
+import json
 import math
 import os
 import re
 import shutil
 import subprocess
 import tempfile
-import xml.etree.ElementTree as xml
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-PROFILE = "pipeline-delays.xml"
+PROFILE = "pipeline-delays.json"
 FULL = os.environ.get("VUL_REGRESSION_LEVEL") == "full"
 CIRCT = os.environ.get("VUL_REGRESSION_CIRCT", "1") != "0"
 
@@ -32,8 +32,9 @@ def report():
     return (out/"sim/top.sv.dbg").read_text()
 
 
-def profile(body, ratio="0.05"):
-    path.write_text(f'<pipeline-delays version="1" timing_relaxation_ratio="{ratio}">{body}</pipeline-delays>')
+def profile(operations, ratio=0.05):
+    path.write_text(json.dumps({"version": 1, "timing_relaxation_ratio": ratio,
+                                "default": {}, "operations": operations}))
 
 
 with tempfile.TemporaryDirectory(prefix="vul-delays-") as tmp:
@@ -63,23 +64,22 @@ with tempfile.TemporaryDirectory(prefix="vul-delays-") as tmp:
         generate(tool, "-d", work/"missing", error="config-dir")
         generate(tool, "--config-dir", directory, output=directory, error="contains the configuration")
     for body, msg in [
-        ('<default/><operation name="Multiply" base="-1"/>', "non-negative"),
-        ('<default per_level="inf"/>', "non-negative"),
-        ('<default per_level="nan"/>', "non-negative"),
-        ('<default per_bit="1ns"/>', "non-negative"),
-        ('<default per_bitt="1"/>', "unknown delay coefficient"),
-        ('<default/><operation name="NoSuchOp"/>', "unknown operation"),
-        ('<default/><operation name="Add"/><operation name="Add"/>', "duplicate operation"),
-        ('<default/><default/>', "duplicate default"),
-        ('<operation name="Add"/>', "missing rule"),
-        ('<default><nested/></default>', "nested content"),
+        ('"default": {}, "operations": {"Multiply": {"base": -1}}', "non-negative"),
+        ('"default": {"per_level": "inf"}', "non-negative"),
+        ('"default": {"per_level": "nan"}', "non-negative"),
+        ('"default": {"per_bit": "1ns"}', "non-negative"),
+        ('"default": {"per_bitt": 1}', "unknown delay coefficient"),
+        ('"default": {}, "operations": {"NoSuchOp": {}}', "unknown operation"),
+        ('"default": {}, "operations": {"Add": {}, "Add": {}}', "duplicate key 'Add'"),
+        ('"default": {}, "default": {}', "duplicate key 'default'"),
+        ('"operations": {"Add": {}}', "missing rule"),
+        ('"default": {"base": {}}', "non-negative"),
     ]:
-        profile(body)
+        path.write_text('{"version": 1, ' + body + '}')
         generate(rtl, "-d", directory, error=msg)
-    profile("<default/>", "-0.1")
+    profile({}, -0.1)
     generate(rtl, "-d", directory, error="timing_relaxation_ratio")
-    for text, msg in [('<pipeline-delays version="2"/>', "version"),
-                      ('<!DOCTYPE a><pipeline-delays version="1"/>', "DOCTYPE"), ("<broken>", PROFILE)]:
+    for text, msg in [('{"version": 2}', "version"), ('[]', "arrays"), ("{broken", PROFILE)]:
         path.write_text(text)
         generate(rtl, "--config-dir", directory, error=msg)
     assert marker.exists()
@@ -90,14 +90,14 @@ with tempfile.TemporaryDirectory(prefix="vul-delays-") as tmp:
         assert "PASS mixed MAC" in run(out/"run.sh")
 
     # The packaged profile explicitly lists every operation, even without the fallback.
-    document = xml.fromstring(source)
-    document.remove(document.find("default"))
-    path.write_bytes(xml.tostring(document))
+    document = json.loads(source)
+    del document["default"]
+    path.write_text(json.dumps(document))
     generate(rtl, "-d", directory)
     assert "mul tiles=" in report()
 
     # Uniform-cost multiply makes each partial product as expensive as the original.
-    profile('<default/><operation name="Multiply" base="9"/>', "0.2")
+    profile({"Multiply": {"base": 9}}, 0.2)
     for flags in [[]] + ([["--circt"]] if CIRCT else []):
         generate(rtl, "--config-dir", directory, "-j", "2", *flags)
         dbg = report()
@@ -109,10 +109,11 @@ with tempfile.TemporaryDirectory(prefix="vul-delays-") as tmp:
 
     # Independently reproduce the original width model. This particular DAG
     # needs unequal carry segments to share a stage with the reduction tree.
-    profile('''<default/>
-        <operation name="Multiply" minimum="1" per_root_product="0.09375"/>
-        <operation name="Add" minimum="0.25" per_bit="0.015625"/>
-        <operation name="AddCarry" minimum="0.25" per_bit="0.015625"/>''')
+    profile({
+        "Multiply": {"minimum": 1, "per_root_product": 0.09375},
+        "Add": {"minimum": 0.25, "per_bit": 0.015625},
+        "AddCarry": {"minimum": 0.25, "per_bit": 0.015625},
+    })
     generate(rtl, "-d", directory)
     dbg = report()
     segments = list(map(int, re.search(r"add segments=([0-9+]+)", dbg)[1].split("+")))
@@ -125,4 +126,4 @@ with tempfile.TemporaryDirectory(prefix="vul-delays-") as tmp:
     assert "mul tiles=" not in report()
     assert math.isclose(float(re.search(r"baseline_delay=([\d.]+)", report())[1]),
                         3*math.sqrt(97*73)/32, abs_tol=1e-6)
-    print("PASS XML delay profiles, packaging, scheduling, simulation and validation")
+    print("PASS JSON delay profiles, packaging, scheduling, simulation and validation")

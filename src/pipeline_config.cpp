@@ -1,48 +1,47 @@
 #include "pipeline_config.hpp"
 
-#include <libxml/parser.h>
-#include <charconv>
+#include <json/json.hpp>
 #include <cmath>
 #include <fstream>
-#include <memory>
+#include <map>
+#include <set>
 #include <stdexcept>
-#include <string_view>
+#include <string>
+#include <vector>
 
 namespace {
+using Json = nlohmann::json;
 using Rule = rtlzz::PipelineDelay;
 using Key = rtlzz::PipelineOperation;
-using Attributes = std::map<std::string, std::string>;
 
-[[noreturn]] void fail(const xmlNode* node, const std::string& reason) {
-    throw std::runtime_error("line " + std::to_string(xmlGetLineNo(node)) + ": " + reason);
+Json parseProfile(const std::string& text) {
+    // The default JSON object parser silently replaces repeated operation names.
+    std::vector<std::set<std::string>> keys;
+    return Json::parse(text, [&](int, Json::parse_event_t event, Json& value) {
+        using Event = Json::parse_event_t;
+        if (event == Event::object_start) {
+            if (keys.size() == 3) throw std::runtime_error("unexpected nested object in delay rule");
+            keys.emplace_back();
+        } else if (event == Event::object_end) {
+            keys.pop_back();
+        } else if (event == Event::key) {
+            const auto& name = value.get_ref<const std::string&>();
+            if (!keys.back().insert(name).second)
+                throw std::runtime_error("duplicate key '" + name + "'");
+        } else if (event == Event::array_start) {
+            throw std::runtime_error("arrays are not allowed in delay profiles");
+        }
+        return true;
+    });
 }
 
-std::string nameOf(const xmlChar* name) {
-    return reinterpret_cast<const char*>(name);
+double number(const Json& value, const std::string& field) {
+    if (!value.is_number() || !std::isfinite(value.get<double>()) || value.get<double>() < 0)
+        throw std::runtime_error(field + " must be a finite non-negative number");
+    return value.get<double>();
 }
 
-Attributes attributes(const xmlNode* node) {
-    if (node->ns || node->nsDef) fail(node, "XML namespaces are not supported");
-    Attributes result;
-    for (auto attr = node->properties; attr; attr = attr->next) {
-        const auto name = nameOf(attr->name);
-        if (attr->ns) fail(node, "unexpected namespace on " + name);
-        std::unique_ptr<xmlChar, xmlFreeFunc> text(xmlNodeListGetString(node->doc, attr->children, 1), xmlFree);
-        result.emplace(name, text ? nameOf(text.get()) : "");
-    }
-    return result;
-}
-
-double number(const xmlNode* node, const std::string& key, const std::string& text) {
-    double value = 0;
-    const auto end = text.data() + text.size();
-    const auto parsed = std::from_chars(text.data(), end, value);
-    if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(value) || value < 0)
-        fail(node, key + " must be a finite non-negative number, got '" + text + "'");
-    return value;
-}
-
-Rule coefficients(const xmlNode* node, const Attributes& attrs) {
+Rule coefficients(const Json& object, const std::string& name) {
     static const std::map<std::string, double Rule::*> fields = {
         {"base", &Rule::base}, {"minimum", &Rule::minimum},
         {"per_bit", &Rule::per_bit}, {"per_level", &Rule::per_level},
@@ -50,29 +49,25 @@ Rule coefficients(const xmlNode* node, const Attributes& attrs) {
         {"per_root_product", &Rule::per_root_product}, {"per_compressor_level", &Rule::per_compressor_level},
         {"per_fanout_level", &Rule::per_fanout_level}
     };
+    if (!object.is_object()) throw std::runtime_error(name + " must be a delay rule object");
     Rule rule;
-    for (const auto& [key, text] : attrs) {
+    for (const auto& [key, value] : object.items()) {
         auto it = fields.find(key);
-        if (it == fields.end()) fail(node, "unknown delay coefficient '" + key + "'");
-        rule.*(it->second) = number(node, key, text);
+        if (it == fields.end()) throw std::runtime_error(name + ": unknown delay coefficient '" + key + "'");
+        rule.*(it->second) = number(value, name + "." + key);
     }
     return rule;
 }
 
-bool ignored(const xmlNode* node) {
-    return node->type == XML_COMMENT_NODE || xmlIsBlankNode(node);
-}
-
-void parse(xmlDoc* doc, PipelineTimingConfig& config) {
-    if (doc->intSubset || doc->extSubset) throw std::runtime_error("DOCTYPE is not allowed");
-    const auto root = xmlDocGetRootElement(doc);
-    if (!root || nameOf(root->name) != "pipeline-delays")
-        throw std::runtime_error("expected <pipeline-delays> root");
-    auto header = attributes(root);
-    if (header["version"] != "1") fail(root, "expected version=\"1\"");
-    for (const auto& [key, text] : header) {
-        if (key == "timing_relaxation_ratio") config.relaxation = number(root,key,text);
-        else if (key != "version") fail(root, "unknown attribute '" + key + "'");
+void parse(const Json& root, PipelineTimingConfig& config) {
+    if (!root.is_object()) throw std::runtime_error("expected a JSON object");
+    const auto version = root.find("version");
+    if (version == root.end() || !version->is_number_integer() || *version != 1)
+        throw std::runtime_error("expected version 1");
+    for (const auto& [key, value] : root.items()) {
+        if (key == "timing_relaxation_ratio") config.relaxation = number(value, key);
+        else if (key != "version" && key != "default" && key != "operations")
+            throw std::runtime_error("unknown field '" + key + "'");
     }
 
     std::map<std::string, Key> keys;
@@ -80,30 +75,19 @@ void parse(xmlDoc* doc, PipelineTimingConfig& config) {
         auto key = static_cast<Key>(i);
         keys.emplace(rtlzz::pipelineOperationName(key), key);
     }
-    Rule fallback;
-    bool hasDefault = false;
-    for (auto node = root->children; node; node = node->next) {
-        if (ignored(node)) continue;
-        if (node->type != XML_ELEMENT_NODE) fail(node, "expected a delay rule");
-        for (auto child = node->children; child; child = child->next)
-            if (!ignored(child)) fail(child, "delay rules cannot have nested content");
-        auto attrs = attributes(node);
-        const auto tag = nameOf(node->name);
-        if (tag == "default") {
-            if (hasDefault) fail(node, "duplicate default rule");
-            fallback = coefficients(node, attrs);
-            hasDefault = true;
-        } else if (tag == "operation") {
-            auto name = attrs.extract("name");
-            if (name.empty()) fail(node, "missing operation name");
-            auto key = keys.find(name.mapped());
-            if (key == keys.end()) fail(node, "unknown operation '" + name.mapped() + "'");
-            if (!config.delays.emplace(key->second, coefficients(node, attrs)).second)
-                fail(node, "duplicate operation '" + name.mapped() + "'");
-        } else fail(node, "unexpected element <" + tag + ">");
+    if (auto ops = root.find("operations"); ops != root.end()) {
+        if (!ops->is_object()) throw std::runtime_error("operations must be an object");
+        for (const auto& [name, rule] : ops->items()) {
+            auto key = keys.find(name);
+            if (key == keys.end()) throw std::runtime_error("unknown operation '" + name + "'");
+            config.delays.emplace(key->second, coefficients(rule, name));
+        }
     }
+    const bool hasDefault = root.contains("default");
+    const Rule fallback = hasDefault ? coefficients(root.at("default"), "default") : Rule{};
     for (const auto& [name, key] : keys) {
-        if (!hasDefault && !config.delays.contains(key)) fail(root, "missing rule for " + name + " or <default>");
+        if (!hasDefault && !config.delays.contains(key))
+            throw std::runtime_error("missing rule for " + name + " or default");
         config.delays.try_emplace(key, fallback);
     }
 }
@@ -114,20 +98,12 @@ PipelineTimingConfig loadPipelineConfig(const std::filesystem::path& path) {
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         if (!file) throw std::runtime_error("cannot open file (use -d/--config-dir)");
         const auto length = file.tellg();
-        if (length <= 0 || length > 1024*1024) throw std::runtime_error("expected a nonempty XML file up to 1 MiB");
-        std::string xml(static_cast<std::size_t>(length), '\0');
-        if (!file.seekg(0).read(xml.data(), length)) throw std::runtime_error("cannot read file");
-        std::unique_ptr<xmlDoc, decltype(&xmlFreeDoc)> doc(
-            xmlReadMemory(xml.data(), static_cast<int>(xml.size()), path.string().c_str(), nullptr,
-                          XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING), xmlFreeDoc);
-        if (!doc) {
-            auto error = xmlGetLastError();
-            throw std::runtime_error(error && error->message ?
-                "line " + std::to_string(error->line) + ": " + error->message : "invalid XML");
-        }
+        if (length <= 0 || length > 1024*1024) throw std::runtime_error("expected a nonempty JSON file up to 1 MiB");
+        std::string text(static_cast<std::size_t>(length), '\0');
+        if (!file.seekg(0).read(text.data(), length)) throw std::runtime_error("cannot read file");
         PipelineTimingConfig config;
         config.source = path;
-        parse(doc.get(), config);
+        parse(parseProfile(text), config);
         return config;
     } catch (const std::exception& e) {
         throw std::runtime_error(path.string() + ": " + e.what());
