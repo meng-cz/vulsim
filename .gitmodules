@@ -9,3 +9,6 @@
 	path = rvcorevul
 	url = https://github.com/meng-cz/rvcorevul.git
 	branch = main
+[submodule "vulcomponents"]
+	path = vulcomponents
+	url = https://github.com/meng-cz/vulcomponents.git
