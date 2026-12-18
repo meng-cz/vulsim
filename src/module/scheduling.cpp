@@ -188,6 +188,27 @@ void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
     }
     for (const auto &[id, node] : service_nodes)
         scan(instance_id_map.at(id >> 32), id, node.logic->codelines, node.index, node.logic->codelines_debug);
+    // Reuse the caller's slots in TestMain declaration order. Within a
+    // tick or pipeline stage, the callee order follows the hardware calls:
+    // a response may determine whether the next callback is even valid.
+    std::map<ServiceEndpoint, size_t> callback_slots;
+    for (size_t i = 0; i < callbacks.size(); ++i) callback_slots.emplace(callbacks[i].endpoint, i);
+    vector<size_t> slots;
+    vector<ServiceEndpoint> ordered;
+    auto collectCallback = [&](uint64_t id) {
+        const auto &node = service_nodes.at(id);
+        ServiceEndpoint endpoint{node.port, node.index};
+        if (auto it = callback_slots.find(endpoint); it != callback_slots.end()) {
+            slots.push_back(it->second);
+            ordered.push_back(endpoint);
+        }
+    };
+    auto finishCallbacks = [&]() {
+        std::sort(slots.begin(), slots.end());
+        for (size_t i = 0; i < slots.size(); ++i) callbacks[slots[i]] = {ordered[i], true};
+        slots.clear();
+        ordered.clear();
+    };
     unordered_map<uint64_t, VulInstanceID> logic_block_id_to_instance_id;
     for (const auto &[instid, inst] : instance_id_map) {
         std::set<uint64_t> active, visited;
@@ -201,6 +222,9 @@ void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
             }
             active.insert(id); visited.insert(id);
             if ((id & 0xFFFFFFFF) != 0) {
+                // TestMain-initiated requests must still settle immediately.
+                if (inst->module_name != "TestMain" && instance_id_map.at(id >> 32)->module_name == "TestMain")
+                    collectCallback(id);
                 auto [previous, inserted] = logic_block_id_to_instance_id.emplace(id, instid);
                 if (!inserted && previous->second != instid)
                     throw VulException("Logic block '" + debug_lb_name_by_id(id) + "' is called by multiple instances: '" + debug_lb_name_by_id(uint64_t(previous->second) << 32) + "' and '" + debug_lb_name_by_id(uint64_t(instid) << 32) + "'.");
@@ -209,29 +233,21 @@ void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
             active.erase(id); path.pop_back();
         };
         visit(uint64_t(instid) << 32);
+        finishCallbacks();
     }
 
     // Validate pipeline routes and order their same-stage TestMain callbacks
     // without registering any of these services as sources of update edges.
     // This includes indirect calls through intermediate SERVICE bodies.
     std::set<uint64_t> pipeline_services, active_services;
-    std::map<ServiceEndpoint, size_t> callback_slots;
-    for (size_t i = 0; i < callbacks.size(); ++i) callback_slots.emplace(callbacks[i].endpoint, i);
     for (const auto &roots : stage_roots) {
-        vector<size_t> slots;
-        vector<ServiceEndpoint> ordered;
         std::function<void(uint64_t)> collect = [&](uint64_t id) {
             if (active_services.contains(id))
                 throw VulException("Cyclic call in PIPELINE service route: " + debug_lb_name_by_id(id));
             if (logic_block_id_to_instance_id.contains(id) || !pipeline_services.insert(id).second)
                 throw VulException("Repeated call to service on PIPELINE route: " + debug_lb_name_by_id(id));
             if (instance_id_map.at(id >> 32)->module_name == "TestMain") {
-                const auto &node = service_nodes.at(id);
-                ServiceEndpoint endpoint{node.port, node.index};
-                if (auto it = callback_slots.find(endpoint); it != callback_slots.end()) {
-                    slots.push_back(it->second);
-                    ordered.push_back(endpoint);
-                }
+                collectCallback(id);
                 return;
             }
             active_services.insert(id);
@@ -239,8 +255,7 @@ void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
             active_services.erase(id);
         };
         for (auto root : roots) collect(root);
-        std::sort(slots.begin(), slots.end());
-        for (size_t i = 0; i < slots.size(); ++i) callbacks[slots[i]] = {ordered[i], true};
+        finishCallbacks();
     }
 
     VulErrorContextGuard order_guard("Determining instance update order");

@@ -1,6 +1,8 @@
 #pragma once
 #include "header.uh"
 REQUEST(echo, ARG(uint32_t) x, RESP(uint32_t) y);
+REQUEST(tick_read, RESP(uint32_t) value);
+REQUEST(tick_write, ARG(uint32_t) value);
 REQUEST(source, RESP(uint32_t) x);
 REQUEST(adjust, ARG(uint32_t) x, RESP(uint32_t) y);
 REQUEST(sink, ARG(uint32_t) y);
@@ -16,6 +18,12 @@ CONNECT_CR_S(worker, fetch, local_read);
 CONNECT_CR_R(worker, emit, sink);
 
 SERVICE(ping, ARG(uint32_t) x, RESP(uint32_t) y) { echo(x, y); }
+
+TICK_IMPL() {
+    uint32_t value = 0;
+    tick_read(value);
+    if (value & 1U) tick_write(value);
+}
 
 SERVICE(local_read, RESP(uint32_t) x) {
     uint32_t raw = 0;

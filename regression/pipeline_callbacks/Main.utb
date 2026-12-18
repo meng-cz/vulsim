@@ -20,6 +20,17 @@ GLOBAL() {
 
 SERVICE(echo, ARG(uint32_t) x, RESP(uint32_t) y) { y = x + 9U; }
 
+// Last cycle's response must not trigger a write before this cycle's read.
+SERVICE(tick_write, ARG(uint32_t) value) {
+    check("tick read before write", calls & 128U, 128U);
+    check("tick response", value, cycle + 1U);
+    calls |= 256U;
+}
+SERVICE(tick_read, RESP(uint32_t) value) {
+    value = cycle + 1U;
+    calls |= 128U;
+}
+
 // Reverse declaration order across a service implementation and a forwarded port.
 SERVICE(sink, ARG(uint32_t) y) {
     received = y;
@@ -54,7 +65,9 @@ SERVICE(route, ready=(cycle % 3U != 0), ARG(bool) accepted, RESP(uint32_t) value
 SERVICE(permit, ready=(cycle % 2U != 0)) { calls |= 16U; }
 
 SIMULATION() {
+    check("callbacks during construction", calls, 0);
     sim_reset();
+    check("callbacks during reset", calls, 0);
     for (cycle = 0; cycle < 24; ++cycle) {
         bool active = cycle + 1 >= CALL_STAGE;
         bool accepted = active && cycle % 3U != 0;
@@ -62,14 +75,15 @@ SIMULATION() {
         uint32_t reply = 0;
         ping(cycle, reply);
         check("immediate response", reply, cycle + 9U);
-        check("premature pipeline callbacks", calls, 0);
+        check("premature callbacks", calls, 0);
         credits = accepted ? 1U : 0U;
         sim_nextcycle();
         check("forwarded response", received, active ? cycle + 42U : 0U);
         check("credits", credits, 0);
         uint32_t nested = (active && cycle % 2U ? 16U : 0U) | (accepted ? 32U : 0U) |
                           (cycle >= 3 ? 64U : 0U);
-        check("callbacks", calls, nested | (active ? 7U : 0U) | (accepted ? 8U : 0U));
+        uint32_t tick = (cycle & 1U) ? 128U : 384U;
+        check("callbacks", calls, tick | nested | (active ? 7U : 0U) | (accepted ? 8U : 0U));
         uint32_t prior = cycle - 2U;
         check("nested result", reported, cycle < 3 ? 0U :
               prior % 3U == 0 ? 3U : prior + (prior % 2U ? 107U : 207U));

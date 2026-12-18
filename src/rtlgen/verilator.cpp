@@ -137,7 +137,6 @@ vector<string> genVerilatorTestMainCpp(
     const auto &clocks = *top_module.clock_plan;
     const bool multi = clocks.sources.size() > 1;
     validateTestMainBindings(test, top_module, project.global_configlib);
-    const bool staged = top_module.maxRequestPipelineLatency() > 0;
 
     VulStaticBundleLib bundlelib = project.global_bundlelib;
     for (const auto &local_bundle : top_module.local_bundles) {
@@ -277,8 +276,8 @@ vector<string> genVerilatorTestMainCpp(
     }
     out.push_back("    for (int i = 0; i < 4; ++i) sim_commit_raw();\n");
     out.push_back("    top->rstn = 1;\n");
-    // Settle outputs without consuming first-cycle pipeline requests during reset.
-    out.push_back(staged ? "    top->eval();\n" : "    eval_and_process_services();\n");
+    // Settle outputs without consuming first-cycle requests during reset.
+    out.push_back("    top->eval();\n");
     out.push_back("  }\n");
     out.push_back("\n");
     out.push_back("  ~VulTestMain() {\n");
@@ -400,8 +399,8 @@ vector<string> genVerilatorTestMainCpp(
     }
     out.push_back("    for (int i = 0; i < 4; ++i) sim_commit_raw();\n");
     out.push_back("    top->rstn = 1;\n");
-    // Settle outputs without consuming first-cycle pipeline requests during reset.
-    out.push_back(staged ? "    top->eval();\n" : "    eval_and_process_services();\n");
+    // Settle outputs without consuming first-cycle requests during reset.
+    out.push_back("    top->eval();\n");
     out.push_back("  }\n");
     out.push_back("\n");
 
@@ -461,8 +460,8 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("  }\n");
     out.push_back("\n");
     // A TestMain request must settle its own responses immediately, but
-    // pipeline callbacks belong to sim_execute(), just like coroutine wakeups.
-    out.push_back("  void eval_and_process_services(bool execute_pipelines = false) {\n");
+    // tick and pipeline callbacks belong to sim_execute().
+    out.push_back("  void eval_and_process_services(bool executing = false) {\n");
     out.push_back("    top->eval();\n");
     out.push_back("    if (__processing_services) return;\n");
     out.push_back("    __processing_services = true;\n");
@@ -484,7 +483,7 @@ vector<string> genVerilatorTestMainCpp(
         const string valid = verilatorIndexedTopExpr(reqservVldPort(name), is_arrayed, idx);
         // Once the service has run, keep both ready and response stable
         // until commit. Its side effects may have changed the next ready.
-        const string guard = callback.from_pipeline ? "execute_pipelines && " : "";
+        const string guard = callback.on_execute ? "executing && " : "";
         out.push_back("      if (" + guard + "!" + handled + ") {\n");
         for (const auto &arg : arg_ports) {
             emitVerilatorUnpack(out, arg, verilatorIndexedTopExpr(reqservArgPort(name, arg.name), is_arrayed, idx), "        ");
@@ -496,7 +495,7 @@ vector<string> genVerilatorTestMainCpp(
         if (serv.has_handshake) {
             out.push_back("        bool ready = __cond_" + name + (is_arrayed ? "<" + std::to_string(idx) + ">" : "") + "(" + call_names + ");\n");
             out.push_back("        " + verilatorIndexedTopExpr(reqservRdyPort(name), is_arrayed, idx) + " = ready;\n");
-            if (callback.from_pipeline) {
+            if (callback.on_execute) {
                 out.push_back("        top->eval();\n");
                 out.push_back("        if (" + valid + " && !ready) " + handled + " = true;\n");
             }

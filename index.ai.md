@@ -312,7 +312,7 @@
 - `VulTempPipeline` / `VulStaticPipeline`：保存流水线名称、延迟、端点、请求名到级数的映射、函数体和源码位置。两个阶段分别保存 `decomp` 的常量表达式和布尔值。
 - `VulPipelineCall`：记录调用范围、实参起点、数组下标和具体端口。静态流水线用 `calls` 和 `returns` 保存调用及外层返回位置。
 - `VulStaticModuleInstance::maxRequestPipelineLatency()`：递归计算含请求的流水线的最大延迟。
-- `ServiceCallback`：保存具体测试台端口和流水线来源标志，区分执行阶段回调与普通事务响应。
+- `ServiceCallback`：保存具体测试台端口和是否等待 sim_execute 的标志，区分执行阶段回调与普通事务响应。
 - `VulRegisterRole`：区分普通寄存器、流水线数据和 valid 的输入／输出归属。
 - `VulTempKeyed` / `VulStaticKeyed` 统一保存键、可选值、哈希函数、位宽和展平字段。组相联表及两种优先级组件共用。
 - `VulTempPriorityQueue` / `VulStaticPriorityQueue` 保存容量、排序位宽、端口和时序。`storeKey()` 判断是否需要单独保留原始键。
@@ -336,7 +336,7 @@
 | `children.cpp` | `staticalizeChildren`；子实例时钟源、分频倍率、相位范围、维度与统一 PARAM 赋值，`PARAM(name)=COORD(dim)` 降低为坐标绑定。 |
 | `connections.cpp` | `concreteChildExpr` 求值具体子实例坐标。`staticalizeConnections` 解析连接索引并检查源侧循环变量绑定，保留目的侧完整表达式供展开时求值，处理通配边界连接与子接口引出；QUERY 支持多通配，记录返回值外层形状与逐实例槽位。 |
 | `call_analysis.cpp` | `joinCode`、`transactionCallIndices`、`activeConstexprCode` 供调度阶段提取静态有效调用并保留诊断偏移。 |
-| `scheduling.cpp` | `setupUpdateSequence` 在时钟边界切分子树。`setupLocalSequence` 只为本域建立调用图和更新顺序，按实例、端口名、下标和方向索引连接，按声明顺序保留广播目标，建立事务调用图，诊断调用环、重复调用、多更新源及更新约束环，将 priority 投影到公共祖先。单独遍历流水线请求及其间接调用的服务，检查调用环与端口冲突，按同级调用顺序排列测试台回调，不产生模块更新顺序约束。 |
+| `scheduling.cpp` | `setupUpdateSequence` 在时钟边界切分子树。`setupLocalSequence` 只为本域建立调用图和更新顺序，按实例、端口名、下标和方向索引连接，按声明顺序保留广播目标，建立事务调用图，诊断调用环、重复调用、多更新源及更新约束环，将 priority 投影到公共祖先。按 Tick 调用顺序排列测试台回调。单独遍历流水线请求及其间接调用的服务，检查调用环与端口冲突，按同级调用顺序排列测试台回调，不产生模块更新顺序约束。 |
 | `detail.hpp` | `vulmodule::detail::InstantiationContext` 与内部阶段声明，含异步端口静态化和具体子实例解析。共享目标实例、临时模块、配置／类型库和逻辑块编号。 |
 
 具体连接仍由 `materializeConcreteConnections` 展开；事务调用维度规则复用 `port_shape`。
@@ -408,7 +408,7 @@
 | `async.cpp` | `emitAsyncQueues` 在顶层生成共用分频树，按实际时钟源选择同步或双时钟 FIFO。`emitCaller` 生成计数、掩码重载与数据打包。`bindAsyncChild` 向子树传递所需时钟与有效信号，转接原始读写请求。 |
 | `queues.cpp` | `_procQueues`；Queue／QueueMP 端口及 RTL 实例，计数输入使用硬件计数位宽。 |
 | `memories.cpp` | `_procBRAMAndROM` 生成存储器端口和实例。普通模式登记 ROM 资源文件，发布模式由 `emitROMData` 解析初始化数据并生成 SystemVerilog 常量数组。 |
-| `verilator.cpp` | `genVerilatorTestMainCpp`；测试绑定、数组事务与复位，按同一边沿掩码同步驱动外部时钟，宽端口按 Verilator 存储布局转换。在 `sim_execute` 期间按具体端口的调用顺序执行同级流水线请求。在同一周期的多次求值间保留握手结果和响应，复位期间禁止流水线回调。 |
+| `verilator.cpp` | `genVerilatorTestMainCpp`；测试绑定、数组事务与复位，按同一边沿掩码同步驱动外部时钟，宽端口按 Verilator 存储布局转换。在 `sim_execute` 期间按具体端口的调用顺序执行 Tick 和同级流水线请求。在同一周期的多次求值间保留握手结果和响应，构造和复位期间不执行回调。 |
 | `common.hpp` / `common.cpp` | `ArgPort`、端口命名、字段表达式和参数展平。`asyncPortBase` 和 `asyncPins` 统一生成模块和预制件的异步端口规格。`addArrayPort` 为链表、组相联表、优先队列和编号池生成 HLS 数组、初始化及 RTL 连线，声明在 `detail.hpp`。 |
 | `detail.hpp` | `rtlgen::detail::RTLGenContext`、内部处理阶段；集中持有代码缓冲区、异步端口辅助函数和调试映射。 |
 

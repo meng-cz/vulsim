@@ -855,7 +855,7 @@ void instantiateModule(
 using ServiceEndpoint = std::pair<ReqServName, uint32_t>;
 struct ServiceCallback {
     ServiceEndpoint endpoint;
-    bool from_pipeline = false;
+    bool on_execute = false; // TICK_IMPL and PIPELINE callbacks wait for sim_execute().
 };
 void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks);
 
