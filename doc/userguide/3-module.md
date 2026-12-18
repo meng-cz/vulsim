@@ -43,7 +43,7 @@ VERSION(other_version) {
 
 除文件级 `PROJECT` 外，`INTERFACE()` 必须是模块中的第一个顶层宏，并且必须位于所有实现代码之前。`USE_VERSION(name);` 用于选择当前实际使用的实现版本；如果使用 `USE_VERSION`，它必须紧跟在 `INTERFACE()` 之后，后面必须定义至少一个 `VERSION(name) { ... }`，并且被 `USE_VERSION` 选中的版本必须存在。
 
-`INTERFACE()` 中只允许出现 `PARAMETER`、`REQUEST` 和不带代码块的 `SERVICE`、`QUERY` 声明：
+`INTERFACE()` 中只允许出现 `PARAMETER`、`REQUEST`、`ASYNCENQ`、`ASYNCDEQ` 和不带代码块的 `SERVICE`、`QUERY` 声明：
 
 ```cpp
 INTERFACE() {
@@ -58,7 +58,7 @@ INTERFACE() {
 
 如果定义了 `INTERFACE()` 但没有定义 `USE_VERSION(...)`，这是合法的；此时不能再定义任何 `VERSION(...)`，`INTERFACE()` 后面的顶层宏整体构成默认实现版本。
 
-实现版本中可以包含具体实现，例如 `CONFIG`、`STRUCT`、`REGISTER`、`WIRE`、`BRAM`、`QUEUE`、`LINKEDLIST`、`MAP`、`PRIORITYQUEUE`、`PRIORITYMAP`、`IDPOOL`、`CHILD_INSTANCE`、`CONNECT_*`、`SERVICE(...) { ... }` 和 `TICK_IMPL() { ... }`。无论是默认实现还是 `VERSION(name)`，都不能重新声明 `PARAMETER` 或 `REQUEST`；`SERVICE` 和 `QUERY` 必须提供代码块，并且必须对应 `INTERFACE` 中已经声明过的同名接口。所选实现必须实现全部 QUERY 声明，且返回类型必须匹配。
+实现版本中可以包含具体实现，例如 `CONFIG`、`STRUCT`、`REGISTER`、`WIRE`、`BRAM`、`QUEUE`、`ASYNCQUEUE`、`LINKEDLIST`、`MAP`、`PRIORITYQUEUE`、`PRIORITYMAP`、`IDPOOL`、`CHILD_INSTANCE`、`CONNECT_*`、`SERVICE(...) { ... }` 和 `TICK_IMPL() { ... }`。无论是默认实现还是 `VERSION(name)`，都不能重新声明 `PARAMETER`、`REQUEST`、`ASYNCENQ` 或 `ASYNCDEQ`；`SERVICE` 和 `QUERY` 必须提供代码块，并且必须对应 `INTERFACE` 中已经声明过的同名接口。所选实现必须实现全部 QUERY 声明，且返回类型必须匹配。
 
 解析时，工具会把 `INTERFACE()` 的内容和所选实现内容按顺序拼接后送入普通模块解析流程。因此接口中的 `SERVICE` 声明和实现中的 `SERVICE` 实现仍遵循普通前置声明规则：`ARG/RESP` 的数量、类型和名字、`dims`、`handshake` 必须一致；如果声明中显式写了 `priority=`，实现也必须写同样的 priority 值。嵌套域中的错误位置和 RTL debug 信息仍保留用户源文件中的原始行号。
 
@@ -504,7 +504,7 @@ TICK_IMPL() {
 
 ## 3.7 子实例与子接口引入
 
-### CHILD_INSTANCE(module, name, dims=[...], PARAM(param)=value, ...)
+### CHILD_INSTANCE(module, name, dims=[...], clock_div=1, clock_domain=..., clock_phase=0, PARAM(param)=value, ...)
 
 定义子模块实例：
 
@@ -519,6 +519,11 @@ CHILD_INSTANCE(DiagNode, mesh, dims=[HEI, WID], PARAM(WIDTH)=32);
 - `module`：子模块类型名称，对应项目中的 `module.vul` 文件或已导入的[预制件](10-components.md#在工程中使用)模块名。
 - `name`：子实例名称。
 - `dims`：子实例数组维度。省略时为标量子实例。
+- `clock_domain` 选择独立的顶层时钟源。默认继承父时钟。显式选择时只能声明 QUERY、ASYNCENQ、ASYNCDEQ 端口。
+- `clock_div` 指定相对所选时钟的整数分频倍率。缺省为 1。设置为 N > 1 时，默认从复位释放后的第 N 个上游周期开始，每 N 拍执行一次子模块的计算和提交。此时只允许声明 QUERY、ASYNCENQ 和 ASYNCDEQ 端口，详见[分频时钟域与 ASYNCQUEUE](15-asyncqueue.md)。
+- `clock_phase` 指定分频相位，默认 0，满足 `0 <= clock_phase < clock_div`。例如三分频中，相位 1 对应上游第 1、4、7 拍，相位 2 对应第 2、5、8 拍。
+
+显式指定 `clock_domain` 或设置 `clock_div > 1` 时，全局时钟直接驱动子实例的计算和提交。父模块只排列本地 Tick 和继承时钟的普通子实例。服务优先级、调用环和重复调用仍在每个时钟边界内独立检查。
 - `PARAM(param)=value`：覆盖子模块中的 `PARAMETER`。
 - `PARAM(param)=COORD(dim)`：将本级数组坐标绑定到子模块已有 `PARAMETER`；可只绑定部分维度，同一 `PARAM(param)` 只能赋值一次，常量赋值与坐标绑定互斥。绑定参数可显式下传，内部坐标不自动成为下级普通参数。详见第 8 章。
 
@@ -581,7 +586,7 @@ Status s = all[1][2];
 
 ## 3.8 连接声明
 
-连接 API 有四个宏名，差异来自连接两端是否属于子实例或当前模块边界。命名与参数顺序一一对应：
+普通事务连接 API 有四个宏名，差异来自连接两端是否属于子实例或当前模块边界。命名与参数顺序一一对应：
 
 - **C**: Child，子实例名
 - **R**: Request，请求端口名
@@ -650,6 +655,7 @@ CONNECT_CR_CS(mesh[$][?], right_out, mesh[$+1][?+1], left_in);
 | --- | --- | --- |
 | 按地址读取或写入 | [BRAM / ROM](6-bram.md) | 数据存储、查找表 |
 | 按到达顺序取出 | [QUEUE](7-queue.md) | 流水线缓冲 |
+| 分频或独立时钟域间按序传输 | [ASYNCQUEUE](15-asyncqueue.md) | 单生产者和单消费者，可分别指定批量宽度 |
 | 从头尾两端插入或取出 | [LINKEDLIST](12-linkedlist.md) | 栈、双端队列 |
 | 按键判断是否存在或取值 | [SET / MAP 系列](11-map.md) | 去重、缓存查找 |
 | 按优先级选取下一项 | [PRIORITYQUEUE / PRIORITYMAP](13-priorityqueue.md) | 就绪任务调度 |

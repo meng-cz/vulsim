@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 
 using std::pair;
 using std::map;
@@ -261,6 +262,9 @@ using VulTempTickBlock = vector<string>;
 using VulTempTickBlockDebug = VulDebugLocs;
 
 struct VulTempInstance {
+    string clock_phase;
+    string clock_domain;
+    string clock_div;
     string name;
     string module_name;
     vector<string> array_dims;
@@ -340,7 +344,19 @@ struct VulTempQueue {
 
 namespace vulcomponent { struct Selection; }
 
+struct VulTempAsyncPort {
+    string name, type, width;
+    bool enq;
+};
+
+struct VulTempAsyncQueue : VulTempQueue {
+    string enq_alias, deq_alias;
+};
+
 struct VulTempModule {
+    vector<VulTempAsyncPort> async_ports;
+    vector<VulTempAsyncQueue> async_queues;
+    vector<pair<string, string>> async_connections;
     vector<string> simulation_headers;
     bool is_opaque_rtl = false;
     string name;
@@ -399,6 +415,9 @@ struct VulTickBlock {
 };
 
 struct VulStaticInstanceDecl {
+    uint32_t clock_phase = 0;
+    string clock_domain;
+    uint32_t clock_div = 1;
     InstanceName        name;
     ModuleName          module_name;
     vector<ConfigRealValue> array_dims;
@@ -609,7 +628,53 @@ inline string concreteInstanceName(const string &name, const vector<ConfigRealVa
     return out;
 }
 
+// A port either terminates at a local caller or passes through to one child.
+// A nonempty queue names a local alias, which has no external pins.
+struct VulAsyncPort {
+    bool enq = false;
+    VulStaticTypeSignature type{};
+    uint32_t width = 0;
+    string queue;
+    bool forwarded = false;
+    uint32_t caller_clock = 0;
+};
+
+struct VulAsyncRoute {
+    string child, port;
+    string target;  // local queue or outward-facing port
+    bool queue;
+    bool enq = false;
+};
+
+// Clock zero is the existing top-level clk. Every derived clock follows
+// its parent in this table, so edge computation never needs recursion.
+struct VulClock {
+    uint32_t parent, source, divisor;
+    uint32_t phase = 0;
+    uint32_t resetCounter() const { return phase ? divisor - phase : 0; }
+};
+struct VulClockPlan {
+    vector<VulClock> clocks{{0,0,1}};
+    map<string, uint32_t> sources{{"root",0}};
+    vector<string> testConstants() const;
+};
+struct VulQueueClocks {
+    uint32_t writer, reader;
+    bool cdc;
+};
+
 struct VulStaticModuleInstance {
+    uint32_t clock_phase = 0;
+    string clock_domain;
+    bool clockBoundary() const { return clock_div > 1 || !clock_domain.empty(); }
+    uint32_t clock_id = 0;
+    shared_ptr<const VulClockPlan> clock_plan;
+    map<string, VulQueueClocks> queue_clocks;
+    std::set<string> clock_wires; // descendant clock and enable inputs for RTL
+    uint32_t clock_div = 1;
+    map<string, VulAsyncPort> async_ports;
+    map<string, VulStaticQueue> async_queues;
+    vector<VulAsyncRoute> async_routes;
     shared_ptr<const vulcomponent::Selection> component;
     vector<string> simulation_headers;
     std::map<string, vector<ConfigRealValue>> child_service_shapes;
@@ -759,14 +824,14 @@ struct VulStaticModuleInstance {
     vector<VulStaticChildQueryUse> child_query_uses;
 
     unordered_set<ReqServName> exported_services; // services that are connected to parent instance, and should not be connected or called within the module itself
-    vector<VulInstanceID> update_seq; // topological order of instance update in simulation
+    vector<VulInstanceID> update_seq; // local tick and children inheriting this clock only
 
     int maxRequestPipelineLatency() const {
         int maximum = 0;
         for (const auto &pipe : pipelines)
             if (!pipe.requests.empty()) maximum = std::max(maximum, pipe.latency);
         for (const auto &child : children)
-            maximum = std::max(maximum, child->maxRequestPipelineLatency());
+            if (!child->clockBoundary()) maximum = std::max(maximum, child->maxRequestPipelineLatency());
         return maximum;
     }
 

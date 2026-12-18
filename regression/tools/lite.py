@@ -48,7 +48,7 @@ def check(source, backend, include):
                 generator = BUILD / ("vulsimgen" if backend == "sim" else "vulrtlgen")
                 flags = ["--circt"] if backend == "circt" else []
                 run([generator, *flags, "-m", source, "-f", "-o", out], log)
-                if source.parent.name in ("smoke", "pipeline_bubbles", "pipeline_callbacks", "pipeline_decomp"):
+                if source.parent.name in ("asyncqueue", "cdc", "clock_schedule", "smoke", "pipeline_bubbles", "pipeline_callbacks", "pipeline_decomp"):
                     run([out / "run.sh"], log)
                 elif backend == "sim":
                     # The reference checks are cheap. Avoid optimizing their C++.

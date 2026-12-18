@@ -86,6 +86,9 @@ vector<string> genHeaderPrelude();
 string indexExpression(vector<string> &out, const vector<size_t> &values,
                        const string &index, const string &table);
 void emitChildStorage(ModuleGenContext &ctx);
+void emitAsync(ModuleGenContext &ctx);
+void emitClockSchedule(const VulStaticModuleInstance &top, vector<string> &out,
+                       const vector<string> &clear_guards, bool scheduled, bool tracing);
 string wrapperName(const VulStaticModuleInstance &node, const string &port);
 void emitForwardService(ModuleGenContext &ctx, const VulStaticReqServ &port);
 void emitSchedule(ModuleGenContext &ctx, vector<string> &out);

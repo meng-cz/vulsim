@@ -146,6 +146,13 @@ static vector<VulConnIndexExpr> parseConnIndices(const ParsedInstanceExpr &parse
 
 } // namespace
 
+string concreteChildExpr(const string &expr, const VulStaticConfigLib &config) {
+    const auto parsed = parseInstanceExpr(expr);
+    vector<ConfigRealValue> indices;
+    for (const auto &index : parsed.index_exprs) indices.push_back(calculateConstexprValue(index, config));
+    return concreteInstanceName(parsed.base_name, indices);
+}
+
 void staticalizeConnections(InstantiationContext &ctx) {
     auto &instance = ctx.instance;
     const auto &temp = ctx.temp;

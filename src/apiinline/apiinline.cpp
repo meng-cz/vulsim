@@ -25,7 +25,7 @@ namespace {
 
 InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const VulStaticBundleLib &lib, InlineCode code) {
     if (module.maps.empty() && module.linked_lists.empty() &&
-        module.priority_queues.empty() && module.id_pools.empty()) return code;
+        module.priority_queues.empty() && module.id_pools.empty() && module.async_ports.empty()) return code;
     const string source = joinLines(code.lines);
     const auto start = findLogicSubmoduleFunctionStart(source);
     if (start == string::npos) return code;
@@ -35,6 +35,7 @@ InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const Vul
         for (size_t i = 0; i + 3 < tokens.size(); ++i) {
             if (tokens[i].start < start || tokens[i].spelling != name ||
                 tokens[i+1].spelling != ".") continue;
+            if (i && (tokens[i-1].spelling == "." || tokens[i-1].spelling == "->")) continue;
             size_t method = i + 2;
             if (tokens[method].spelling == "template") ++method;
             if (method + 1 >= tokens.size() ||
@@ -44,6 +45,8 @@ InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const Vul
                              prefix + tokens[method].spelling});
         }
     };
+    for (const auto &[name, port] : module.async_ports)
+        if (!port.forwarded) rewrite(name, "__vul_async_" + name + "_");
     for (const auto &q : module.priority_queues) {
         const string prefix = "__vul_pq_" + q.name + "_";
         edits.push_back({uint32_t(start), uint32_t(start), priorityQueueHelpers(q, lib, prefix), module.declaration(q.name)});

@@ -1,0 +1,14 @@
+#pragma once
+#include <defhelper.hpp>
+
+// This ordinary transaction never leaves the divided subtree.
+REQUEST(notify, ARG(uint32_t) data);
+PIPELINE(publish, IREG(value, uint32_t), IVALID(present), REQUEST(notify, stage=3)) {
+    notify(value);
+}
+REGISTER(n, uint32_t);
+TICK_IMPL() {
+    n.setnext(n + 1u);
+    value.setnext(n + 1u);
+    present.setnext(true);
+}

@@ -22,12 +22,14 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 | `REQUEST` | `name, handshake=false, dims=[]`，末尾业务参数序列 |
 | `SERVICE` | `name, handshake=false, dims=[], priority=0, ready=statement`，末尾业务参数序列 |
 | `QUERY` | `name, type, debug=false` |
-| `CHILD_INSTANCE` | `module, name, dims=[]`，末尾参数覆盖和坐标绑定 |
+| `CHILD_INSTANCE` | `module, name, dims=[], clock_div=1, clock_domain=继承父时钟, clock_phase=0`，末尾参数覆盖和坐标绑定 |
 | `USE_CHILD_SERVICE` | `instance, service, alias, dims`，末尾业务参数序列；dims 可省略以推断通配形状 |
 | `USE_CHILD_QUERY` | `instance, query, alias, type, dims`；dims 可省略以推断返回值的通配形状 |
 | `BRAM` | `name, type, size, read_ports=1, write_ports=1, mode=generic` |
 | `ROM` | `name, data_width, size, read_ports=1, init` |
 | `QUEUE` | `name, type, depth, enq_width=1, deq_width=1` |
+| `ASYNCQUEUE` | `name, type, depth, enq_width=1, deq_width=1, enq, deq`，末两项为可选本地别名，也可以写成 `enq_alias` 和 `deq_alias` |
+| `ASYNCENQ`、`ASYNCDEQ` | `name, type, width`，省略类型或宽度时从连接推导 |
 | `PRIORITYQUEUE` | `name, key, depth, read_ports=1, write_ports=1, priority_bits, order=max_first, mode=read_first, hash=KeyHash(...)`，省略 `priority_bits` 时使用排序键的完整位宽 |
 | `PRIORITYMAP` | 同 `PRIORITYQUEUE`，在 `key` 后增加必填的 `value` 类型 |
 | `IDPOOL` | `name, size, alloc_ports=1, free_ports=1, policy=lowest, mode=free_first` |

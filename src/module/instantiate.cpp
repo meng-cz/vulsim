@@ -43,7 +43,7 @@ void instantiateModule(
     const VulStaticBundleLib &global_bundles
 ) {
     auto reject_internal = [](const vector<string> &lines) {
-        static const std::regex reserved(R"(\b__vul_(?:idx_|array_idx_|store_|pipeline_)\w*)");
+        static const std::regex reserved(R"(\b__vul_(?:idx_|array_idx_|store_|pipeline_|async_)\w*)");
         for (const auto &line : cppparse::stripComments(lines).lines)
             if (std::regex_search(line, reserved)) throw VulException("Internal generated names are not a user API");
     };
@@ -79,6 +79,7 @@ void instantiateModule(
     vulmodule::detail::staticalizeTransactions(ctx);
     vulmodule::detail::staticalizeResources(ctx);
     vulmodule::detail::staticalizeChildren(ctx);
+    vulmodule::detail::staticalizeAsync(ctx);
     vulmodule::detail::staticalizeTicks(ctx);
     vulmodule::detail::staticalizeConnections(ctx);
     // helper codes

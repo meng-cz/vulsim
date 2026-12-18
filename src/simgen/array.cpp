@@ -58,7 +58,8 @@ void emitChildStorage(ModuleGenContext &ctx) {
         if (!group.indexed()) {
             ctx.decl_private_field.push_back("std::unique_ptr<" + type + "> " + field + ";\n");
             ctx.impl_init_field.push_back(field + " = std::make_unique<" + type + ">(this);\n");
-            ctx.impl_commit_field.push_back(field + "->" + ApplyTickFunctionName + "();\n");
+            if (!first.clockBoundary())
+                ctx.impl_commit_field.push_back(field + "->" + ApplyTickFunctionName + "();\n");
             ctx.impl_sys_reset_field.push_back(field + "->reset();\n");
             continue;
         }
@@ -74,7 +75,8 @@ void emitChildStorage(ModuleGenContext &ctx) {
         if (ctx.mod.inArray()) id = "__vul_instance + " + id;
         init.push_back(CodeTab + field + "[i].__vul_bind(this, i, " + id + ");\n}\n");
         const string loop = "for (auto &cell : " + field + ") cell.";
-        ctx.impl_commit_field.push_back(loop + ApplyTickFunctionName + "();\n");
+        if (!first.clockBoundary())
+            ctx.impl_commit_field.push_back(loop + ApplyTickFunctionName + "();\n");
         ctx.impl_sys_reset_field.push_back(loop + "reset();\n");
     }
 }
@@ -86,7 +88,7 @@ void emitSchedule(ModuleGenContext &ctx, vector<string> &out) {
     for (const auto &node : ctx.definition.instances) {
         std::unordered_map<VulInstanceID, string> names;
         for (const auto &child : node->children)
-            names.emplace(child->instance_id, child->instance_path.back());
+            if (!child->clockBoundary()) names.emplace(child->instance_id, child->instance_path.back());
         vector<string> order;
         for (auto id : node->update_seq)
             order.push_back(id == node->instance_id ? "" : names.at(id));

@@ -221,33 +221,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     out_lines.push_back("protected:\n");
     out_lines.push_back("\n");
 
-    out_lines.push_back("void sim_nextcycle() {\n");
-    out_lines.push_back(CodeTab + "sim_execute();\n");
-    out_lines.push_back(CodeTab + "sim_commit();\n");
-    out_lines.push_back("}\n");
-    out_lines.push_back("\n");
-
-    out_lines.push_back("void sim_execute() {\n");
-    out_lines.push_back(CodeTab + child_instptr_name + "->" + TickFunctionName + "();\n");
-    out_lines.push_back("}\n");
-    out_lines.push_back("\n");
-
-    out_lines.push_back("void sim_commit() {\n");
-    out_lines.insert(out_lines.end(), clear_service_guards.begin(), clear_service_guards.end());
-    if (scheduled) out_lines.push_back(CodeTab + "__vul_pipeline_tasks.advance();\n");
-    out_lines.push_back(CodeTab + child_instptr_name + "->" + ApplyTickFunctionName + "();\n");
-    if (enable_tracing) {
-        out_lines.push_back(CodeTab + "trace_commit();\n");
-    }
-    out_lines.push_back("}\n");
-    out_lines.push_back("\n");
-
-    out_lines.push_back("void sim_reset() {\n");
-    out_lines.insert(out_lines.end(), clear_service_guards.begin(), clear_service_guards.end());
-    if (scheduled) out_lines.push_back(CodeTab + "__vul_pipeline_tasks.reset();\n");
-    out_lines.push_back(CodeTab + child_instptr_name + "->reset();\n");
-    out_lines.push_back("}\n");
-    out_lines.push_back("\n");
+    emitClockSchedule(top_module, out_lines, clear_service_guards, scheduled, enable_tracing);
 
     vulDebugAppendLines(out_lines, out_debug, member_field, member_field_debug);
 

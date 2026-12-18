@@ -411,6 +411,25 @@ public:
                 appendDimList(inst.array_dims, attr->second);
                 continue;
             }
+            if (attr->first == "clock_domain") {
+                const auto &id = attr->second;
+                if (id.empty() || !std::isalpha(static_cast<unsigned char>(id.front())) ||
+                    !std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; }) ||
+                    id.find("__") != string::npos)
+                    throw VulException("Invalid clock_domain identifier: " + id);
+                inst.clock_domain = id;
+                continue;
+            }
+            if (attr->first == "clock_phase") {
+                inst.clock_phase = attr->second;
+                continue;
+            }
+            if (attr->first == "clock_div") {
+                if (!inst.clock_div.empty() || attr->second.empty())
+                    throw VulException("Invalid or duplicate CHILD_INSTANCE clock_div");
+                inst.clock_div = attr->second;
+                continue;
+            }
             appendInstanceParameter(inst, param_override_raw, "CHILD_INSTANCE");
         }
         context.temp.instances.push_back(std::move(inst));

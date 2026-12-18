@@ -23,10 +23,17 @@
 
 using namespace vulmodule::detail;
 
-void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks) {
+namespace {
+using Instance = shared_ptr<VulStaticModuleInstance>;
+
+// An explicit boundary starts its own transaction graph, even if it selects
+// the same physical clock as the parent. Only the local tick and inherited
+// children can be constrained by a service priority inside this graph.
+void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
+                        std::deque<Instance> &roots) {
     VulErrorContextGuard top_guard("Setting up update sequence for instance '" + top->simClassName() + "'");
     unordered_map<VulInstanceID, shared_ptr<VulStaticModuleInstance>> instance_id_map;
-    std::deque<shared_ptr<VulStaticModuleInstance>> bfs_queue{top};
+    vector<Instance> members{top};
     struct ServiceNode { string port; uint32_t index; const VulLogicBlock *logic; };
     unordered_map<uint64_t, ServiceNode> service_nodes;
     unordered_map<uint64_t, string> node_names;
@@ -42,15 +49,24 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
     std::map<std::tuple<VulInstanceID, string, uint32_t>, Endpoint> aliases;
     unordered_map<VulInstanceID, vector<uint64_t>> priority_services;
     std::map<Endpoint, uint64_t> endpoint_ids;
-    while (!bfs_queue.empty()) {
-        auto inst = bfs_queue.front(); bfs_queue.pop_front();
+    for (size_t i = 0; i < members.size(); ++i) {
+        const auto inst = members[i]; // appending children can reallocate members
         instance_id_map[inst->instance_id] = inst;
-        for (const auto &child : inst->children) bfs_queue.push_back(child);
+        for (const auto &child : inst->children) {
+            if (child->clockBoundary()) roots.push_back(child);
+            else members.push_back(child);
+        }
         const ConcreteChildIndex children(*inst);
+        auto localChild = [&](const string &name) -> const Instance & {
+            const auto &child = children.at(name);
+            if (child->clockBoundary())
+                throw VulException("Transaction crosses a clock boundary at " + child->concatInstancePath("::", true));
+            return child;
+        };
         for (const auto &conn : inst->concrete_connections) {
             const bool service = conn.req_instance.empty();
-            const auto &source = service ? inst : children.at(conn.req_instance);
-            const auto &dest = conn.serv_instance.empty() ? inst : children.at(conn.serv_instance);
+            const auto &source = service ? inst : localChild(conn.req_instance);
+            const auto &dest = conn.serv_instance.empty() ? inst : localChild(conn.serv_instance);
             const bool dest_service = !conn.serv_instance.empty() || !inst->requests.contains(conn.serv_name);
             // Wildcards already identify both slots. A whole-port connection
             // pairs equally shaped ports in row-major order.
@@ -67,7 +83,7 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
             }
         }
         for (const auto &use : inst->child_service_uses) {
-            const auto &child = children.at(use.instance_name);
+            const auto &child = localChild(use.instance_name);
             aliases[{inst->instance_id, use.alias_name, use.alias_index}] =
                 {child->instance_id, use.service_name, use.service_port_index, true};
         }
@@ -230,13 +246,9 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
     VulErrorContextGuard order_guard("Determining instance update order");
 
     unordered_map<VulInstanceID, unordered_set<VulInstanceID>> instance_order_graph;
-    bfs_queue.clear();
-    bfs_queue.push_back(top);
-    while (!bfs_queue.empty()) {
-        auto cur_inst = bfs_queue.front();
-        bfs_queue.pop_front();
+    for (const auto &cur_inst : members) {
         VulInstanceID cur_inst_id = cur_inst->instance_id;
-        for (const auto &child : cur_inst->children) bfs_queue.push_back(child);
+        if (!priority_services.contains(cur_inst_id)) continue;
         map<int32_t, vector<VulInstanceID>> priority_to_callee_instances;
         priority_to_callee_instances[0].push_back(cur_inst_id); // tick block has default priority 0
 
@@ -343,19 +355,14 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
         }
     }
 
-    bfs_queue.clear();
-    bfs_queue.push_back(top);
-    while (!bfs_queue.empty()) {
-        auto cur_inst = bfs_queue.front();
-        bfs_queue.pop_front();
-
+    for (const auto &cur_inst : members) {
         const VulInstanceID cur_inst_id = cur_inst->instance_id;
-        vector<VulInstanceID> update_nodes;
-        update_nodes.reserve(cur_inst->children.size() + 1);
-        update_nodes.push_back(cur_inst_id); // self ID represents local tick
-        for (const auto &child : cur_inst->children) {
-            update_nodes.push_back(child->instance_id);
-            bfs_queue.push_back(child);
+        vector<VulInstanceID> update_nodes{cur_inst_id}; // self ID represents local tick
+        for (const auto &child : cur_inst->children)
+            if (!child->clockBoundary()) update_nodes.push_back(child->instance_id);
+        if (update_nodes.size() == 1) {
+            cur_inst->update_seq = std::move(update_nodes);
+            continue;
         }
 
         unordered_map<VulInstanceID, int32_t> indegree;
@@ -439,5 +446,22 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
             throw VulException(diagnostic);
         }
     }
+}
+} // namespace
 
+void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks) {
+    std::deque<Instance> roots;
+    setupLocalSequence(top, callbacks, roots);
+    // Only the synthetic top has TestMain callbacks. A clocked subtree can
+    // still have private transactions, priority constraints and pipelines.
+    vector<ServiceCallback> no_callbacks;
+    while (!roots.empty()) {
+        auto root = std::move(roots.front());
+        roots.pop_front();
+        if (root->children.empty()) {
+            root->update_seq = {root->instance_id};
+            continue;
+        }
+        setupLocalSequence(root, no_callbacks, roots);
+    }
 }

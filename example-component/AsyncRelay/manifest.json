@@ -1,0 +1,6 @@
+{
+  "format_version": 1,
+  "module": "AsyncRelay",
+  "simulation": {"source": "sim/AsyncRelay.vul"},
+  "rtl": {"source": "rtl/AsyncRelay.sv"}
+}

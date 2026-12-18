@@ -112,6 +112,8 @@ void checkModuleSymbols(
     for (const auto &list : module.linked_lists) declare_local(list.name, "LINKEDLIST");
     for (const auto &table : module.maps) declare_local(table.name, "map/set");
     for (const auto &queue : module.queues) declare_local(queue.name, "QUEUE");
+    for (const auto &[name, _] : module.async_queues) declare_local(name, "ASYNCQUEUE");
+    for (const auto &[name, port] : module.async_ports) declare_local(name, port.enq ? "ASYNCENQ" : "ASYNCDEQ");
     for (const auto &[name, _] : module.instances) declare_local(name, "CHILD_INSTANCE");
     std::unordered_set<std::string> child_service_aliases;
     for (const auto &use : module.child_service_uses) {

@@ -42,6 +42,57 @@ def package_zip(destination, directory, extra=None):
                 archive.writestr(*extra)
 
 
+def test_async_ports(work):
+    main = ROOT / "example/component_async/Main.utb"
+    package = work / "AsyncRelay"
+    shutil.copytree(LIBRARY / "AsyncRelay", package)
+    interface = package / "interface.vul"
+    original = interface.read_text()
+    archive = work / "AsyncRelay.vulcomp"
+    package_zip(archive, package)
+    cases = [("sim", "vulsimgen", ["-c", package]),
+             ("rtl", "vulrtlgen", ["-c", archive])]
+    if os.environ.get("VUL_REGRESSION_CIRCT", "1") == "1" and shutil.which("circt-opt"):
+        cases.append(("circt", "vulrtlgen", ["--circt", "-C", LIBRARY]))
+    for mode, tool, args in cases:
+        out = work / ("async-" + mode)
+        generate(tool, main, out, *args)
+        if mode != "sim":
+            assert (out / "sim/top.sv").read_text().count("VulCdcQueue #") == 2
+            assert "AsyncRelay.sv" in (out / "components.f").read_text()
+        assert "component CDC passed" in run("bash", out / "run.sh")
+
+    # Check that the common component interface is bound against the actual queues.
+    for bad, message in [
+        (original.replace("width=2", "width=1"), "ASYNC width mismatch"),
+        (original.replace("type=uint32_t", "type=uint8_t"), "ASYNC type mismatch"),
+        (original.replace("ASYNCENQ(tx", "ASYNCDEQ(tx"), "ASYNC direction mismatch"),
+        (original + "ASYNCDEQ(other);\n", "Unconnected child ASYNC port"),
+        (original + "REQUEST(call);\n", "permits only QUERY"),
+    ]:
+        interface.write_text(bad)
+        for tool in ("vulsimgen", "vulrtlgen"):
+            # The simulation body is checked before binding, so a flipped endpoint
+            # also invalidates the producer methods in the VUL implementation.
+            expected = ("Invalid ASYNC method" if tool == "vulsimgen" and
+                        message == "ASYNC direction mismatch" else message)
+            generate(tool, main, work / "bad-async", "-c", package, error=expected)
+
+    if LITE:
+        return
+    interface.write_text(original.replace("rx, type=uint32_t, width=2", "rx")
+                         .replace("tx, type=uint32_t, width=3", "tx"))
+    sim = work / "async-inferred"
+    generate("vulsimgen", main, sim, "-c", package)
+    assert "component CDC passed" in run("bash", sim / "run.sh")
+    for mode, tool, _ in cases[1:]:
+        out = work / ("async-release-" + mode)
+        flags = ["--circt"] if mode == "circt" else []
+        run(ROOT / "build" / tool, "-t", main.with_name("Top.vul"), "-r", "-c", package,
+            "-o", out, *flags)
+        run("verilator", "--lint-only", "--top-module", "Top_top", *sorted(out.rglob("*.sv")))
+
+
 def test_generation(work, archive):
     sim = work / "sim"
     # Passing the same package twice through different flags is idempotent.
@@ -469,6 +520,7 @@ def test_variant_rejections(work):
 def main():
     with tempfile.TemporaryDirectory(prefix="component-regression-") as temporary:
         work = Path(temporary)
+        test_async_ports(work)
         test_variants(work)
         test_private_variants(work)
         test_variant_rejections(work)

@@ -103,7 +103,25 @@ inline constexpr int64_t clog2(int64_t value) {
 
 // Child aliases are supplied with their declared business signature for editor
 // completion. Their actual handshake/type compatibility is checked by vul.
-#define CHILD_INSTANCE(module, name) void* name = nullptr;
+// The generator infers endpoint types from the binding, including across
+// forwarding layers. Give the editor the methods even for an inferred type.
+struct VulIDEAsyncEnq {
+    uint8_t ready() const;
+    template<class T, class Count = uint8_t> void enq(const T &, Count = 1);
+};
+struct VulIDEAsyncDeq {
+    uint8_t valid() const;
+    struct Value {
+        template<class T> operator T() const;
+        Value operator[](size_t) const;
+    };
+    Value deq();
+};
+#define ASYNCQUEUE(...)
+#define ASYNCENQ(name, ...) VulIDEAsyncEnq name
+#define ASYNCDEQ(name, ...) VulIDEAsyncDeq name
+#define CONNECT_ASYNCQUEUE(...)
+#define CHILD_INSTANCE(module, name, ...) void* name = nullptr;
 #define USE_CHILD_SERVICE(instance, service, alias, ...) template<uint32_t... IDX> bool alias(__VA_ARGS__);
 #define USE_CHILD_QUERY(instance, query, alias, type) type alias();
 #define CONNECT_CR_CS(srcchild, srcreq, dstchild, dstserv)

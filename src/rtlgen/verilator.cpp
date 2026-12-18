@@ -134,6 +134,8 @@ vector<string> genVerilatorTestMainCpp(
     }
     const auto &top_module = *project.top_module_instance;
     const auto &test = project.test_harness;
+    const auto &clocks = *top_module.clock_plan;
+    const bool multi = clocks.sources.size() > 1;
     validateTestMainBindings(test, top_module, project.global_configlib);
     const bool staged = top_module.maxRequestPipelineLatency() > 0;
 
@@ -259,6 +261,8 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("  VulTestMain() {\n");
     out.push_back("    top = new " + top_class_name + ";\n");
     out.push_back("    top->clk = 0;\n");
+    for (const auto &[name,id] : clocks.sources)
+        if (id) out.push_back("    top->clk_" + name + " = 0;\n");
     out.push_back("    top->rstn = 0;\n");
     for (const auto &[name, top_serv] : top_module.services) {
         if (test.requests.find(name) != test.requests.end()) {
@@ -376,6 +380,7 @@ vector<string> genVerilatorTestMainCpp(
     }
 
     out.push_back("  void sim_reset() {\n");
+    if (multi) out.push_back("    __vul_edges = ~0ULL;\n");
     out.push_back("    top->rstn = 0;\n");
     for (const auto &[name, top_serv] : top_module.services) {
         if (test.requests.find(name) == test.requests.end()) continue;
@@ -400,18 +405,30 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("  }\n");
     out.push_back("\n");
 
-    out.push_back("  void sim_execute() {\n");
+    if (multi) {
+        for (const auto &line : clocks.testConstants()) out.push_back(line);
+        out.push_back("  uint64_t __vul_edges = ~0ULL;\n");
+    }
+    auto drive = [&](bool rising, bool reset) {
+        for (const auto &[name,id] : clocks.sources) {
+            const string pin = id ? "clk_" + name : "clk";
+            const string value = !rising ? "0" : reset || !multi ? "1" : "(__vul_edges & CLK_" + name + ") != 0";
+            out.push_back("    top->" + pin + " = " + value + ";\n");
+        }
+        out.push_back("    top->eval();\n");
+    };
+    const string args = multi ? "uint64_t edges = ~0ULL" : "";
+    out.push_back("  void sim_execute(" + args + ") {\n");
+    if (multi) out.push_back("    __vul_edges = edges;\n    if (!(edges & CLK_root)) { top->eval(); return; }\n");
     out.push_back("    eval_and_process_services(true);\n");
     out.push_back("  }\n");
-    out.push_back("\n");
-    out.push_back("  void sim_nextcycle() {\n");
-    out.push_back("    sim_execute();\n");
+    out.push_back("  void sim_nextcycle(" + args + ") {\n");
+    out.push_back(multi ? "    sim_execute(edges);\n" : "    sim_execute();\n");
     out.push_back("    sim_commit();\n");
     out.push_back("  }\n");
-    out.push_back("\n");
     out.push_back("  void sim_commit() {\n");
-    out.push_back("    top->clk = !top->clk;\n");
-    out.push_back("    top->eval();\n");
+    drive(true,false);
+    if (multi) out.push_back("    if (__vul_edges & CLK_root) {\n");
     for (const auto &[name, top_serv] : top_module.services) {
         if (test.requests.find(name) != test.requests.end()) {
             if (top_serv.is_arrayed) {
@@ -425,8 +442,9 @@ vector<string> genVerilatorTestMainCpp(
             }
         }
     }
-    out.push_back("    top->clk = !top->clk;\n");
-    out.push_back("    top->eval();\n");
+    if (multi) out.push_back("    }\n");
+    drive(false,false);
+    if (multi) out.push_back("    if (!(__vul_edges & CLK_root)) return;\n");
     for (const auto &[name, temp_serv] : test.services) {
         const auto &top_req = top_module.requests.at(name);
         if (top_req.is_arrayed) {
@@ -438,10 +456,8 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("  }\n");
     out.push_back("\n");
     out.push_back("  void sim_commit_raw() {\n");
-    out.push_back("    top->clk = !top->clk;\n");
-    out.push_back("    top->eval();\n");
-    out.push_back("    top->clk = !top->clk;\n");
-    out.push_back("    top->eval();\n");
+    drive(true,true);
+    drive(false,true);
     out.push_back("  }\n");
     out.push_back("\n");
     // A TestMain request must settle its own responses immediately, but

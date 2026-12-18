@@ -17,7 +17,7 @@
 #include <array>
 #include <string_view>
 
-inline constexpr std::array<std::string_view, 13> VulLibFiles = {
+inline constexpr std::array<std::string_view, 14> VulLibFiles = {
     "vullib.h",
     "common.h",
     "idpool.hpp",
@@ -25,6 +25,7 @@ inline constexpr std::array<std::string_view, 13> VulLibFiles = {
     "linkedlist.hpp",
     "map.hpp",
     "queue.hpp",
+    "asyncqueue.hpp",
     "ram.hpp",
     "storage.hpp",
     "pipeline.hpp",
@@ -33,13 +34,14 @@ inline constexpr std::array<std::string_view, 13> VulLibFiles = {
     "main.cpp",
 };
 
-inline constexpr std::array<std::string_view, 6> VulRTLLibFiles = {
+inline constexpr std::array<std::string_view, 7> VulRTLLibFiles = {
     "ram_generic.sv",
     "idpool.sv",
     "priorityqueue.sv",
     "linkedlist.sv",
     "map.sv",
     "queue.sv",
+    "asyncqueue.sv",
 };
 
 inline constexpr std::array<std::string_view, 2> VulRTLDriverHeaders = {

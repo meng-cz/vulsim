@@ -616,6 +616,9 @@ VulStaticProject parseVcppStaticProjectImpl(
                 child->instance_path = instance_ptr->instance_path;
                 child->instance_path.push_back(concreteInstanceName(child_name, coords));
                 child->instance_decl_name = child_name;
+                child->clock_div = decl.clock_div;
+                child->clock_phase = decl.clock_phase;
+                child->clock_domain = decl.clock_domain;
                 child->instance_array_indices = coords;
                 child->module_name = decl.module_name;
                 child->parent = instance_ptr;
@@ -634,6 +637,8 @@ VulStaticProject parseVcppStaticProjectImpl(
     project.top_module_instance = top_instance;
 
     materializeConcreteConnections(project.top_module_instance);
+    bindAsyncQueues(*project.top_module_instance);
+    planClocks(*project.top_module_instance);
     validateStaticProject(project);
 
     printf("Successfully parsed project. Summary:\n");

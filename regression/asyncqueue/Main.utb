@@ -1,0 +1,42 @@
+#include <cstdlib>
+#include <cstdio>
+#include <deque>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+QUERY(left, uint32_t);
+QUERY(right, uint32_t);
+QUERY(delayed, uint32_t);
+QUERY(space, uint8_t);
+
+SIMULATION() {
+    for (int length : {7, 53, 900}) {
+        sim_reset();
+        std::deque<uint32_t> queues[2];
+        uint32_t hashes[2] = {};
+        for (uint32_t tick = 1; tick <= uint32_t(length); ++tick) {
+            for (int i = 0; i < 2; ++i) {
+                auto &q = queues[i];
+                bool push = q.size() < (i ? 1u : 3u);
+                if (tick % 3 == 0) {
+                    for (int lane = 0; lane < 2 && !q.empty(); ++lane) {
+                        hashes[i] = hashes[i] * 7 + q.front();
+                        q.pop_front();
+                    }
+                }
+                if (push) q.push_back(tick-1 + ((tick-1 + 500) & 511));
+            }
+            sim_nextcycle();
+            uint32_t expected = tick / 3 > 3 ? tick / 3 - 3 : 0;
+            if (space() != queues[1].empty() || left() != hashes[0] || right() != hashes[1] || delayed() != expected) {
+                std::printf("tick %u got %u %u %u %u expected %u %u %u %u\n",
+                            tick, left(), right(), delayed(), unsigned(space()),
+                            hashes[0], hashes[1], expected, unsigned(queues[1].empty()));
+                std::exit(1);
+            }
+        }
+    }
+    std::puts("divided array and local pipeline passed");
+}

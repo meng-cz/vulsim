@@ -73,6 +73,8 @@ struct RTLGenContext {
     vector<string> resource_files;
     std::map<string, VulDebugLocs> connection_locations;
     VulDebugLocs hls_arguments_debug, rtl_ports_debug, rtl_decl_debug, rtl_logic_debug, rtl_inst_debug;
+    vector<string> async_helpers;
+    VulDebugLocs async_helpers_debug;
 
     VulDebugLoc declaration(const string &name) const {
         return module.declaration(name);
@@ -124,6 +126,9 @@ void _procSchedulers(RTLGenContext &ctx);
 void _procLinkedLists(RTLGenContext &ctx);
 void _procMaps(RTLGenContext &ctx);
 void _procQueues(RTLGenContext &ctx);
+void emitAsyncQueues(RTLGenContext &ctx);
+void bindAsyncChild(RTLGenContext &ctx, const VulStaticModuleInstance &child,
+                    const vector<const VulAsyncRoute *> &routes, vector<string> &bindings);
 void _procBRAMAndROM(RTLGenContext &ctx, const string &project_dir);
 
 } // namespace rtlgen::detail

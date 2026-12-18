@@ -48,6 +48,7 @@ VULIDE、自动化测试、IP核库、更多示例项目等正在规划中。
 - [12. VulCPP 多端口双向链表 LINKEDLIST](./doc/userguide/12-linkedlist.md)
 - [13. VulCPP 多端口优先队列与优先级映射 PRIORITYQUEUE / PRIORITYMAP](./doc/userguide/13-priorityqueue.md)
 - [14. VulCPP 多端口编号池 IDPOOL](./doc/userguide/14-idpool.md)
+- [15. 分频时钟、独立时钟域与 ASYNCQUEUE](./doc/userguide/15-asyncqueue.md) · [嵌套分频示例](./example/asyncqueue/Top.vul) · [独立时钟 CDC 示例](./example/cdc/Main.utb)
 
 介绍PPT：[Vul（泺源）项目介绍与工作整理](./doc/LuoYuan20260708-FULL.pdf)
 
@@ -159,7 +160,7 @@ bash regression.sh full --no-circt
 - `config` 包含 [流水线延迟配置](config/pipeline-delays.xml)，构建时也复制到 `build/install/config`。详见[延迟模型与配置](doc/userguide/pipeline-delays.md)。
 - `userguide`：用户手册文档目录
 - `example`：示例代码目录
-- `example-component` 包含可通过 `-c` 或 `-C` 导入的预制件。[StepCounter 示例](example/component_variants/README.md) 展示同一个数组的不同元素如何选择独立的仿真和 RTL 实现。
+- `example-component` 包含可通过 `-c` 或 `-C` 导入的预制件。[StepCounter 示例](example/component_variants/README.md) 展示同一个数组的不同元素如何选择独立的仿真和 RTL 实现。[AsyncRelay 示例](doc/userguide/10-components.md#异步时钟域预制件) 展示独立时钟域预制件的双向队列接口。
 
 ## 运行示例：
 

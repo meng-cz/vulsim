@@ -1,0 +1,13 @@
+#pragma once
+#include <defhelper.hpp>
+
+CONFIG(PERIOD, 3);
+CHILD_INSTANCE(Island, a, clock_domain=io, clock_div=PERIOD, clock_phase=1);
+CHILD_INSTANCE(Island, b, clock_domain=io, clock_div=PERIOD, clock_phase=PERIOD-1);
+CHILD_INSTANCE(Counter, explicit_root, clock_domain=root);
+USE_CHILD_QUERY(a, sample, first, uint32_t);
+USE_CHILD_QUERY(b, sample, second, uint32_t);
+USE_CHILD_QUERY(explicit_root, ticks, root_count, uint32_t);
+QUERY(left, uint32_t) { return first(); }
+QUERY(right, uint32_t) { return second(); }
+QUERY(base, uint32_t) { return root_count(); }

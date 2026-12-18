@@ -1,0 +1,20 @@
+#pragma once
+#include <defhelper.hpp>
+
+// A priority dependency remains local to this island. Its two other
+// children are independently dispatched by the global clock schedule.
+CHILD_INSTANCE(Ordered, ordered);
+USE_CHILD_SERVICE(ordered, read_value, take, RESP(uint32_t) value);
+CHILD_INSTANCE(Counter, nested, clock_div=2, clock_phase=1);
+CHILD_INSTANCE(Counter, independent, clock_domain=root);
+USE_CHILD_QUERY(nested, ticks, slow, uint32_t);
+USE_CHILD_QUERY(independent, ticks, fast, uint32_t);
+REGISTER(seen, uint32_t);
+TICK_IMPL() {
+    uint32_t value = 0;
+    take(value);
+    seen.setnext(value);
+}
+QUERY(sample, uint32_t) {
+    return seen.get() | (slow() << 10) | (fast() << 20);
+}

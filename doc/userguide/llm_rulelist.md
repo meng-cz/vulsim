@@ -202,6 +202,15 @@ SIMULATION() {
 - 提交顺序：clear 最先；然后 dequeue；然后 enqueue。`enqready()` 不考虑本周期尚未提交的 dequeue。
 - `QUEUE(q, T, D, enq_width=EW, deq_width=DW)`：`enqreqdy()` 返回本周期可入队数；`deqvalid()` 返回可出队数；`front(num)` 返回长度 `DW` 的数组且只有前 `deqvalid()` 项有效；`enqnext(values,num)`、`deqnext(num)` 前保证 num 合法。
 
+### [分频时钟域与 ASYNCQUEUE](15-asyncqueue.md)
+
+- `CHILD_INSTANCE(Node, u, clock_div=N)` 默认在第 N、2N 等上游周期执行。`clock_phase=P` 选择周期号除以 N 余 P 的边沿，0 ≤ P < N。N 大于 1 时子模块只能有 QUERY、ASYNCENQ、ASYNCDEQ 端口。
+- `clock_domain=io` 使用独立时钟源，同样限制端口。此时 `clock_div` 相对 io 计数。分频或显式选择时钟源的实例由全局时钟调度，事务优先级限制在各自子树内。Main 中用 `sim_nextcycle(CLK_root | CLK_io)` 表示同时到沿。
+- ASYNCQUEUE 在任一端到沿时全局提交一次。异源传输和容量返回各需随后两个目的端有效沿同步。跨独立域的 QUERY 仅用于观测。
+- 接口声明 `ASYNCENQ(tx, type=T)` 或 `ASYNCDEQ(rx)`。类型和宽度可从队列推导。
+- 实现域声明 `ASYNCQUEUE(q, T, 8, enq_width=2, deq=take)`，用 `CONNECT_ASYNCQUEUE(u.tx, q.enq)` 绑定写端。本地仅能通过别名调用。每端独占，禁止用户清空或复位。转接用 `CONNECT_ASYNCQUEUE(u.tx, tx)`。
+- `ready()` 和 `valid()` 是周期开始时的可用数量。每端每拍最多一次操作。写入用 `tx.enq(data, num)` 或 `tx.enq(data, mask)`，数量不得超过 ready。仅在 valid 非零时调用 `take.deq()`，一次取走 valid 个。多路数据用定长数组。
+
 ### [PRIORITYQUEUE / PRIORITYMAP](13-priorityqueue.md)
 
 - `PRIORITYQUEUE` 用 `pushnext<P>(key)` 入队，`PRIORITYMAP` 用 `pushnext<P>(key, value)`。下周期查 `accepted<P>()`。

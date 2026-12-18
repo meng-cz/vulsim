@@ -163,6 +163,7 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
     emitTransactions(ctx);
     emitResources(ctx);
     emitHierarchy(ctx);
+    emitAsync(ctx);
     emitTicksAndHelpers(ctx);
     emitTracing(ctx);
 
@@ -193,7 +194,14 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
     const bool array = mod.inArray();
     const bool mixed = ctx.parent_types.size() > 1;
     if (mixed) decl.push_back("#include <variant>\n");
-    const bool scheduled = mod.maxRequestPipelineLatency() > 0;
+    const auto latency = mod.maxRequestPipelineLatency();
+    const bool scheduled = latency > 0;
+    const bool local_clock = scheduled && mod.clockBoundary();
+    if (local_clock) {
+        decl_private_field.push_back("vulpipeline::Scheduler __vul_tasks{" +
+            std::to_string(latency) + "};\n");
+        impl_sys_reset_field.push_back("__vul_tasks.reset();\n");
+    }
     if (scheduled) decl.push_back("#include \"pipeline.hpp\"\n");
     decl.push_back("#include <stdexcept>\n");
     decl.push_back("\n");
@@ -215,6 +223,9 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
     }
     if (mixed) parent_type = "std::variant<" + parent_type + ">";
     decl.push_back("class " + mod_class_name + " {\n");
+    const auto *harness = &mod;
+    while (harness->parent) harness = harness->parent.get();
+    decl.push_back("friend class " + harness->simClassName() + ";\n");
     decl.push_back("private:\n");
     decl.push_back(CodeTab + parent_type + " __parent;\n");
     if (array) {
@@ -271,7 +282,7 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
 
     impl.push_back("#include \"" + mod.simDeclPath() + "\"\n");
     if (scheduled) {
-        const string clock = mixed
+        const string clock = local_clock ? "__vul_tasks" : mixed
             ? "std::visit([](auto *p) -> auto& { return p->__vul_pipeline_clock(); }, __parent)"
             : "__parent->__vul_pipeline_clock()";
         impl.push_back("vulpipeline::Scheduler &" + mod_class_name +
@@ -285,6 +296,7 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
 
     // apply tick function implementations
     impl.push_back("void " + mod_class_name + "::" + ApplyTickFunctionName + "() {\n");
+    if (local_clock) impl.push_back("__vul_tasks.advance();\n");
     vulDebugAppendLines(impl, impl_debug, impl_commit_field, impl_commit_field_debug);
     impl.push_back("}\n");
 

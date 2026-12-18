@@ -118,8 +118,51 @@ run_case("repeated-call", {
     "Branch.vul": "REQUEST(send);\nSERVICE(enter) { send(); }\n",
     "Sink.vul": "SERVICE(receive) { }\n",
 }, "Repeated call")
-run_case("update-cycle", {
+cycle = {
     "Top.vul": "CHILD_INSTANCE(Source, a);\nCHILD_INSTANCE(Source, b);\nCHILD_INSTANCE(Sink, x);\nCHILD_INSTANCE(Sink, y);\nCONNECT_CR_CS(a, first, x, low);\nCONNECT_CR_CS(a, second, y, high);\nCONNECT_CR_CS(b, first, x, high);\nCONNECT_CR_CS(b, second, y, low);\n",
     "Source.vul": "REQUEST(first);\nREQUEST(second);\nTICK_IMPL() { first(); second(); }\n",
     "Sink.vul": "SERVICE(low, priority=10) { }\nSERVICE(high, priority=20) { }\n",
-}, "Cyclic update constraints")
+}
+run_case("update-cycle", cycle, "Cyclic update constraints")
+run_case("local-update-cycle", {
+    **cycle,
+    "Island.vul": cycle["Top.vul"],
+    "Top.vul": "CHILD_INSTANCE(Island, isolated, clock_domain=root);",
+}, "Cyclic update constraints found in instance update order graph at sim::top::isolated")
+
+
+def check_clock_dispatch():
+    with tempfile.TemporaryDirectory(prefix="generator-clock-schedule-") as directory:
+        out = Path(directory) / "out"
+        for design in ("clock_schedule", "asyncqueue"):
+            subprocess.run([SIMGEN, "-m", ROOT / "regression" / design / "Main.utb",
+                            "-o", out, "-f"], cwd=ROOT, check=True)
+            global_code = (out / "sim.decl.hpp").read_text()
+            parent = (out / "sim/top.impl.hpp").read_text()
+            if design == "clock_schedule":
+                for phase in ("a", "b"):
+                    local = (out / f"sim/top/{phase}.impl.hpp").read_text()
+                    for stage in ("on_current_tick", "apply_next_tick"):
+                        for child in ("nested", "independent"):
+                            call = f"__instptr_{child}->{stage}();"
+                            assert call not in local
+                            assert global_code.count(f"__instptr_{phase}->" + call) == 1
+                        assert f"__instptr_ordered->{stage}();" in local
+                        assert f"__instptr_ordered->{stage}();" not in global_code
+                        for child in (phase, "explicit_root"):
+                            call = f"__instptr_{child}->{stage}();"
+                            assert call not in parent and global_code.count(call) == 1
+            else:
+                # A pipeline in a divided array must never allocate a second
+                # scheduler in its owner or in the root test harness.
+                assert "__vul_pipeline_tasks" not in global_code
+                assert "__vul_pipeline_clock" not in (out / "sim/top.decl.hpp").read_text()
+                assert "vulpipeline::Scheduler __vul_tasks" in (out / "sim/top/lane.decl.hpp").read_text()
+                for stage in ("on_current_tick", "apply_next_tick"):
+                    assert f"cell.{stage}();" not in parent and f"].{stage}();" not in parent
+                    for slot in (0, 1):
+                        assert global_code.count(f"[{slot}].{stage}();") == 1
+    print("global clock dispatch and local scheduler checks passed")
+
+
+check_clock_dispatch()

@@ -1,0 +1,21 @@
+#pragma once
+#include <defhelper.hpp>
+
+INTERFACE() {
+    ASYNCDEQ(rx);
+    ASYNCENQ(outbox, type=uint32_t);
+    QUERY(total, uint32_t);
+}
+
+REGISTER(result, uint32_t) { result = 0; }
+QUERY(total, uint32_t) { return result.get(); }
+TICK_IMPL() {
+    uint8_t n = rx.valid();
+    if (n && outbox.ready()) {
+        auto values = rx.deq();
+        uint32_t next = result.get() * 31u + values[0];
+        if (n > 1) next = next * 31u + values[1];
+        result.setnext(next);
+        outbox.enq(next);
+    }
+}

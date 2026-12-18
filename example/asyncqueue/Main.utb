@@ -1,0 +1,49 @@
+#include <defhelper.hpp>
+#include <run.hpp>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+TOP("Top.vul");
+PROJECT(".");
+QUERY(sent, uint32_t);
+QUERY(received, uint32_t);
+QUERY(last, uint32_t);
+
+SIMULATION() {
+    for (int epoch = 0; epoch < 2; ++epoch) {
+        sim_reset();
+        uint32_t seq = 0, sum = 0, answer = 0;
+        unsigned tokens = 0;
+        bool pending = false;
+        std::deque<uint32_t> fifo;
+        for (unsigned cycle = 1; cycle <= (epoch ? 600 : 37); ++cycle) {
+            unsigned free = 5 - fifo.size();
+            unsigned ready = free < 3 ? free : 3;
+            bool send = cycle % 2 == 0 && tokens && ready;
+            bool take = cycle % 6 == 0 && !fifo.empty() && !pending;
+            if (pending) answer = sum;
+            pending = take;
+            if (take) {
+                for (unsigned i = 0; i < 2 && !fifo.empty(); ++i) {
+                    sum = sum * 31u + fifo.front();
+                    fifo.pop_front();
+                }
+            }
+            if (tokens < 2) ++tokens;
+            if (send) {
+                --tokens;
+                ++seq;
+                fifo.push_back(seq);
+                if (ready >= 2 && (seq & 1u)) fifo.push_back(seq + 200u);
+                else for (unsigned i = 1; i < ready; ++i) fifo.push_back(seq + i * 100u);
+            }
+            sim_nextcycle();
+            if (sent() != seq || received() != sum || last() != answer) {
+                std::printf("cycle %u got %u %u %u expected %u %u %u\n",
+                    cycle, sent(), received(), last(), seq, sum, answer);
+                std::exit(1);
+            }
+        }
+    }
+    std::puts("ASYNCQUEUE passed");
+}

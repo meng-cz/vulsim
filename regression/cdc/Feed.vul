@@ -1,0 +1,12 @@
+#pragma once
+#include <defhelper.hpp>
+
+ASYNCENQ(tx);
+REGISTER(seq, uint32_t);
+QUERY(count, uint32_t) { return seq.get(); }
+TICK_IMPL() {
+    if (tx.ready()) {
+        tx.enq(seq.get() + 1u);
+        seq.setnext(seq.get() + 1u);
+    }
+}

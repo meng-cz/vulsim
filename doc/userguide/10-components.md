@@ -38,6 +38,7 @@ bash build/relay-rtl/run.sh
 构建时安装 ncurses 开发库（含宽字符支持），然后在交互式终端运行 `build/vul-comp-creater`。工具默认在当前目录下创建与模块同名的包目录。可在界面中指定其他输出目录，父目录须已存在。
 
 - 用方向键选择字段，按 Enter 编辑。主界面的 `p`、`r`、`s`、`q` 分别添加参数、REQUEST、SERVICE 和 QUERY，`d` 删除选中的条目。
+- 按 `e` 添加 ASYNCENQ，按 `x` 添加 ASYNCDEQ。选择元素类型和每次调用的通道数。要生成 RTL 模板，须填写这两个字段，向导按参数默认值计算位宽。只生成仿真模板时可以留空，由实际连接推导。
 - 在事务表单中用 `a` 添加 ARG／RESP，用 `d` 删除选中的参数。数组维度填写逗号分隔的表达式，标量留空。可在 `Edit header.uh` 中编辑 CONFIG、STRUCT、ENUM 和 ALIAS 等声明。
 - 按 F2 接受表单编辑。主界面按 F2 校验并预览，预览中按 Enter 查看文件、按 F2 写入包目录。Esc 返回或取消。已存在的目标目录会报错，草稿会留在向导中。
 - 可通过 `Include RTL template` 开关附带 SystemVerilog 模板。请补完仿真与 RTL 中的 TODO，填写握手就绪条件和实际行为，并根据参数覆盖调整 RTL 中依赖参数的位宽、维度和默认值。
@@ -198,7 +199,7 @@ bash build/step-rtl/run.sh
 
 ## 公开接口与仿真实现
 
-`interface.vul` 顶层使用无实现体的 `PARAMETER`、`REQUEST`、`SERVICE` 和 `QUERY` 声明公开接口。属性和类型沿用[声明 API](0-declarations.md)。握手 SERVICE 在接口中声明 `handshake=true`，仿真方法在实现中提供 `ready` 条件。
+`interface.vul` 顶层使用无实现体的 `PARAMETER`、`REQUEST`、`SERVICE`、`QUERY`、`ASYNCDEQ` 和 `ASYNCENQ` 声明公开接口。属性和类型沿用[声明 API](0-declarations.md)。握手 SERVICE 在接口中声明 `handshake=true`，仿真方法在实现中提供 `ready` 条件。
 
 ```cpp
 PARAMETER(OFFSET, 1);
@@ -236,6 +237,49 @@ QUERY(snapshot, OffsetRelayWord) {
 每个实现有一个仿真入口。OffsetRelay 示例将辅助 `.hpp` 和 `.cpp` 与 `.vul` 一同放在 `sim/`。自动发现模式递归查找仿真入口所在目录下的 `.hpp` 和 `.cpp`，将这些文件复制到 `components/<模块名>/` 并保留包内相对路径。`build.sh`、`run.sh`、`release.sh` 和 `debug.sh` 都会编译并链接发现的每个 `.cpp`。
 
 根模块及包内子模块可在文件顶层用无条件的 `#include "相对路径.hpp"` 引用当前实现的头文件。工具先按当前 `.vul` 文件所在目录解析，再按包根目录解析，并将引用写入对应的生成 `.decl.hpp`。头文件由 C++ 编译器处理，可为行为实现提供普通 C++ 类型和函数。VULC++ 接口及硬件资源类型仍按 VULC++ 规则声明。出站 REQUEST 调用写在 `.vul` 行为中，以便调度器分析。
+
+## 异步时钟域预制件
+
+[AsyncRelay](../../example-component/AsyncRelay/interface.vul) 在独立时钟源的二分频域处理请求，输入、输出分别连接一个 [ASYNCQUEUE](15-asyncqueue.md)。以下声明直接写在 `interface.vul` 的顶层。
+
+```cpp
+PARAMETER(OFFSET, 1);
+ASYNCDEQ(rx, type=uint32_t, width=2);
+ASYNCENQ(tx, type=uint32_t, width=3);
+QUERY(processed, uint32_t);
+```
+
+[父模块](../../example/component_async/Top.vul) 负责选择时钟并提供队列。同一个预制件可以在不同实例中使用不同的时钟源。指定 `clock_domain` 或 `clock_div > 1` 时，公开接口只允许参数、QUERY 和异步端口。
+
+```cpp
+CHILD_INSTANCE(AsyncRelay, worker, clock_domain=io, clock_div=2, PARAM(OFFSET)=17);
+ASYNCQUEUE(commands, uint32_t, 5, deq_width=2, enq=send);
+ASYNCQUEUE(replies, uint32_t, 3, enq_width=3, deq=receive);
+CONNECT_ASYNCQUEUE(worker.rx, commands.deq);
+CONNECT_ASYNCQUEUE(worker.tx, replies.enq);
+```
+
+[仿真实现](../../example-component/AsyncRelay/sim/AsyncRelay.vul) 在 `TICK_IMPL` 中直接读取 `rx.valid()` 和 `tx.ready()`，确认输出空间足够后才取走输入并发送结果。无需重复声明异步端口，也无需手动推进时钟或同步标记。跨域 QUERY 只用于观察。
+
+[SystemVerilog 实现](../../example-component/AsyncRelay/rtl/AsyncRelay.sv) 的 `clk` 接收实例的实际时钟。每个端口有前缀 `__vul_async_port_<端口名>_`，下表给出信号后缀和相对预制件的方向。B 表示单个元素的打包位宽，W 表示该端口的通道数。
+
+| 后缀 | 位宽 | ASYNCDEQ | ASYNCENQ |
+|---|---|---|---|
+| `count` | 8 | 输入，可读元素数 | 输入，可写元素数 |
+| `fire` | 1 | 输出，本拍取走全部有效元素 | 输出，本拍按 mask 写入 |
+| `data` | B × W | 输入 | 输出 |
+| `mask` | W | 无 | 输出，位 0 选择第 0 路 |
+
+第 0 路位于数据总线最低 B 位。预制件在自己的有效时钟沿完成传输。空读、写入数量超过可写数量均为非法操作。手写 SV 时请保证端口位宽与最终连接一致，尤其是从队列推导类型和宽度的接口。跨时钟域的同步由外部队列完成。
+
+在仓库根目录运行以下命令可验证双向传输。给 `vulrtlgen` 增加 `--circt` 可验证另一条 RTL 路径。
+
+```sh
+build/vulsimgen -m example/component_async/Main.utb -c example-component/AsyncRelay -o build/relay-async-sim
+bash build/relay-async-sim/run.sh
+build/vulrtlgen -m example/component_async/Main.utb -C example-component -o build/relay-async-rtl
+bash build/relay-async-rtl/run.sh
+```
 
 ## SystemVerilog 实现
 

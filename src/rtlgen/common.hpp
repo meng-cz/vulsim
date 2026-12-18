@@ -18,6 +18,16 @@
 
 namespace rtlgen::detail {
 
+struct AsyncPin {
+    string name;
+    uint32_t width;
+    bool input;
+    string type;
+};
+
+string asyncPortBase(const string &name);
+vector<AsyncPin> asyncPins(bool enq, uint32_t lanes, uint32_t bits);
+
 struct ArgPort {
     string name;
     VulStaticTypeSignature type;

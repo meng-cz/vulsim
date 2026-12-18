@@ -142,6 +142,7 @@ RTLGenResult genModuleRTL(
 
     _procConstAndBundle(ctx);
     _procWires(ctx);
+    emitAsyncQueues(ctx);
     _procRequests(ctx);
     _procQueries(ctx);
     _procServicesAndTicks(ctx);
@@ -219,6 +220,7 @@ RTLGenResult genModuleRTL(
         }
         hls.push_back("\n");
 
+        append_lines(hls, hls_debug, ctx.async_helpers, ctx.async_helpers_debug);
         hls.push_back("void " + logic_module_name + "() {\n");
 
         append_lines(hls, hls_debug, ctx.hls_init, ctx.hls_init_debug);

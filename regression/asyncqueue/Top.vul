@@ -1,0 +1,29 @@
+#pragma once
+#include <defhelper.hpp>
+#include "header.uh"
+
+QUERY(left, uint32_t);
+QUERY(right, uint32_t);
+QUERY(delayed, uint32_t);
+QUERY(space, uint8_t);
+CHILD_INSTANCE(Domain, lane, dims=[2], clock_div=3);
+ASYNCQUEUE(a, Packet, 3, deq_width=2, enq_alias=first);
+ASYNCQUEUE(b, Packet, 1, deq_width=2, enq=second);
+CONNECT_ASYNCQUEUE(lane[0], inbox, a, deq);
+CONNECT_ASYNCQUEUE(lane[1].inbox, b.deq);
+USE_CHILD_QUERY(lane[0], checksum, read_a, uint32_t);
+USE_CHILD_QUERY(lane[1], checksum, read_b, uint32_t);
+USE_CHILD_QUERY(lane[0], delayed, read_d, uint32_t);
+QUERY(left, uint32_t) { return read_a(); }
+QUERY(right, uint32_t) { return read_b(); }
+QUERY(delayed, uint32_t) { return read_d(); }
+QUERY(space, uint8_t) { return second.ready(); }
+REGISTER(step, uint32_t);
+TICK_IMPL() {
+    Packet data;
+    data.seq = step.get();
+    data.tag = step.get() + 500u;
+    if (first.ready()) first.enq(data, 1);
+    second.enq(data, Int<1>(second.ready()));
+    step.setnext(step.get() + 1u);
+}

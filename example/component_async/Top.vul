@@ -1,0 +1,22 @@
+#pragma once
+#include <defhelper.hpp>
+
+CHILD_INSTANCE(AsyncRelay, worker, clock_domain=io, clock_div=2, PARAM(OFFSET)=17);
+ASYNCQUEUE(commands, uint32_t, 5, deq_width=2, enq=send);
+ASYNCQUEUE(replies, uint32_t, 3, enq_width=3, deq=receive);
+CONNECT_ASYNCQUEUE(worker.rx, commands.deq);
+CONNECT_ASYNCQUEUE(worker.tx, replies.enq);
+USE_CHILD_QUERY(worker, processed, sample, uint32_t);
+
+REGISTER(seq, uint32_t);
+REGISTER(result, uint32_t);
+TICK_IMPL() {
+    if (send.ready()) {
+        send.enq(seq.get() + 1u);
+        seq.setnext(seq.get() + 1u);
+    }
+    if (receive.valid()) result.setnext(receive.deq());
+}
+QUERY(sent, uint32_t) { return seq.get(); }
+QUERY(processed, uint32_t) { return sample(); }
+QUERY(last, uint32_t) { return result.get(); }

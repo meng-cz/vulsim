@@ -1,0 +1,8 @@
+#pragma once
+#include <defhelper.hpp>
+
+ASYNCDEQ(rx);
+ASYNCENQ(tx);
+CHILD_INSTANCE(Echo, echo, clock_domain=bus, clock_div=2);
+CONNECT_ASYNCQUEUE(echo.rx, rx);
+CONNECT_ASYNCQUEUE(echo.tx, tx);

@@ -53,9 +53,10 @@ InterfaceEntries parseInterfaceEntries(
 InterfaceEntries validateInterfaceEntries(vector<MacroEntry> interface_entries, const VCPPModuleContext &context) {
     InterfaceEntries out;
     for (const auto &entry : interface_entries) {
-        if (entry.name != "PARAMETER" && entry.name != "REQUEST" && entry.name != "SERVICE" && entry.name != "QUERY") {
+        if (entry.name != "PARAMETER" && entry.name != "REQUEST" && entry.name != "SERVICE" && entry.name != "QUERY" &&
+            entry.name != "ASYNCENQ" && entry.name != "ASYNCDEQ") {
             throw VulException(
-                "INTERFACE may only contain PARAMETER, REQUEST, SERVICE, and QUERY declarations; got '" +
+                "INTERFACE may only contain PARAMETER, REQUEST, SERVICE, QUERY, ASYNCENQ and ASYNCDEQ declarations; got '" +
                 entry.name + "' at " + context.getOriginalPosition(entry.pos)
             );
         }
@@ -95,7 +96,8 @@ void validateInterfaceImplementationEntries(
                 entry.name + "' at " + context.getOriginalPosition(entry.pos)
             );
         }
-        if (entry.name == "PARAMETER" || entry.name == "REQUEST") {
+        if (entry.name == "PARAMETER" || entry.name == "REQUEST" ||
+            entry.name == "ASYNCENQ" || entry.name == "ASYNCDEQ") {
             throw VulException(
                 scope_name + " cannot contain '" + entry.name +
                 "'; declare module interface ports and parameters in INTERFACE at " +

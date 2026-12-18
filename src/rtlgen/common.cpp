@@ -19,6 +19,18 @@
 
 namespace rtlgen {
 namespace detail {
+string asyncPortBase(const string &name) { return "__vul_async_port_" + name + "_"; }
+vector<AsyncPin> asyncPins(bool enq, uint32_t lanes, uint32_t bits) {
+    if (!lanes || !bits) throw VulException("ASYNC port requires resolved type and width");
+    if (bits > UINT32_MAX / lanes) throw VulException("ASYNCQUEUE packed data width overflow");
+    const auto total = lanes * bits;
+    vector<AsyncPin> result{{"count", 8, true, "uint8_t"}, {"fire", 1, false, "bool"},
+                       {"data", total, !enq, "Int<" + std::to_string(total) + ">"}};
+    if (enq) result.push_back({"mask", lanes, false, "Int<" + std::to_string(lanes) + ">"});
+    return result;
+}
+
+
 void addArrayPort(RTLGenContext &ctx, string &inst, const string &prefix, unsigned count,
                   const string &name, unsigned width, bool input) {
     const string wire = prefix + name;

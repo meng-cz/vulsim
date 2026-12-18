@@ -1,0 +1,8 @@
+#pragma once
+#include <defhelper.hpp>
+
+ASYNCDEQ(rx);
+ASYNCENQ(tx);
+TICK_IMPL() {
+    if (rx.valid() && tx.ready()) tx.enq(rx.deq());
+}

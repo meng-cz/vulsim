@@ -44,6 +44,8 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
 
     // Concrete child ports and wiring use the same endpoint expansion as analysis.
     const ConcreteChildIndex children(ctx.module);
+    std::map<string, vector<const VulAsyncRoute *>> routes;
+    for (const auto &route : ctx.module.async_routes) routes[route.child].push_back(&route);
     std::set<std::tuple<string, string, int64_t>> connected;
     for (const auto &conn : ctx.module.concrete_connections)
         connected.emplace(conn.serv_instance, conn.serv_name, conn.serv_port_index);
@@ -56,6 +58,8 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
         EmissionScope origin(ctx, ctx.declaration(child.instance_decl_name));
         const string name = child.instance_path.back();
         vector<string> bindings{ ".clk(clk)", ".rstn(rstn)" };
+        if (child.clockBoundary() || !child.clock_wires.empty() || routes.contains(name))
+            bindAsyncChild(ctx, child, routes[name], bindings);
         auto emitPorts = [&](const auto &ports, bool service) {
             for (const auto &[portname, port] : ports) {
                 if (service && child.child_driven_ports.contains(portname)) continue;

@@ -1,0 +1,6 @@
+#pragma once
+#include <defhelper.hpp>
+
+REGISTER(n, uint32_t);
+TICK_IMPL() { n.setnext(n.get() + 1u); }
+QUERY(ticks, uint32_t) { return n.get(); }
