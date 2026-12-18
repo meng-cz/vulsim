@@ -404,15 +404,22 @@ static int runVulRTLGen(int argc, char * argv[]) {
     // dashboard can display a stable total task count.
     std::unordered_set<std::string> copied_resources;
     std::vector<shared_ptr<VulStaticModuleInstance>> modules;
-    for (const auto &definition : groupModuleDefinitions(project.top_module_instance)) {
+    const auto definitions = groupModuleDefinitions(project.top_module_instance);
+    std::map<std::string, std::filesystem::path> external_modules;
+    for (const auto &definition : definitions) {
+        const auto &selection = definition.instances.front()->component;
+        if (!selection) continue;
+        const auto &impl = selection->implementation;
+        const auto source = selection->package->root / impl.source;
+        auto [existing, inserted] = external_modules.emplace(impl.rtl_module, source);
+        if (!inserted && existing->second != source)
+            throw VulException("Conflicting component RTL module " + impl.rtl_module + " in " +
+                existing->second.string() + " and " + source.string() + ". Set distinct rtl module names");
+    }
+    for (const auto &definition : definitions) {
         const auto &mod_instance = definition.instances.front();
-        if (mod_instance->component) {
-            if (!mod_instance->component->rtl)
-                throw VulException("Component " + mod_instance->module_name + " has no RTL implementation at " +
-                    mod_instance->concatInstancePath("::"));
-            continue;
-        }
-        if (project.used_components.contains(mod_instance->rtlConcreteClassName()))
+        if (mod_instance->component) continue;
+        if (external_modules.contains(mod_instance->rtlConcreteClassName()))
             throw VulException("Generated RTL name conflicts with component module at " +
                 mod_instance->concatInstancePath("::"));
 
@@ -428,10 +435,11 @@ static int runVulRTLGen(int argc, char * argv[]) {
     if (!project.used_components.empty()) {
         VulErrorContextGuard guard("writing component RTL file list");
         vector<string> file_list;
-        for (const auto &[name, package] : project.used_components) {
-            package->copyFiles(*package->rtl, out_path);
+        for (const auto &[name, files] : project.used_components) {
+            const auto &package = project.components.at(name);
+            package->copyFiles(files, out_path);
             file_list.push_back("+incdir+" + package->outputPath().generic_string());
-            for (const auto &file : package->rtl->sources)
+            for (const auto &file : files.sources)
                 file_list.push_back("\"" + (package->outputPath() / file).generic_string() + "\"");
         }
         if (release) {

@@ -66,7 +66,7 @@ OffsetRelay/
 | `manifest.json` | 记录包格式版本、模块名和实现文件 |
 | `header.uh` | 按[项目头文件语法](2-header.md)声明全局常量和类型。没有全局定义时可留空 |
 | `interface.vul` | 声明仿真和 RTL 共用的参数与端口 |
-| 仿真入口 `.vul` | 提供根仿真实现，具体路径由 `simulation.source` 指定 |
+| 仿真入口 `.vul` | 提供根仿真实现，每项实现用 `source` 指定路径 |
 
 以下是 [OffsetRelay 的清单](../../example-component/OffsetRelay/manifest.json)。
 
@@ -87,8 +87,8 @@ OffsetRelay/
 | --- | --- |
 | `format_version` | 必填，整数 `1` |
 | `module` | 必填，指定包的公开模块名 |
-| `simulation.source` | 必填，指向唯一仿真入口 `.vul` |
-| `rtl.source` | 提供 `rtl` 时必填，指向 RTL 入口 `.sv` |
+| `simulation` | 必填，单个实现对象或非空的有序实现数组，每项用 `source` 指向仿真入口 `.vul` |
+| `rtl` | 可选，单个实现对象或非空的有序实现数组，每项用 `source` 指向 RTL 入口 `.sv` |
 
 仅仿真包省略整个 `rtl` 字段。清单中的路径相对于包根目录，使用 `/` 分隔。文件须存在且为普通文件。工具拒绝绝对路径、含 `.` 或 `..` 的路径、符号链接和重复条目。
 
@@ -99,6 +99,88 @@ OffsetRelay/
 build/vulsimgen -m example/component_relay/Main.utb \
     --component build/OffsetRelay.vulcomp -o build/relay-from-zip
 bash build/relay-from-zip/run.sh
+```
+
+## 按实例参数选择实现
+
+同一个预制件的所有实现共用 `header.uh` 和 `interface.vul`。可以只给其中一个后端配置多种实现。生成器展开每个实例时，先确定 `PARAM` 覆盖值和 `COORD` 绑定值，再按公开接口的声明顺序求值。已有覆盖值的参数直接使用该值，其余参数按默认表达式计算，可以引用前面参数的实际值。最后用求值结果匹配当前后端的候选项。选择在生成时完成，无需运行时分支。
+
+[StepCounter](../../example-component/StepCounter/manifest.json) 在接口中声明 `PARAMETER(STEP, 1)` 和 `PARAMETER(DELTA, STEP * 2)`。当增量为零时，仿真和 RTL 均直接返回零，其他实例使用累加器。两个后端可以采用不同的规则顺序。
+
+```json
+{
+  "format_version": 1,
+  "module": "StepCounter",
+  "simulation": [
+    {
+      "when": [{"parameter": "DELTA", "op": "==", "value": 0}],
+      "source": "sim/Constant.vul",
+      "files": []
+    },
+    {
+      "source": "sim/Counting.vul",
+      "files": ["sim/Accumulator.vul"]
+    }
+  ],
+  "rtl": [
+    {
+      "when": [{"parameter": "DELTA", "op": "!=", "value": 0}],
+      "module": "StepCounterActive",
+      "source": "rtl/Active.sv",
+      "files": ["rtl/step.svh"]
+    },
+    {
+      "module": "StepCounterZero",
+      "source": "rtl/Zero.sv",
+      "files": []
+    }
+  ]
+}
+```
+
+- 按数组顺序选取第一个满足条件的实现。省略 `when` 表示无条件匹配，只能放在末尾。可以省略兜底项，届时没有命中的实例会报错，诊断包含后端、实例路径和实际参数值。
+- `when` 是非空数组，所有比较都必须成立。`parameter` 引用公开接口中的 `PARAMETER`，`value` 为有符号 64 位 JSON 整数。`op` 支持 `==`、`!=`、`<`、`<=`、`>` 和 `>=`。例如，用下面的条件选择步长在 1 到 4 之间且增量为正的实例。
+
+```json
+{
+  "when": [
+    {"parameter": "STEP", "op": ">=", "value": 1},
+    {"parameter": "STEP", "op": "<=", "value": 4},
+    {"parameter": "DELTA", "op": ">", "value": 0}
+  ],
+  "source": "sim/Counting.vul",
+  "files": ["sim/Accumulator.vul"]
+}
+```
+
+### 文件范围和编译顺序
+
+每项的 `files` 列出相对于包根目录的辅助文件，入口由 `source` 自动加入。数组项省略 `files` 等效于 `[]`。单个对象省略 `files` 时沿用原有的入口目录递归发现规则，显式指定 `files` 即可限定范围。
+
+| 后端 | 可列入 `files` 的文件 |
+| --- | --- |
+| `simulation` | 包内子模块 `.vul`、C++ 辅助源码 `.cpp` 和头文件 `.hpp`、ROM 数据 `.hex` 和 `.mem` |
+| `rtl` | 辅助源码 `.sv`、头文件 `.svh` 和 `.vh`、数据 `.hex` 和 `.mem` |
+
+工具在导入时检查清单中的路径、文件和条件参数名。生成时只使用当前后端命中的实现。不同实现可以有同名的私有 VUL 模块，每个实现按自己的文件列表解析。显式列出的 ROM 数据按当前 `.vul` 所在目录、包根目录的顺序解析，输出保留包内相对路径。共享文件按路径去重。C++ 辅助符号和 SV 模块名须能共同编译。
+
+RTL 每项可通过 `module` 指定实际例化的 SV 顶层名，默认取包的公开模块名。同时选中的不同入口文件须使用不同的 SV 顶层名。工具按每项 `files` 中的顺序编译辅助 `.sv`，再编译该项入口。多项共享源码时会合并顺序约束，出现循环则报错。
+
+### 运行示例
+
+[示例工程](../../example/component_variants/README.md) 的 [Top.vul](../../example/component_variants/Top.vul) 声明了一个三元素数组。
+
+```cpp
+CHILD_INSTANCE(StepCounter, lanes, dims=[3], PARAM(STEP)=COORD(0));
+```
+
+三个实例的 `DELTA` 分别为 0、2、4。如果再指定 `PARAM(DELTA)=0`，三个实例会全部选中常量实现。保持示例原样运行，两条路径都应依次输出 `0 0 0`、`0 2 4`、`0 4 8` 三组计数值。
+
+```sh
+build/vulsimgen -m example/component_variants/Main.utb -c example-component/StepCounter -o build/step-sim
+bash build/step-sim/run.sh
+build/vulrtlgen -m example/component_variants/Main.utb -c example-component/StepCounter -o build/step-rtl
+bash build/step-rtl/run.sh
 ```
 
 ## 包头与全局符号
@@ -145,19 +227,19 @@ QUERY(snapshot, OffsetRelayWord) {
 }
 ```
 
-包内 `CHILD_INSTANCE` 只在入口文件所在目录及其子目录中查找当前包的 `.vul` 文件。内部模块按文件名解析，包内重名和递归实例化会报错。包内模块可以采用普通 `INTERFACE()` 写法。ROM 初始化资源从当前包中查找，复制到输出目录的 `components/<模块名>/` 下。
+包内 `CHILD_INSTANCE` 按选中实现的 `files` 查找 `.vul` 文件。自动发现模式会搜索入口所在目录及其子目录。内部模块按文件名解析，同一实现内重名和递归实例化会报错。包内模块可以采用普通 `INTERFACE()` 写法。ROM 初始化资源从当前包中查找，复制到输出目录的 `components/<模块名>/` 下。
 
 `vulsimgen` 为根模块及包内子实例生成标准 `.decl.hpp` 和 `.impl.hpp`。生成的构建脚本使用普通仿真入口编译。预制件的 VULC++ 仿真实现和包内仿真层级均视为不可综合。RTL 的模块边界由 `interface.vul` 给出，实现由 `rtl` 清单提供。
 
 ## 在仿真中使用 C++ 辅助代码
 
-`simulation.source` 仍是唯一仿真入口。示例将辅助 `.hpp` 和 `.cpp` 与 `.vul` 一同放在 `sim/`。工具递归发现仿真入口所在目录下的 `.hpp` 和 `.cpp`，将这些文件复制到 `components/<模块名>/` 并保留包内相对路径。`build.sh`、`run.sh`、`release.sh` 和 `debug.sh` 都会编译并链接发现的每个 `.cpp`。
+每个实现有一个仿真入口。OffsetRelay 示例将辅助 `.hpp` 和 `.cpp` 与 `.vul` 一同放在 `sim/`。自动发现模式递归查找仿真入口所在目录下的 `.hpp` 和 `.cpp`，将这些文件复制到 `components/<模块名>/` 并保留包内相对路径。`build.sh`、`run.sh`、`release.sh` 和 `debug.sh` 都会编译并链接发现的每个 `.cpp`。
 
-根模块及包内子模块可在文件顶层用无条件的 `#include "相对路径.hpp"` 引用自动发现的头文件。工具先按当前 `.vul` 文件所在目录解析，再按包根目录解析，并将引用写入对应的生成 `.decl.hpp`。头文件由 C++ 编译器处理，可为行为实现提供普通 C++ 类型和函数。VULC++ 接口及硬件资源类型仍按 VULC++ 规则声明。出站 REQUEST 调用写在 `.vul` 行为中，以便调度器分析。
+根模块及包内子模块可在文件顶层用无条件的 `#include "相对路径.hpp"` 引用当前实现的头文件。工具先按当前 `.vul` 文件所在目录解析，再按包根目录解析，并将引用写入对应的生成 `.decl.hpp`。头文件由 C++ 编译器处理，可为行为实现提供普通 C++ 类型和函数。VULC++ 接口及硬件资源类型仍按 VULC++ 规则声明。出站 REQUEST 调用写在 `.vul` 行为中，以便调度器分析。
 
 ## SystemVerilog 实现
 
-`rtl.source` 中的顶层模块名必须与 `manifest.module` 一致，端口包括 `clk`、低有效 `rstn` 和公开接口对应的信号。RTL 参数与 VULC++ 接口中的 `PARAMETER` 同名，由父模块传入每个实例求值后的参数。接口信号遵循与普通生成模块相同的规则。
+RTL 入口中的顶层模块名必须与该项的 `module` 一致，省略时使用包的公开模块名，端口包括 `clk`、低有效 `rstn` 和公开接口对应的信号。RTL 参数与 VULC++ 接口中的 `PARAMETER` 同名，由父模块传入每个实例求值后的参数。接口信号遵循与普通生成模块相同的规则。
 
 | 信号 | SERVICE 方向 | REQUEST 方向 |
 | --- | --- | --- |
@@ -168,8 +250,8 @@ QUERY(snapshot, OffsetRelayWord) {
 
 QUERY 为输出 `<port>__query__`。结构体字段按声明顺序从低位向高位打包。事务数组用展开后的非打包数组维度表示，索引与 VULC++ 展平规则一致。辅助 SystemVerilog 模块名应在整个综合工程中唯一。
 
-普通 RTL 后端和 `--circt` 均直接例化包中模块。工具递归发现 RTL 入口所在目录下的 `.sv`、`.svh` 和 `.vh`，并复制到 `components/<模块名>/`。
+普通 RTL 后端和 `--circt` 均直接例化包中模块。自动发现模式递归查找 RTL 入口所在目录下的 `.sv`、`.svh` 和 `.vh`，并复制到 `components/<模块名>/`。
 
-普通模式在输出根目录生成 `components.f`，供 Verilator 脚本自动读取。文件中用 `+incdir+` 指定包根目录，先按包内路径排序列出辅助 `.sv`，再列出入口源码。
+普通模式在输出根目录生成 `components.f`，供 Verilator 脚本自动读取。文件中用 `+incdir+` 指定包根目录。自动发现模式先按包内路径排序列出辅助 `.sv`，再列出入口源码。
 
-`--release` 模式只保留 RTL 源码和头文件，将同样的包含路径和源码顺序打印到终端。运行综合工具时，从输出根目录按打印顺序加入预制件源码，再加入其余工程 RTL。例如，`OffsetRelay` 需要将 `components/OffsetRelay` 加入包含路径，编译 `components/OffsetRelay/rtl/OffsetRelay.sv`。
+`--release` 模式将同样的包含路径和源码顺序打印到终端。除 RTL 源码和头文件外，发布目录还会保留命中实现显式列出的 `.hex` 和 `.mem` 数据文件。数据文件按包内路径复制，不加入源码编译列表。运行综合工具时，从输出根目录按打印顺序加入预制件源码，再加入其余工程 RTL。例如，`OffsetRelay` 需要将 `components/OffsetRelay` 加入包含路径，编译 `components/OffsetRelay/rtl/OffsetRelay.sv`。

@@ -522,6 +522,8 @@ CHILD_INSTANCE(DiagNode, mesh, dims=[HEI, WID], PARAM(WIDTH)=32);
 - `PARAM(param)=value`：覆盖子模块中的 `PARAMETER`。
 - `PARAM(param)=COORD(dim)`：将本级数组坐标绑定到子模块已有 `PARAMETER`；可只绑定部分维度，同一 `PARAM(param)` 只能赋值一次，常量赋值与坐标绑定互斥。绑定参数可显式下传，内部坐标不自动成为下级普通参数。详见第 8 章。
 
+当子模块是预制件时，生成器用每个实例求值后的公开参数[选择仿真或 RTL 实现](10-components.md#按实例参数选择实现)。同一数组中的元素可以通过 `COORD` 选中不同实现。
+
 ### USE_CHILD_SERVICE(instance, service, alias, dims=[N], ARG(...), RESP(...))
 
 把子实例服务端口引入当前模块行为代码：

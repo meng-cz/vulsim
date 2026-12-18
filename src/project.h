@@ -34,7 +34,7 @@ struct VulStaticProject {
 
     vulcomponent::Extractions   component_extractions;
     vulcomponent::Index         components;
-    vulcomponent::Index         used_components;
+    std::map<string, vulcomponent::Files> used_components;
 
     VulStaticTestHarnessModule  test_harness;
     shared_ptr<VulStaticModuleInstance> top_module_instance;

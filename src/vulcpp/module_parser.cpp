@@ -61,7 +61,7 @@ string scanModuleProjectPath(const string &filepath) {
 }
 
 static void collectSimulationHeaders(
-    VCPPModuleContext &context, const vector<string> &lines, const vulcomponent::Package &package
+    VCPPModuleContext &context, const vector<string> &lines, const vulcomponent::Selection &selection
 ) {
     static const std::regex directive(R"(^\s*#\s*([a-zA-Z_]+)\b)");
     static const std::regex quoted_header(R"inc(^\s*#\s*include\s*"([^"]+\.hpp)"\s*$)inc");
@@ -81,7 +81,8 @@ static void collectSimulationHeaders(
                 context.getOriginalPosition({static_cast<int32_t>(i), 0})};
             if (conditional_depth != 0)
                 throw VulException("Component C++ header includes in .vul must be unconditional");
-            auto output_header = package.resolveSimulationHeader(context.temp.filepath, match[1].str()).generic_string();
+            auto file = selection.resolveSimulationFile(context.temp.filepath, match[1].str());
+            auto output_header = (selection.package->outputPath() / file).generic_string();
             if (seen.insert(output_header).second)
                 context.temp.simulation_headers.push_back(std::move(output_header));
         }
@@ -89,11 +90,11 @@ static void collectSimulationHeaders(
 }
 
 static vector<MacroEntry> readModuleEntries(VCPPModuleContext &context, const string &path,
-                                            const vulcomponent::Package *simulation_package = nullptr) {
+                                            const vulcomponent::Selection *simulation_model = nullptr) {
     context.temp.filepath = path;
     auto stripped = stripComments(readFileLines(path));
     context.line_mapping = std::move(stripped.mapping);
-    if (simulation_package) collectSimulationHeaders(context, stripped.lines, *simulation_package);
+    if (simulation_model) collectSimulationHeaders(context, stripped.lines, *simulation_model);
     auto entries = findAllMacroEntries(stripped.lines);
     for (auto &entry : entries) {
         VulErrorContextGuard guard{"Declaration at " + context.getOriginalPosition(entry.pos)};
@@ -111,7 +112,7 @@ VulTempModule parseTempModule(
     bool is_global_header,
     bool is_component_interface,
     const string &external_interface_path,
-    const vulcomponent::Package *simulation_package
+    const vulcomponent::Selection *simulation_model
 ) {
     vulsource::requireExtension(module_filepath,
         is_global_header ? vulsource::HeaderExtension : vulsource::ModuleExtension,
@@ -141,7 +142,7 @@ VulTempModule parseTempModule(
         external_interface->entries.clear();
     }
 
-    auto macro_entries = readModuleEntries(context, module_filepath, simulation_package);
+    auto macro_entries = readModuleEntries(context, module_filepath, simulation_model);
     takeProjectPath(macro_entries, context);
     if (external_interface) {
         if (std::any_of(macro_entries.begin(), macro_entries.end(),

@@ -120,7 +120,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
                 parameters += "." + parameter + "(" + literal + ")";
             }
         }
-        const auto module_name = child.component ? child.component->module : child.rtlConcreteClassName();
+        const auto module_name = child.component ? child.component->implementation.rtl_module : child.rtlConcreteClassName();
         ctx.rtl_inst.push_back(module_name + (parameters.empty() ? "" : " #(" + parameters + ")") + " " + name + " (\n");
         for (size_t idx = 0; idx < bindings.size(); ++idx) ctx.rtl_inst.push_back("  " + bindings[idx] + (idx + 1 == bindings.size() ? "" : ",") + "\n");
         ctx.rtl_inst.push_back(");\n");

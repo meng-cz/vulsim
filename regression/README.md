@@ -36,6 +36,8 @@
 
 [生成路径检查](smoke_paths.py) 检查多文件头的依赖顺序、循环包含诊断和实现版本选择。它还用阵列工程检查坐标绑定、通配连接和跟踪代码，用 DMA 工程检查事务调度和请求转发，并对含预制件的发布版 RTL 运行 Verilator lint。
 
+[预制件专项](generator_components.py) 的 lite 路径检查参数匹配、同名私有模块与 ROM 隔离、文件去重和 RTL 编译顺序，并运行多实现 VUL 仿真。full 路径还会对多实现数组运行原生 RTL 与 CIRCT 的 Verilator 仿真。
+
 [RTL 发布检查](generator_release.py) 检查发布目录的文件类型，使用普通模式生成的外部驱动仿真发布版 RTL。`lite` 验证 8 位 ROM 的稀疏地址、重复写入和位宽截断。`full` 增加 72 位卷积核 ROM，并在原生和 CIRCT 后端上运行这两组用例。
 
 [冒烟工程](smoke/Smoke.vul) 将下列配置放在同一模块中，每个后端只编译一次。[测试程序](smoke/Main.utb) 用短序列逐周期核对结果。

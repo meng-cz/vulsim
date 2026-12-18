@@ -196,7 +196,7 @@ int simgenStatic(const SimGenArgs &args) {
         group.impl_debug.insert(group.impl_debug.end(), codes.impl_debug.begin(), codes.impl_debug.end());
         grouped_impl_paths[decl_path] = mod_instance->simImplPath();
         for (const auto &res_file : codes.resource_files) {
-            const auto &package = mod_instance->simulation_package;
+            const auto package = mod_instance->component ? mod_instance->component->package : nullptr;
             const auto output_resource = package ? package->simulationResourcePath(res_file) : std::filesystem::path(res_file);
             if (!copied_resources.insert(output_resource.generic_string()).second) continue;
             const std::filesystem::path src_file = vulresource::findShallowestProjectResource(
@@ -256,9 +256,10 @@ int simgenStatic(const SimGenArgs &args) {
     }
 
     string source_args = "main.cpp";
-    for (const auto &[name, package] : project.used_components) {
-        package->copyFiles(package->simulation_cpp, out_path);
-        for (const auto &file : package->simulation_cpp.sources)
+    for (const auto &[name, files] : project.used_components) {
+        const auto &package = project.components.at(name);
+        package->copyFiles(files, out_path);
+        for (const auto &file : files.sources)
             source_args += " " + shellSingleQuote((package->outputPath() / file).generic_string());
     }
 

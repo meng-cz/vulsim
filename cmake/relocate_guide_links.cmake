@@ -1,0 +1,10 @@
+# In the build and install trees userguide/ is a sibling of both example directories.
+file(GLOB guides "${GUIDE_DIR}/*.md")
+foreach(guide IN LISTS guides)
+    file(READ "${guide}" original)
+    string(REPLACE "](../../example/" "](../example/" updated "${original}")
+    string(REPLACE "](../../example-component/" "](../example-component/" updated "${updated}")
+    if(NOT updated STREQUAL original)
+        file(WRITE "${guide}" "${updated}")
+    endif()
+endforeach()

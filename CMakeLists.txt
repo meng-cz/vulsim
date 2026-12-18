@@ -191,6 +191,8 @@ add_custom_target(copy_project_dirs ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/doc/userguide"
             "${CMAKE_CURRENT_BINARY_DIR}/userguide"
+    COMMAND ${CMAKE_COMMAND} "-DGUIDE_DIR=${CMAKE_CURRENT_BINARY_DIR}/userguide"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/relocate_guide_links.cmake"
     ${VULLIB_COPY_COMMANDS}
     COMMENT "Copying runtime files, examples, and userguide into build directory"
 )

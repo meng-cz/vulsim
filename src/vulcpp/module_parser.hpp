@@ -25,7 +25,7 @@ VulTempModule parseTempModule(
     bool is_global_header = false,
     bool is_component_interface = false,
     const string &external_interface_path = {},
-    const vulcomponent::Package *simulation_package = nullptr
+    const vulcomponent::Selection *simulation_model = nullptr
 );
 
 // Read file-level PROJECT before parsing global headers.

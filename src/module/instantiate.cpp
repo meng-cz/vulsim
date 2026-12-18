@@ -16,6 +16,25 @@
 #include "cppparse.hpp"
 #include <regex>
 
+VulStaticConfigLib resolveModuleParameters(
+    const VulTempModule &temp, const VulStaticConfigLib &param_overrides, VulStaticConfigLib &local_config_lib
+) {
+    VulStaticConfigLib parameters;
+    for (const auto &param : temp.params) {
+        VulErrorContextGuard _err{"Processing parameter '" + param.name + "'"};
+        ConfigRealValue value;
+        auto override_iter = param_overrides.find(param.name);
+        if (override_iter != param_overrides.end()) {
+            value = override_iter->second;
+        } else {
+            value = calculateConstexprValue(param.value, local_config_lib);
+        }
+        local_config_lib[param.name] = value;
+        parameters[param.name] = value;
+    }
+    return parameters;
+}
+
 void instantiateModule(
     VulStaticModuleInstance &instance,
     const VulTempModule &temp,
@@ -48,18 +67,7 @@ void instantiateModule(
         local_config_lib[conf.name] = value;
         instance.local_consts[conf.name] = value;
     }
-    for (const auto &param : temp.params) {
-        VulErrorContextGuard _err{"Processing parameter '" + param.name + "'"};
-        ConfigRealValue value;
-        auto override_iter = param_overrides.find(param.name);
-        if (override_iter != param_overrides.end()) {
-            value = override_iter->second;
-        } else {
-            value = calculateConstexprValue(param.value, local_config_lib);
-        }
-        local_config_lib[param.name] = value;
-        instance.local_parameters[param.name] = value;
-    }
+    instance.local_parameters = resolveModuleParameters(temp, param_overrides, local_config_lib);
 
     for (const auto &bundle : temp.bundles) {
         VulErrorContextGuard _err{"Processing bundle '" + bundle.name + "'"};

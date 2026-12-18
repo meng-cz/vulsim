@@ -1,0 +1,8 @@
+REQUEST(report, ARG(uint32_t) a, ARG(uint32_t) b, ARG(uint32_t) c);
+CHILD_INSTANCE(StepCounter, lanes, dims=[3], PARAM(STEP)=COORD(0));
+USE_CHILD_QUERY(lanes[*], count, counts, uint32_t);
+
+TICK_IMPL() {
+    auto values = counts();
+    report(values[0], values[1], values[2]);
+}

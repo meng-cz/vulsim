@@ -337,7 +337,7 @@ struct VulTempQueue {
     string deq_width;
 };
 
-namespace vulcomponent { struct Package; }
+namespace vulcomponent { struct Selection; }
 
 struct VulTempModule {
     vector<string> simulation_headers;
@@ -606,8 +606,7 @@ inline string concreteInstanceName(const string &name, const vector<ConfigRealVa
 }
 
 struct VulStaticModuleInstance {
-    shared_ptr<const vulcomponent::Package> component;
-    shared_ptr<const vulcomponent::Package> simulation_package;
+    shared_ptr<const vulcomponent::Selection> component;
     vector<string> simulation_headers;
     std::map<string, vector<ConfigRealValue>> child_service_shapes;
     bool child_service_ports_materialized = false;
@@ -764,6 +763,10 @@ struct VulStaticModuleInstance {
     InstanceName instance_decl_name; // empty for top / synthetic instances
     vector<ConfigRealValue> instance_array_indices; // empty for scalar instance or top
 };
+
+VulStaticConfigLib resolveModuleParameters(
+    const VulTempModule &temp, const VulStaticConfigLib &overrides, VulStaticConfigLib &scope
+);
 
 void instantiateModule(
     VulStaticModuleInstance &instance,

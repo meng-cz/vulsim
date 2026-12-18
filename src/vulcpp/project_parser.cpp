@@ -415,10 +415,12 @@ VulStaticProject parseVcppStaticProjectImpl(
         };
         const auto canonical_top = canonical(top_path);
         for (const auto &[name, component] : project.components) {
-            const auto source_root = (component->root / component->simulation_source).parent_path();
-            const auto relative = canonical_top.lexically_relative(source_root);
-            if (!relative.empty() && *relative.begin() != "..")
-                throw VulException("Component simulation source cannot be used as the project top: " + top_path.string());
+            const auto relative = canonical_top.lexically_relative(component->root);
+            for (const auto &impl : component->simulation) {
+                if (relative == impl.source || std::find(impl.private_modules.begin(), impl.private_modules.end(),
+                                                         relative) != impl.private_modules.end())
+                    throw VulException("Component simulation source cannot be used as the project top: " + top_path.string());
+            }
         }
         rejectCollision(top_path);
         for (const auto &source : projectSources())
@@ -479,16 +481,31 @@ VulStaticProject parseVcppStaticProjectImpl(
     uint32_t instance_count = 0;
     VulTempModuleCache temp_module_cache;
     struct ComponentModules {
-        VulTempModule interface;
+        shared_ptr<const vulcomponent::Selection> selection;
         unordered_map<ModuleName, path> sources;
         VulTempModuleCache parsed;
     };
-    unordered_map<ModuleName, ComponentModules> component_modules;
+    VulTempModuleCache interfaces;
+    using Implementation = vulcomponent::Implementation;
+    unordered_map<const Implementation *, ComponentModules> component_modules;
+    std::map<string, std::set<const Implementation *>> used;
+    const bool simulation = component_backend == VulComponentBackend::Simulation;
     for (const auto &[name, package] : project.components) {
         VulErrorContextGuard guard{"parsing interface of component " + package->origin.string()};
         const auto interface_file = package->root / "interface.vul";
-        auto &modules = component_modules[name];
-        modules.interface = parseTempModule(name, interface_file.string(), &project.global_names, false, true);
+        auto &interface = interfaces[name];
+        interface = parseTempModule(name, interface_file.string(), &project.global_names, false, true);
+        std::unordered_set<string> parameters;
+        for (const auto &param : interface.params) parameters.insert(param.name);
+        for (const auto *backend : {&package->simulation, &package->rtl}) {
+            for (const auto &impl : *backend) {
+                for (const auto &condition : impl.when) {
+                    if (!parameters.contains(condition.parameter))
+                        throw VulException("Unknown component PARAMETER " + condition.parameter +
+                            " in condition for " + impl.source.string());
+                }
+            }
+        }
     }
 
     while (!todo_queue.empty()) {
@@ -498,37 +515,43 @@ VulStaticProject parseVcppStaticProjectImpl(
         VulErrorContextGuard _err{"parsing instance " + instance_ptr->concatInstancePath("::", true) + " of module " + instance_ptr->module_name};
         const ModuleName& mod_name = instance_ptr->module_name;
         const VulTempModule *temp_mod_ptr = nullptr;
-        if (instance_ptr->parent) instance_ptr->simulation_package = instance_ptr->parent->simulation_package;
-        if (!instance_ptr->simulation_package) {
-            if (auto component = project.components.find(mod_name); component != project.components.end()) {
-                instance_ptr->component = component->second;
-                project.used_components.emplace(*component);
-                if (component_backend == VulComponentBackend::Simulation)
-                    instance_ptr->simulation_package = component->second;
-                else
-                    temp_mod_ptr = &component_modules.at(mod_name).interface;
+        if (instance_ptr->parent && instance_ptr->parent->component) {
+            instance_ptr->component = instance_ptr->parent->component;
+        } else if (auto component = project.components.find(mod_name); component != project.components.end()) {
+            const auto &package = component->second;
+            const auto &interface = interfaces.at(mod_name);
+            auto scope = project.global_configlib;
+            auto parameters = resolveModuleParameters(interface, config_overrides, scope);
+            for (const auto &[name, value] : config_overrides)
+                if (!parameters.contains(name)) throw VulException("Unknown child PARAMETER: " + name);
+            const auto &impl = package->select(simulation, parameters, instance_ptr->concatInstancePath("::"));
+            config_overrides = std::move(parameters);
+            auto &selection = component_modules[&impl].selection;
+            if (!selection) {
+                selection = std::make_shared<vulcomponent::Selection>(package, impl);
+                used[mod_name].insert(&impl);
             }
+            instance_ptr->component = selection;
+            if (!simulation) temp_mod_ptr = &interface;
         }
 
-        if (const auto &package = instance_ptr->simulation_package) {
+        if (simulation && instance_ptr->component) {
+            const auto &selection = instance_ptr->component;
+            const auto &package = selection->package;
+            const auto &impl = selection->implementation;
             VulErrorContextGuard guard{"loading simulation module from component " + package->origin.string()};
-            for (auto parent = instance_ptr->parent; parent && parent->simulation_package == package; parent = parent->parent)
+            for (auto parent = instance_ptr->parent; parent && parent->component == selection; parent = parent->parent)
                 if (parent->module_name == mod_name)
                     throw VulException("Recursive component simulation instantiation of " + mod_name);
 
-            auto &modules = component_modules.at(package->module);
+            auto &modules = component_modules.at(&impl);
             if (modules.sources.empty()) {
-                const path entry_source = package->root / package->simulation_source;
-                const path source_root = entry_source.parent_path();
-                modules.sources.emplace(package->module, entry_source);
-                for (const auto &entry : recursive_directory_iterator(source_root)) {
-                    if (entry.path().extension() != vulsource::ModuleExtension || !entry.is_regular_file() ||
-                        entry.path() == entry_source || entry.path() == package->root / "interface.vul") continue;
-                    if (entry.path().stem() == package->module) continue;
-                    const auto [previous, inserted] = modules.sources.emplace(entry.path().stem().string(), entry.path());
+                modules.sources.emplace(package->module, package->root / impl.source);
+                for (const auto &file : impl.private_modules) {
+                    const auto [previous, inserted] = modules.sources.emplace(file.stem().string(), package->root / file);
                     if (!inserted)
                         throw VulException("Duplicate component simulation module: " + previous->second.string() +
-                            " and " + entry.path().string());
+                            " and " + file.string());
                 }
             }
             const auto source = modules.sources.find(mod_name);
@@ -536,10 +559,10 @@ VulStaticProject parseVcppStaticProjectImpl(
                 throw VulException("Component simulation module not found in package: " + mod_name);
             auto parsed = modules.parsed.find(mod_name);
             if (parsed == modules.parsed.end()) {
-                const auto interface_path = instance_ptr->component ? (package->root / "interface.vul").string() : "";
+                const auto interface_path = mod_name == package->module ? (package->root / "interface.vul").string() : "";
                 parsed = modules.parsed.emplace(mod_name,
                     parseTempModule(mod_name, source->second.string(), &project.global_names,
-                        false, false, interface_path, package.get())).first;
+                        false, false, interface_path, selection.get())).first;
             }
             temp_mod_ptr = &parsed->second;
         } else if (!temp_mod_ptr) {
@@ -563,9 +586,13 @@ VulStaticProject parseVcppStaticProjectImpl(
             if (!instance_ptr->local_parameters.contains(name))
                 throw VulException("Unknown child PARAMETER: " + name);
         }
-        if (instance_ptr->simulation_package) {
-            for (const auto &rom : instance_ptr->roms)
-                instance_ptr->simulation_package->simulationResourcePath(rom.init_path);
+        if (simulation && instance_ptr->component) {
+            const auto &model = *instance_ptr->component;
+            for (auto &rom : instance_ptr->roms) {
+                if (!model.implementation.auto_discover)
+                    rom.init_path = model.resolveSimulationFile(instance_ptr->filepath, rom.init_path).generic_string();
+                model.package->simulationResourcePath(rom.init_path);
+            }
         }
 
         instance_ptr->instance_id = instance_count++;
@@ -598,28 +625,26 @@ VulStaticProject parseVcppStaticProjectImpl(
             expand(0);
         }
     }
+    for (const auto &[name, implementations] : used)
+        project.used_components.emplace(name, project.components.at(name)->selectedFiles(implementations));
     project.top_module_instance = top_instance;
 
     materializeConcreteConnections(project.top_module_instance);
     validateStaticProject(project);
 
     printf("Successfully parsed project. Summary:\n");
-    size_t component_count = project.used_components.size();
-    if (component_backend == VulComponentBackend::Simulation) {
-        component_count = 0;
-        for (const auto &[name, modules] : component_modules) component_count += modules.parsed.size();
-    }
+    size_t component_count = 0;
+    for (const auto &[impl, modules] : component_modules) component_count += simulation ? modules.parsed.size() : 1;
     printf("Parse %zu modules:\n", module_file_path_cache.size() + component_count);
     for (const auto& [mod_name, mod_path] : module_file_path_cache) {
         printf("  [%s]: %s\n", mod_name.c_str(), mod_path.string().c_str());
     }
-    for (const auto &[name, package] : project.used_components)
-        printf("  [%s]: component %s\n", name.c_str(), package->origin.string().c_str());
-    if (component_backend == VulComponentBackend::Simulation) {
-        for (const auto &[name, modules] : component_modules) {
-            for (const auto &[module, parsed] : modules.parsed)
-                if (module != name) printf("  [%s::%s]: %s\n", name.c_str(), module.c_str(), parsed.filepath.c_str());
-        }
+    for (const auto &[impl, modules] : component_modules) {
+        const auto &package = modules.selection->package;
+        printf("  [%s]: component %s (%s)\n", package->module.c_str(), package->origin.string().c_str(), impl->source.string().c_str());
+        for (const auto &[module, parsed] : modules.parsed)
+            if (module != package->module)
+                printf("  [%s::%s]: %s\n", package->module.c_str(), module.c_str(), parsed.filepath.c_str());
     }
     printf("Instance hierarchy:\n");
     vector<pair<shared_ptr<VulStaticModuleInstance>, size_t>> dfs_stack;

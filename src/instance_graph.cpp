@@ -152,17 +152,19 @@ void materializeLocalConnections(VulStaticModuleInstance &module) {
 vector<ModuleDefinition> groupModuleDefinitions(const shared_ptr<VulStaticModuleInstance> &root) {
     vector<ModuleDefinition> definitions;
     struct Variants {
-        std::map<VulStaticConfigLib, size_t> by_parameters;
+        // Private children from different implementations may share both path and parameters.
+        std::map<std::pair<shared_ptr<const vulcomponent::Selection>, VulStaticConfigLib>, size_t> by_parameters;
         size_t next_suffix = 0;
     };
     std::map<vector<string>, Variants> by_path;
     size_t next_index = 0;
-    // Equal parameters at one declaration give identical subtrees. Preorder keeps
+    // Equal implementations and parameters at one declaration give identical subtrees. Preorder keeps
     // relative child offsets constant even when other variants have different sizes.
     auto visit = [&](auto &self, const shared_ptr<VulStaticModuleInstance> &node) -> void {
         node->preorder_index = next_index++;
         auto &variants = by_path[node->normalizedInstancePath()];
-        auto [entry, inserted] = variants.by_parameters.emplace(node->local_parameters, definitions.size());
+        auto [entry, inserted] = variants.by_parameters.emplace(
+            std::make_pair(node->component, node->local_parameters), definitions.size());
         if (inserted) {
             // A sibling can legally be named e.g. "lane__v1". Leave its name
             // and RTL output path available when assigning variant suffixes.

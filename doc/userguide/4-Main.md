@@ -16,13 +16,13 @@ PARAMETER(name=WIDTH, value=32);
 
 ## 发布硬件 RTL
 
-`vulrtlgen -r`（`--release`）只输出 SystemVerilog 源码和预制件使用的 RTL 头文件。使用 `-m` 时仍会读取 Main 中的工程绑定和参数，但发布目录中没有仿真 Main、C++ 头文件、运行脚本或调试文件。原生和 CIRCT 后端遵循相同规则。
+`vulrtlgen -r`（`--release`）输出 SystemVerilog 源码、预制件使用的 RTL 头文件，以及选中实现的 `files` 中列出的 `.hex` 和 `.mem` 数据文件。使用 `-m` 时仍会读取 Main 中的工程绑定和参数，但发布目录中没有仿真 Main、C++ 头文件、运行脚本或调试文件。原生和 CIRCT 后端遵循相同规则。
 
 ```sh
 build/vulrtlgen -m regression/smoke/Main.utb --release -o build/smoke-release
 ```
 
-此例的顶层文件为 `build/smoke-release/sim/top.sv`。目录名 `sim` 来自 Main 的实例层级。发布时会将 [ROM 初值](6-bram.md) 写入 RTL。使用[预制件](10-components.md)时，生成器在终端列出编译顺序和包含路径。
+此例的顶层文件为 `build/smoke-release/sim/top.sv`。目录名 `sim` 来自 Main 的实例层级。发布时，生成器会将 VUL 模块声明的 [ROM 初值](6-bram.md) 写入 RTL。使用[预制件](10-components.md)时，生成器在终端列出编译顺序和包含路径。
 
 ## REQUEST 与 SERVICE
 

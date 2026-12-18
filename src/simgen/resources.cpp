@@ -134,14 +134,16 @@ void emitResources(ModuleGenContext &ctx) {
     // generate rom
     for (const auto &rom : mod.roms) {
         VulErrorContextGuard context_guard("processing rom " + rom.name);
-        bram_resources_files.push_back(rom.init_path);
+        // Explicit component data files are already copied with their package-relative paths.
+        if (!mod.component || mod.component->implementation.auto_discover)
+            bram_resources_files.push_back(rom.init_path);
         string rom_class = ROMClassName + "<" +
             std::to_string(rom.data_width) + ", " +
             std::to_string(rom.addr_size) + ", " +
             std::to_string(rom.read_ports) + ">";
 
-        const auto init_path = mod.simulation_package
-            ? mod.simulation_package->simulationResourcePath(rom.init_path).generic_string() : rom.init_path;
+        const auto init_path = mod.component
+            ? mod.component->package->simulationResourcePath(rom.init_path).generic_string() : rom.init_path;
         decl_private_field.push_back(rom_class + " " + rom.name + "{\"" + init_path + "\"};\n");
         impl_commit_field.push_back(CodeTab + rom.name + "." + ApplyTickFunctionName + "();\n");
     }

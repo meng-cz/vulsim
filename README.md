@@ -43,7 +43,7 @@ VULIDE、自动化测试、IP核库、更多示例项目等正在规划中。
 - [7. VulCPP 通用队列组件 QUEUE](./doc/userguide/7-queue.md)
 - [8. VulCPP 阵列化子实例](./doc/userguide/8-arrayization.md)
 - [9. VulCPP 波形追踪与调试](./doc/userguide/9-debugging.md)
-- [10. 导入预制件](./doc/userguide/10-components.md)
+- [10. 导入预制件](./doc/userguide/10-components.md) · [按实例参数选择仿真与 RTL 实现](./doc/userguide/10-components.md#按实例参数选择实现)
 - [11. VulCPP 组相联集合与映射 SET / MAP / SYNCSET / SYNCMAP](./doc/userguide/11-map.md)
 - [12. VulCPP 多端口双向链表 LINKEDLIST](./doc/userguide/12-linkedlist.md)
 - [13. VulCPP 多端口优先队列与优先级映射 PRIORITYQUEUE / PRIORITYMAP](./doc/userguide/13-priorityqueue.md)
@@ -158,6 +158,7 @@ bash regression.sh full --no-circt
 - `config` 包含 [流水线延迟配置](config/pipeline-delays.xml)，构建时也复制到 `build/install/config`。详见[延迟模型与配置](doc/userguide/pipeline-delays.md)。
 - `userguide`：用户手册文档目录
 - `example`：示例代码目录
+- `example-component` 包含可通过 `-c` 或 `-C` 导入的预制件。[StepCounter 示例](example/component_variants/README.md) 展示同一个数组的不同元素如何选择独立的仿真和 RTL 实现。
 
 ## 运行示例：
 

@@ -1,0 +1,28 @@
+{
+  "format_version": 1,
+  "module": "StepCounter",
+  "simulation": [
+    {
+      "when": [{"parameter": "DELTA", "op": "==", "value": 0}],
+      "source": "sim/Constant.vul",
+      "files": []
+    },
+    {
+      "source": "sim/Counting.vul",
+      "files": ["sim/Accumulator.vul"]
+    }
+  ],
+  "rtl": [
+    {
+      "when": [{"parameter": "DELTA", "op": "!=", "value": 0}],
+      "module": "StepCounterActive",
+      "source": "rtl/Active.sv",
+      "files": ["rtl/step.svh"]
+    },
+    {
+      "module": "StepCounterZero",
+      "source": "rtl/Zero.sv",
+      "files": []
+    }
+  ]
+}
