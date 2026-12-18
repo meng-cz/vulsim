@@ -38,7 +38,3 @@ SIMULATION() {
     result = subprocess.run([case / "debug"], stderr=subprocess.PIPE, text=True, timeout=30)
     if result.returncode == 0 or "Top::step" not in result.stderr or "may only be called once per cycle" not in result.stderr:
         raise AssertionError(result.stderr)
-    for mode in ("-UNDEBUG", "-DNDEBUG"):
-        subprocess.run([*cxx, "-std=c++20", "-O2", mode, "-I", tools / "vullib",
-                        ROOT / "vullib/test/sim_paths.cpp", "-o", case / "runtime"], check=True)
-        subprocess.run([case / "runtime"], check=True, timeout=30)

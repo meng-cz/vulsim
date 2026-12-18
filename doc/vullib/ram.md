@@ -1,4 +1,4 @@
-# `vullib/ram.hpp` 开发文档
+# `vullib/memory/ram.hpp` 开发文档
 
 本文档覆盖 `VulBRAM1RW`、`VulBRAM`、`VulROM` 三类组件，并重点说明：
 

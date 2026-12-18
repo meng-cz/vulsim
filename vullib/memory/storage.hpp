@@ -24,7 +24,7 @@
 #include <array>
 #include <utility>
 
-#include "common.h"
+#include "../common.h"
 
 #include <assert.h>
 

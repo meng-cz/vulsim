@@ -7,7 +7,7 @@ void emitAsync(ModuleGenContext &ctx) {
     map<string, const VulAsyncRoute *> forwarded;
     for (const auto &r : mod.async_routes)
         if (!r.queue) forwarded.emplace(r.target, &r);
-    ctx.decl_include_field.push_back("#include \"asyncqueue.hpp\"\n");
+    ctx.decl_include_field.push_back("#include \"queues/asyncqueue.hpp\"\n");
     auto bind = [&](const VulAsyncRoute &route, const string &value) {
         const auto slot = ctx.children.slots.at(route.child);
         const auto &group = ctx.children.groups[slot.group];

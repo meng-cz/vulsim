@@ -178,7 +178,7 @@ def runtime_case(directory):
     executable = case / "simulation"
     compiler = shlex.split(os.environ.get("CXX", "c++"))
     run(compiler + ["-std=c++20", "-I", str(case), "-I", str(ROOT / "vullib"),
-                    str(ROOT / "vullib/main.cpp"), str(source), "-o", str(executable)])
+                    str(ROOT / "vullib/runtime/main.cpp"), str(source), "-o", str(executable)])
     run([str(executable)], cwd=case)
     check_vcd(case / "runtime.vcd", {
         "runtime.vector": (65, [(1 << 64) | 5]),

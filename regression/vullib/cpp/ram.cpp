@@ -1,5 +1,5 @@
 
-#include "ram.hpp"
+#include "memory/ram.hpp"
 
 #include <cassert>
 #include <iostream>

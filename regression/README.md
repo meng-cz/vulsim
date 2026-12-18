@@ -71,6 +71,16 @@
 - [流水线请求](pipeline_requests/Main.utb) 对所有后端执行 30,000 周期比对，覆盖隐式总延迟、同级请求、连续发射、跳过调用、跨模块转发和复位清空。专项另测首级调用、末级请求与写回同级，以及同级数组端口按逆下标顺序传递响应。
 - 集成工程还包括 [矩阵乘法阵列](array/README.md)、[双通道 DMA](dma2/README.md)、[链表与映射](collections/Main.utb)、[卷积](conv8/Main.utb)、[AES](aes1/Main.utb) 和 [32 位乘法](mulu32/Main.utb)。
 
+### 运行库组件
+
+[运行库专项](vullib.py) 由 `regression.sh` 自动收集。测试源码在 [vullib/](vullib/)，测试对象取自构建后的 `build/vullib/`。编译产物、ROM 数据和波形文件写入每次运行独立的临时目录。
+
+- `lite` 在启用和关闭断言的两种模式下运行 [sim_paths.cpp](vullib/cpp/sim_paths.cpp)，覆盖定宽整数、编号池和宽键映射。
+- `full` 编译并运行 [cpp/](vullib/cpp/) 下每个独立程序，额外检查关闭断言时的存储器边界行为。寄存器重复写入的三个负例必须触发预期断言。
+- `full` 还用 Verilator 编译 [Components.sv](vullib/rtl/Components.sv)，直接测试库中的存储器、编号池、链表、映射、队列、分频器及跨域队列。[驱动程序](vullib/rtl/compare.cpp) 用固定种子生成 20,000 个时隙，逐拍核对 C++ 与 SV 的端口响应、仲裁结果和数据。异步队列另用独立队列检查顺序与容量。失败时输出种子、周期、端口和期望值。`--no-circt` 仍会执行这项原生 SV 仿真。
+
+构建完成后可单独执行 `python3 regression/vullib.py`。新增独立 C++ 用例放在 `regression/vullib/cpp/`，每个源文件提供自己的 `main()`。新增 SV 组件时，在测试顶层中例化并给驱动程序增加对应的检查。
+
 ### 相邻节点通信与脉动阵列
 
 [阵列专项](generator_mesh.py) 在 `lite` 中生成[有符号 8 位矩阵乘法示例](../example/systolic_int8/README.md)的 C++ 和原生 RTL，检查 16 个实例是否共用一个 PE 定义，并核对 24 条内部连接、乘积位宽、累加寄存器和输入延迟寄存器。专项还会临时生成 8×8 仿真工程，要求两种规模都使用一个连续对象数组、两个请求包装函数和按下标执行的循环。`full` 在 C++、原生 RTL 和 CIRCT RTL 上运行示例，逐拍核对 66 组矩阵。

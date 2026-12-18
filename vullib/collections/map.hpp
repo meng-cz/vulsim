@@ -1,6 +1,6 @@
 #pragma once
 
-#include "fixint.hpp"
+#include "../fixint.hpp"
 #include <array>
 #include <cassert>
 #include <cstdint>

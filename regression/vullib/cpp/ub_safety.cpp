@@ -1,5 +1,5 @@
-#include "ram.hpp"
-#include "storage.hpp"
+#include "memory/ram.hpp"
+#include "memory/storage.hpp"
 #include "fixint.hpp"
 
 #include <cassert>

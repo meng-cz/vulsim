@@ -202,7 +202,7 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
             std::to_string(latency) + "};\n");
         impl_sys_reset_field.push_back("__vul_tasks.reset();\n");
     }
-    if (scheduled) decl.push_back("#include \"pipeline.hpp\"\n");
+    if (scheduled) decl.push_back("#include \"runtime/pipeline.hpp\"\n");
     decl.push_back("#include <stdexcept>\n");
     decl.push_back("\n");
 

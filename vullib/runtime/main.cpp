@@ -22,7 +22,7 @@
 
 #include "VulTestMain.hpp"
 
-#include "vcdrecord.hpp"
+#include "runtime/vcdrecord.hpp"
 
 GlobalVCDRecord global_vcd_record;
 

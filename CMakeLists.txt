@@ -164,27 +164,20 @@ add_custom_target(copy_config
 add_dependencies(vulrtlgen copy_config)
 add_dependencies(vulsimgen copy_config)
 
-# Copy project runtime directories to the build directory on each build:
-# - vullib: only top-level files (non-recursive)
-# - example and example-component: full directories recursively
-file(GLOB VULLIB_TOP_LEVEL_ITEMS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "vullib/*")
-set(VULLIB_COPY_COMMANDS "")
-foreach(item ${VULLIB_TOP_LEVEL_ITEMS})
-    if(NOT IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${item}")
-        list(APPEND VULLIB_COPY_COMMANDS
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/${item}"
-            "${CMAKE_CURRENT_BINARY_DIR}/vullib/"
-        )
-    endif()
-endforeach()
+# Preserve runtime include paths for both generators.
+add_custom_target(copy_vullib
+    COMMAND ${CMAKE_COMMAND} "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/vullib"
+            "-DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vullib"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_vullib.cmake"
+    COMMENT "Copying VUL runtime library"
+)
+add_dependencies(vulrtlgen copy_vullib)
+add_dependencies(vulsimgen copy_vullib)
 
 add_custom_target(copy_project_dirs ALL
-    COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/vullib"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/example"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/example-component"
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/userguide"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/vullib"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/example"
             "${CMAKE_CURRENT_BINARY_DIR}/example"
@@ -196,8 +189,7 @@ add_custom_target(copy_project_dirs ALL
             "${CMAKE_CURRENT_BINARY_DIR}/userguide"
     COMMAND ${CMAKE_COMMAND} "-DGUIDE_DIR=${CMAKE_CURRENT_BINARY_DIR}/userguide"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/relocate_guide_links.cmake"
-    ${VULLIB_COPY_COMMANDS}
-    COMMENT "Copying runtime files, examples, and userguide into build directory"
+    COMMENT "Copying examples and userguide into build directory"
 )
 
 add_custom_target(copy_install_dir ALL

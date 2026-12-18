@@ -1,4 +1,4 @@
-#include "ram.hpp"
+#include "memory/ram.hpp"
 
 #include <array>
 #include <cassert>
@@ -158,7 +158,7 @@ void test_rom_randomized_model() {
     constexpr uint32_t kReadPorts = 2;
     constexpr uint32_t kCycles = 3000;
 
-    const std::string path = "/tmp/vulsim_ram_rom_stress.hex";
+    const std::string path = "vulsim_ram_rom_stress.hex";
     {
         std::ofstream fout(path);
         fout << "@0\n";
@@ -220,7 +220,7 @@ void test_rom_randomized_model() {
 }
 
 void test_rom_readmemh_parsing() {
-    const std::string path = "/tmp/vulsim_ram_rom_parse.hex";
+    const std::string path = "vulsim_ram_rom_parse.hex";
     {
         std::ofstream fout(path);
         fout << "// comment line\n";
@@ -270,7 +270,7 @@ void test_release_invalid_usage_does_not_trip_sanitizers() {
         (void)ram1rw.readdata();
     }
 
-    const std::string path = "/tmp/vulsim_ram_rom_release_invalid.hex";
+    const std::string path = "vulsim_ram_rom_release_invalid.hex";
     {
         std::ofstream fout(path);
         fout << "00\n";

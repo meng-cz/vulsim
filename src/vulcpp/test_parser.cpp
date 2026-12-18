@@ -67,8 +67,9 @@ VulStaticTestHarnessModule parseTestModule(
             continue;
         }
         bool escaped = false;
+        // Also recognize the original unqualified runtime header names in Main files.
         for (auto s : VulLibFiles) {
-            if (included_path == s) {
+            if (included_path == s || included_path == std::filesystem::path(s).filename()) {
                 escaped = true;
                 break;
             }

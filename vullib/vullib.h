@@ -23,13 +23,13 @@
 #pragma once
 
 #include "fixint.hpp"
-#include "storage.hpp"
-#include "ram.hpp"
-#include "idpool.hpp"
-#include "priorityqueue.hpp"
-#include "linkedlist.hpp"
-#include "map.hpp"
-#include "queue.hpp"
+#include "memory/storage.hpp"
+#include "memory/ram.hpp"
+#include "collections/idpool.hpp"
+#include "collections/linkedlist.hpp"
+#include "collections/map.hpp"
+#include "queues/priorityqueue.hpp"
+#include "queues/queue.hpp"
 
 #include <string>
 #include <span>

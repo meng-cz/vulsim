@@ -570,22 +570,8 @@ static int runVulRTLGen(int argc, char * argv[]) {
         VulErrorContextGuard _err("copying vul library files");
         std::cout << "[vulrtlgen] copying vul library files from " << lib_dir << " to " << out_dir << std::endl;
 
-        std::filesystem::path lib_path(lib_dir);
-        if (!std::filesystem::exists(lib_path) || !std::filesystem::is_directory(lib_path)) {
-            throw VulException("Library directory does not exist: " + lib_dir);
-        }
-        auto copy_library_file = [&](std::string_view filename) {
-            std::filesystem::path src_file = lib_path / filename;
-            if (!std::filesystem::exists(src_file) || !std::filesystem::is_regular_file(src_file)) {
-                throw VulException("Runtime library file does not exist: " + src_file.string());
-            }
-            std::filesystem::path dst_file = out_path / filename;
-            std::filesystem::copy_file(src_file, dst_file);
-        };
-        for (auto file : VulRTLLibFiles) copy_library_file(file);
-        if (!release) {
-            for (auto file : VulRTLDriverHeaders) copy_library_file(file);
-        }
+        copyVulLibFiles(lib_dir, out_path, VulRTLLibFiles);
+        if (!release) copyVulLibFiles(lib_dir, out_path, VulRTLDriverHeaders);
     }
 
     if (!release && !main_file.empty()) {

@@ -1,4 +1,4 @@
-# `vullib/storage.hpp` 寄存器实现
+# `vullib/memory/storage.hpp` 寄存器实现
 
 ## 标量寄存器
 
@@ -31,4 +31,4 @@
 
 `PipelineWriteView` 只公开输入端点的 `setnext`。`PipelineReadView` 只公开输出端点的读取接口。流水线输出与其他寄存器在同一提交阶段更新。
 
-[写端口契约测试](../../vullib/test/storage_write_contract.cpp) 检查优先级、保持、复位和重复写入断言。[随机测试](../../vullib/test/storage_ub_stress.cpp) 使用独立模型检查标量、数组和结构体数据。
+[写端口契约测试](../../regression/vullib/cpp/storage_write_contract.cpp) 检查优先级、保持、复位和重复写入断言。[随机测试](../../regression/vullib/cpp/storage_ub_stress.cpp) 使用独立模型检查标量、数组和结构体数据。

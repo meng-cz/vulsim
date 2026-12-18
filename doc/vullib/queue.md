@@ -1,4 +1,4 @@
-# `vullib/queue.hpp` 开发文档
+# `vullib/queues/queue.hpp` 开发文档
 
 本文档描述 `VulQueue` 与 `VulQueueMP` 的当前实现语义，重点是：
 

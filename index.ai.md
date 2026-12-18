@@ -631,14 +631,35 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 
 **主要函数/类型**
 - `VulLibFiles` 和 `VulRTLLibFiles` 分别列出 C++ 仿真和硬件 RTL 所需的运行库文件，包括异步队列实现。`VulRTLDriverHeaders` 列出仅在非发布模式复制的 Verilator 驱动头文件。
+- `copyVulLibFiles(...)` 按清单复制运行库。仿真头文件保留相对路径，`main.cpp` 和独立的 `.sv` 文件位于生成目录根部。
+- `cmake/copy_vullib.cmake` 将运行库的头文件、仿真入口和 RTL 按目录结构复制到构建目录。安装包沿用同一目录结构。
+
+## vullib/
+
+| 目录 | 文件与职责 |
+|---|---|
+| 根目录 | `common.h` 提供基础类型，`fixint.hpp` 实现定宽整数，`vullib.h` 汇总运行库接口。`defhelper.hpp` 和 `run.hpp` 供编辑器解析设计和测试台。 |
+| `collections/` | `idpool`、`linkedlist`、`map` 的 C++ 与 SystemVerilog 实现。 |
+| `memory/` | `storage.hpp` 实现寄存器和寄存器数组，`ram.hpp` 与 `ram_generic.sv` 提供存储器模型。 |
+| `queues/` | `queue`、`priorityqueue`、`asyncqueue` 的 C++ 与 SystemVerilog 实现。 |
+| `runtime/` | `main.cpp` 提供仿真入口，`pipeline.hpp` 管理流水线协程，`vcdrecord.hpp` 记录波形。 |
+
+## regression/vullib/
+
+- `regression/vullib.py` 接入两级回归。按级别编译和运行 C++ 测试，在完整回归中用 Verilator 执行 C++ 与 SV 的逐周期比对。
+- `cpp/fixint.cpp`、`cpp/ub_safety.cpp` 和 `cpp/sim_paths.cpp` 检查整数运算、边界行为、编号池和宽键映射。后者同时运行断言版与发布版。
+- `cpp/queue_test.cpp` 和 `cpp/queue_ub_stress.cpp` 检查单宽和多宽队列。
+- `cpp/ram.cpp`、`cpp/ram_ub_stress.cpp`、`cpp/storage_ub_stress.cpp` 和 `cpp/storage_write_contract.cpp` 检查存储器、寄存器与数组的优先级、随机读写和重复写断言。
+- `cpp/pipeline.cpp` 检查流水线调度器的唤醒顺序、跨级延迟和复位。`cpp/vcd.cpp` 检查波形数据位宽及刷盘行为。
+- `rtl/Components.sv` 直接实例化运行库的 12 个 SV 模块。`rtl/compare.cpp` 驱动时钟、复位和固定种子请求，逐周期对照 C++ 模型，并单独跟踪异步队列顺序和容量。
 
 ## 分频时钟、独立时钟域和 ASYNCQUEUE 配套文件
 
 | 文件 | 职责 |
 |---|---|
 | `vullib/defhelper.hpp` | 为编辑器提供异步端口、队列及连接宏。 |
-| `vullib/asyncqueue.hpp` | `vulasync::Queue` 短队列和环形存储、端点句柄、掩码压紧及调用断言。`Crossing` 以累计数量模拟两级同步。 |
-| `vullib/asyncqueue.sv` | `VulClockDivider` 按指定相位产生同源派生时钟。`VulAsyncQueue` 按共同源时钟和两端脉冲读写。`VulCdcQueue` 使用逐槽请求、确认及两级同步器。 |
+| `vullib/queues/asyncqueue.hpp` | `vulasync::Queue` 短队列和环形存储、端点句柄、掩码压紧及调用断言。`Crossing` 以累计数量模拟两级同步。 |
+| `vullib/queues/asyncqueue.sv` | `VulClockDivider` 按指定相位产生同源派生时钟。`VulAsyncQueue` 按共同源时钟和两端脉冲读写。`VulCdcQueue` 使用逐槽请求、确认及两级同步器。 |
 | `vullib/run.hpp` | 为测试台编辑提供边沿掩码和分阶段调用声明。 |
 | `example/cdc/Top.vul` | 在可停钟的分频子树中实例化链路。 |
 | `example/cdc/Link.vul` | 指定独立源及分频，连接队列并提供状态观测。 |

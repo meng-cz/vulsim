@@ -241,18 +241,7 @@ int simgenStatic(const SimGenArgs &args) {
     {
         VulErrorContextGuard _err("copying runtime library files");
 
-        std::filesystem::path lib_path(lib_dir);
-        if (!std::filesystem::exists(lib_path) || !std::filesystem::is_directory(lib_path)) {
-            throw VulException("Library directory does not exist: " + lib_dir);
-        }
-        for (auto filename : VulLibFiles) {
-            std::filesystem::path src_file = lib_path / filename;
-            if (!std::filesystem::exists(src_file) || !std::filesystem::is_regular_file(src_file)) {
-                throw VulException("Runtime library file does not exist: " + src_file.string());
-            }
-            std::filesystem::path dst_file = out_path / filename;
-            std::filesystem::copy_file(src_file, dst_file);
-        }
+        copyVulLibFiles(lib_dir, out_path, VulLibFiles);
     }
 
     string source_args = "main.cpp";

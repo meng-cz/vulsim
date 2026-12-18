@@ -22,8 +22,8 @@
 
 #pragma once
 
-#include "common.h"
-#include "fixint.hpp"
+#include "../common.h"
+#include "../fixint.hpp"
 #include <array>
 
 template<typename T, uint32_t Depth>

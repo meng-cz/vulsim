@@ -1,4 +1,4 @@
-#include "vcdrecord.hpp"
+#include "runtime/vcdrecord.hpp"
 
 #include <cassert>
 #include <cstdint>
@@ -37,7 +37,7 @@ std::string bits_words(const std::vector<uint64_t> &words, uint32_t width) {
 }
 
 void test_width1_manual_close_flush() {
-    const std::filesystem::path path = "/tmp/vulsim_vcd_width1_manual.vcd";
+    const std::filesystem::path path = "vulsim_vcd_width1_manual.vcd";
     std::filesystem::remove(path);
 
     GlobalVCDRecord rec;
@@ -64,7 +64,7 @@ void test_width1_manual_close_flush() {
 }
 
 void test_width64_auto_interval_and_close_tail_flush() {
-    const std::filesystem::path path = "/tmp/vulsim_vcd_width64_auto.vcd";
+    const std::filesystem::path path = "vulsim_vcd_width64_auto.vcd";
     std::filesystem::remove(path);
 
     GlobalVCDRecord rec;
@@ -97,7 +97,7 @@ void test_width64_auto_interval_and_close_tail_flush() {
 }
 
 void test_width_gt64_vector_record() {
-    const std::filesystem::path path = "/tmp/vulsim_vcd_width130.vcd";
+    const std::filesystem::path path = "vulsim_vcd_width130.vcd";
     std::filesystem::remove(path);
 
     GlobalVCDRecord rec;

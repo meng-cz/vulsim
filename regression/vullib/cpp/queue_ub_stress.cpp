@@ -1,4 +1,4 @@
-#include "queue.hpp"
+#include "queues/queue.hpp"
 
 #include <algorithm>
 #include <array>

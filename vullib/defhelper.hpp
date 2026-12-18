@@ -34,9 +34,9 @@
 
 #include <inttypes.h>
 #include <fixint.hpp>
-#include <ram.hpp>
-#include <storage.hpp>
-#include <queue.hpp>
+#include <memory/ram.hpp>
+#include <memory/storage.hpp>
+#include <queues/queue.hpp>
 
 #include <array>
 

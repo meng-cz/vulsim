@@ -1,0 +1,6 @@
+if(SOURCE_DIR STREQUAL OUTPUT_DIR)
+    return()
+endif()
+file(REMOVE_RECURSE "${OUTPUT_DIR}")
+file(COPY "${SOURCE_DIR}/" DESTINATION "${OUTPUT_DIR}"
+     FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp" PATTERN "*.cpp" PATTERN "*.sv")

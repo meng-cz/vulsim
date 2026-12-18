@@ -1,4 +1,4 @@
-# `vullib/vcdrecord.hpp` 开发文档
+# `vullib/runtime/vcdrecord.hpp` 开发文档
 
 本文档描述 `GlobalVCDRecord` 的状态机、记录语义、断点模式以及目前实现中需要确认的地方。
 
