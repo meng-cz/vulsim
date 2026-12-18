@@ -10,11 +10,6 @@
 
 namespace vulcomponent {
 
-struct Imports {
-    std::vector<std::string> packages;
-    std::vector<std::string> libraries;
-};
-
 struct Files {
     std::vector<std::filesystem::path> sources;
     std::vector<std::filesystem::path> support; // Headers and explicitly listed ROM data.
@@ -63,7 +58,17 @@ struct Selection {
 
 using Index = std::map<std::string, std::shared_ptr<const Package>>;
 using Extractions = std::vector<std::shared_ptr<const std::filesystem::path>>;
-Index load(const Imports &imports, Extractions &extractions);
-void validateOutputPath(const Index &packages, const std::filesystem::path &output);
+// Ordered candidates, indexed before parsing the design. Only selected packages
+// are expanded into the project's Index.
+struct Imports {
+    Imports() = default;
+    Imports(const std::vector<std::string> &packages, const std::vector<std::string> &libraries);
+
+    std::map<std::string, std::vector<std::filesystem::path>> candidates;
+    std::set<std::filesystem::path> directories;
+    std::shared_ptr<const Package> load(const std::string &module, Extractions &extractions) const;
+    void validateTop(const std::filesystem::path &top) const;
+    void validateOutputPath(const std::filesystem::path &output) const;
+};
 
 } // namespace vulcomponent

@@ -107,7 +107,7 @@ int simgenStatic(const SimGenArgs &args) {
     const std::filesystem::path proj_path(project.project_dir_path);
 
     std::filesystem::path out_path(out_dir);
-    vulcomponent::validateOutputPath(project.components, out_path);
+    args.imports.validateOutputPath(out_path);
     if (!prepareOutputDirectory(out_path, out_dir, args.force)) {
         return 1;
     }
@@ -369,7 +369,7 @@ static int runVulSimGen(int argc, char * argv[]) {
         .default_value(std::string("./vullib"));
     addConfigDirectoryOption(parser);
     parser.add_argument("-c", "--component").append().help("import a component directory or .vulcomp");
-    parser.add_argument("-C", "--component-lib").append().help("import packages from a component library directory");
+    parser.add_argument("-C", "--component-lib").append().help("search a component library recursively (repeatable, first match wins)");
     parser.add_argument("-f", "--force")
         .help("overwrite a non-empty output directory without prompting")
         .default_value(false)

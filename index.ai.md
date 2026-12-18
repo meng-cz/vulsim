@@ -354,7 +354,7 @@
 
 **文件功能**：发现和校验预制件目录与 ZIP 包，管理解包目录的生命周期，并复制后端清单中的文件。
 
-- `package.hpp` / `package.cpp` 的 `load(...)` 按路径去重，处理库目录，解析清单并构建模块名索引。
+- `package.hpp` / `package.cpp` 的 `Imports` 递归索引库目录和 ZIP 清单，按实际路径去重，拒绝库内重名。跨库同名候选保留参数顺序，`Imports::load` 按需警告并加载首个包。
 - `parseTempModule(...)` 位于 `src/vulcpp/module_parser.cpp`，复用普通模块接口解析和实现校验，并支持独立的预制件接口定义。
 - `creator.hpp` / `creator.cpp` 的 `previewComponent(...)` 和 `writeComponent(...)` 校验预制件向导草稿、预览并写出预制件模板。异步端口复用 rtlgen 的端口名、位宽及方向。
 - `tools/vul-comp-creater.cpp` 提供终端表单，支持编辑 ASYNCENQ、ASYNCDEQ 的元素类型与通道数。
@@ -596,13 +596,13 @@ RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成�
 
 ## src/vulcpp/module_parser.cpp / module_parser.hpp
 
-**文件功能**：`scanModuleProjectPath` 扫描工程路径，`parseTempModule` 解析模块声明与实现。`collectSimulationHeaders` 将包内 VUL 源码的头文件引用解析到当前实现声明的文件范围。
+**文件功能**：`scanModuleProjectPath` 扫描工程路径，`scanChildModuleNames` 按当前 VERSION 收集子模块名，`parseTempModule` 解析模块声明与实现。`collectSimulationHeaders` 将包内 VUL 源码的头文件引用解析到当前实现声明的文件范围。
 
 ## src/vulcpp/project_parser.cpp / project_parser.hpp
 
 **文件功能**：读取 VULC++ 工程、递归实例化模块，传递时钟源、相对倍率和相位，实例树完成后绑定异步队列并规划时钟树，建立仿真 harness 与顶层的连接。
 
-- 实例展开时按 `interface.vul` 求出预制件公开参数，选择当前后端的实现。仿真私有层级继承选择，解析缓存按实现隔离。
+- 从顶层遍历可达的工程模块，按需加载预制件并在解析工程头文件前导入其公开符号。实例展开时按 `interface.vul` 求出预制件公开参数，选择当前后端的实现。仿真私有层级继承选择，解析缓存按实现隔离。
 - header 按命令行项目目录 → Main PROJECT → Top 文件级 PROJECT → Top 所在目录回退；全缺失时警告并跳过。`VulStaticProject::project_dir_path` 保存最终目录，供子模块和工具资源复制共用。`module_parser.cpp` 在全局 header 解析前扫描文件级 PROJECT，并在 VERSION 选择前移除该元数据。
 - `parseVcppStaticProjectImpl(...)`：解析工程并逐坐标展开具体实例，落实 `PARAM(name)=COORD(dim)` 坐标绑定和普通参数覆盖，保留声明路径用于按参数复用模块定义；通过 `VulTickBlock::external_requests` 记录 TestMain 的外部调用，按端口下标展开测试台回调表；子 Request 驱动的顶层内部 Service 不添加虚构的外部调用源。
 

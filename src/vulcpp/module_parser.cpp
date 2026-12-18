@@ -105,6 +105,18 @@ static vector<MacroEntry> readModuleEntries(VCPPModuleContext &context, const st
     return entries;
 }
 
+vector<string> scanChildModuleNames(const string &filepath) {
+    VulErrorContextGuard guard{"scanning child modules in " + filepath};
+    VCPPModuleContext context;
+    auto entries = readModuleEntries(context, filepath);
+    takeProjectPath(entries, context);
+    vector<string> names;
+    for (const auto &entry : selectVersionedModuleEntries(entries, context)) {
+        if (entry.name == "CHILD_INSTANCE") names.push_back(entry.args.at(0));
+    }
+    return names;
+}
+
 VulTempModule parseTempModule(
     const string &module_name,
     const string &module_filepath,

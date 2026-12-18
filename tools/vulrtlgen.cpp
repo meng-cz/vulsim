@@ -366,7 +366,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
         .default_value(false)
         .implicit_value(true);
     parser.add_argument("-c", "--component").append().help("import a component directory or .vulcomp");
-    parser.add_argument("-C", "--component-lib").append().help("import packages from a component library directory");
+    parser.add_argument("-C", "--component-lib").append().help("search a component library recursively (repeatable, first match wins)");
     parser.add_argument("-f", "--force")
         .help("overwrite a non-empty output directory without prompting")
         .default_value(false)
@@ -379,6 +379,8 @@ static int runVulRTLGen(int argc, char * argv[]) {
         return 1;
     }
 
+    const vulcomponent::Imports imports(parser.get<vector<string>>("--component"),
+                                       parser.get<vector<string>>("--component-lib"));
     const bool release = parser.get<bool>("--release");
     const bool use_circt = parser.get<bool>("--circt");
     string top_file = parser.get<std::string>("--top");
@@ -396,8 +398,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
         return 1;
     }
     VulErrorContextGuard _err{"generating project from " + proj_dir};
-    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file,
-        {parser.get<vector<string>>("--component"), parser.get<vector<string>>("--component-lib")}, VulComponentBackend::RTL);
+    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file, imports, VulComponentBackend::RTL);
 
     proj_dir = project.project_dir_path;
 
@@ -428,7 +429,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
     }
 
     std::filesystem::path out_path(out_dir);
-    vulcomponent::validateOutputPath(project.components, out_path);
+    imports.validateOutputPath(out_path);
     if (!prepareOutputDirectory(out_path, out_dir, force)) {
         return 1;
     }

@@ -30,3 +30,6 @@ VulTempModule parseTempModule(
 
 // Read file-level PROJECT before parsing global headers.
 string scanModuleProjectPath(const string &filepath);
+
+// Determine component dependencies before importing their global headers.
+vector<string> scanChildModuleNames(const string &filepath);
