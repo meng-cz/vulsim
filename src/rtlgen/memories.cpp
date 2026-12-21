@@ -225,7 +225,8 @@ void _procBRAMAndROM(RTLGenContext &ctx, const string &project_dir) {
             ctx.rtl_inst.push_back("  .DataWidth(" + data_width_str + "),\n");
             ctx.rtl_inst.push_back("  .AddrWidth(" + addr_width_str + "),\n");
             ctx.rtl_inst.push_back("  .ReadPorts(" + read_ports_str + "),\n");
-            ctx.rtl_inst.push_back("  .WritePorts(" + write_ports_str + ")\n");
+            ctx.rtl_inst.push_back("  .WritePorts(" + write_ports_str + "),\n");
+            ctx.rtl_inst.push_back("  .Depth(" + std::to_string(bram.addr_size) + ")\n");
             ctx.rtl_inst.push_back(") " + bram_name + "__inst (\n");
             ctx.rtl_inst.push_back("  .clk(clk),\n");
             ctx.rtl_inst.push_back("  .rstn(rstn),\n");
