@@ -39,6 +39,7 @@
 #include <queue.hpp>
 
 #include <array>
+#include <string_view>
 
 inline constexpr int64_t clog2(int64_t value) {
     if (value <= 1) return 0;
@@ -135,7 +136,8 @@ struct VulIDEAsyncDeq {
 #define VUL_IDE_BRAM_5(name, type, size, read_ports, write_ports) \
     VulBRAM<type, size, read_ports, write_ports> name;
 #define VUL_IDE_BRAM_6(name, type, size, read_ports, write_ports, mode) \
-    std::conditional_t<(#mode[0] == '1'), VulBRAM1RW<type, size>, VulBRAM<type, size, read_ports, write_ports>> name;
+    std::conditional_t<(std::string_view(#mode) == "1rw"), VulBRAM1RW<type, size>, \
+        VulBRAM<type, size, read_ports, write_ports, (std::string_view(#mode) == "1r1w")>> name;
 #define BRAM(...) \
     VUL_IDE_BRAM_SELECT(__VA_ARGS__, VUL_IDE_BRAM_6, VUL_IDE_BRAM_5, VUL_IDE_BRAM_4, VUL_IDE_BRAM_3)(__VA_ARGS__)
 #define ROM(name, data_width, size, read_ports, init) VulROM<data_width, size, read_ports> name(init);

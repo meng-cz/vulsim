@@ -127,6 +127,33 @@ end
 endmodule
 
 
+// The read latch changes only on an enabled, in-range read. Neither the
+// latch nor the memory has a reset. Nonblocking assignments give READ_FIRST.
+module VulBRAM1R1W #(
+    parameter int DataWidth = 32,
+    parameter int AddrWidth = 1,
+    parameter int ReadPorts = 1,
+    parameter int WritePorts = 1,
+    parameter int unsigned Depth = (1 << AddrWidth)
+) (
+    input wire clk,
+    input wire s1_readreq [ReadPorts],
+    input wire [AddrWidth-1:0] s1_readaddr [ReadPorts],
+    output logic [DataWidth-1:0] s2_readdata [ReadPorts],
+    input wire s1_write [WritePorts],
+    input wire [AddrWidth-1:0] s1_writeaddr [WritePorts],
+    input wire [DataWidth-1:0] s1_writedata [WritePorts]
+);
+    (* ram_style = "block" *) logic [DataWidth-1:0] memory [0:Depth-1];
+    always_ff @(posedge clk) begin
+        if (s1_readreq[0] && (32'(s1_readaddr[0]) < Depth))
+            s2_readdata[0] <= memory[Depth == 1 ? '0 : s1_readaddr[0]];
+        if (s1_write[0] && (32'(s1_writeaddr[0]) < Depth))
+            memory[Depth == 1 ? '0 : s1_writeaddr[0]] <= s1_writedata[0];
+    end
+endmodule
+
+
 module VulROM #(
     parameter DataWidth = 32,
     parameter AddrWidth = 10,

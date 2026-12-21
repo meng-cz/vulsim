@@ -125,7 +125,7 @@ void emitResources(ModuleGenContext &ctx) {
             bram.data_type.toString() + ", " +
             std::to_string(bram.addr_size) + ", " +
             std::to_string(bram.read_ports) + ", " +
-            std::to_string(bram.write_ports) + ">";
+                std::to_string(bram.write_ports) + (bram.mode_1r1w ? ", true>" : ">");
         }
 
         decl_private_field.push_back(bram_class + " " + bram.name + ";\n");

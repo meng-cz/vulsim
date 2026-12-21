@@ -592,13 +592,11 @@ public:
             } else if (isAttrKey(attr, "mode")) {
                 ensureAttrValue("BRAM", attr->first, attr->second);
                 const string mode = trim(attr->second);
-                if (mode == "1rw") {
-                    bram.mode_1rw = true;
-                } else if (mode == "generic") {
-                    bram.mode_1rw = false;
-                } else {
-                    throw VulException("BRAM mode must be 'generic' or '1rw' at " + context.getOriginalPosition(entry.pos));
+                if (mode != "generic" && mode != "1rw" && mode != "1r1w") {
+                    throw VulException("BRAM mode must be 'generic', '1rw' or '1r1w' at " + context.getOriginalPosition(entry.pos));
                 }
+                bram.mode_1rw = mode == "1rw";
+                bram.mode_1r1w = mode == "1r1w";
             } else if (attr) {
                 throw VulException("BRAM has unknown attribute '" + attr->first + "' at " + context.getOriginalPosition(entry.pos));
             }

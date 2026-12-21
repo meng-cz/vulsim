@@ -125,12 +125,19 @@ void staticalizeResources(InstantiationContext &ctx) {
         static_bram.name = bram.name;
         static_bram.data_type = parseTypeSignature(bram.data_type, local_config_lib);
         static_bram.addr_size = calculateConstexprValue(bram.addr_size, local_config_lib);
-        if (static_bram.addr_size <= 1) {
+        static_bram.mode_1r1w = bram.mode_1r1w;
+        if (bram.mode_1r1w && static_bram.addr_size <= 0) {
+            throw VulException("BRAM mode=1r1w requires positive addr_size");
+        }
+        if (!bram.mode_1r1w && static_bram.addr_size <= 1) {
             throw VulException("BRAM addr_size must be greater than 1");
         }
-        static_bram.addr_width = static_cast<ConfigRealValue>(log2ceil(static_cast<uint64_t>(static_bram.addr_size)));
+        static_bram.addr_width = static_bram.addr_size == 1 ? 1
+            : static_cast<ConfigRealValue>(log2ceil(static_cast<uint64_t>(static_bram.addr_size)));
         const auto read_ports = calculateConstexprValue(bram.read_ports, local_config_lib);
         const auto write_ports = calculateConstexprValue(bram.write_ports, local_config_lib);
+        if (bram.mode_1r1w && (read_ports != 1 || write_ports != 1))
+            throw VulException("BRAM mode=1r1w requires read_ports=1 and write_ports=1");
         if (bram.mode_1rw) {
             if (read_ports != 1 || write_ports != 1)
                 throw VulException("BRAM mode=1rw requires read_ports=1 and write_ports=1");

@@ -296,6 +296,7 @@ struct VulTempBRAM {
     string read_ports;
     string write_ports;
     bool mode_1rw = false;
+    bool mode_1r1w = false;
 };
 
 struct VulTempDigitalROM {
@@ -565,6 +566,7 @@ struct VulStaticBRAM {
     ConfigRealValue addr_width;
     ConfigRealValue read_ports;
     ConfigRealValue write_ports;
+    bool mode_1r1w = false;
 };
 
 struct VulStaticDigitalROM {
