@@ -201,7 +201,7 @@ VulStaticBundleLib mergeStaticBundleLibs(const VulStaticBundleLib &global_lib, c
 
 
 uint32_t get_basic_width(const std::string& type) {
-    if (type == "bool") return 1;
+    if (const auto width = nativeIntegerWidth(type)) return width;
 
     auto parse_int_type = [&](const std::string& s, const std::string& prefix) -> uint32_t {
         if (s.rfind(prefix, 0) != 0) return 0;

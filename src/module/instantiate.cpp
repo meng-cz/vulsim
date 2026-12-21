@@ -16,6 +16,25 @@
 #include "cppparse.hpp"
 #include <regex>
 
+VulStaticConfigLib resolveModuleParameters(
+    const VulTempModule &temp, const VulStaticConfigLib &param_overrides, VulStaticConfigLib &local_config_lib
+) {
+    VulStaticConfigLib parameters;
+    for (const auto &param : temp.params) {
+        VulErrorContextGuard _err{"Processing parameter '" + param.name + "'"};
+        ConfigRealValue value;
+        auto override_iter = param_overrides.find(param.name);
+        if (override_iter != param_overrides.end()) {
+            value = override_iter->second;
+        } else {
+            value = calculateConstexprValue(param.value, local_config_lib);
+        }
+        local_config_lib[param.name] = value;
+        parameters[param.name] = value;
+    }
+    return parameters;
+}
+
 void instantiateModule(
     VulStaticModuleInstance &instance,
     const VulTempModule &temp,
@@ -24,7 +43,7 @@ void instantiateModule(
     const VulStaticBundleLib &global_bundles
 ) {
     auto reject_internal = [](const vector<string> &lines) {
-        const std::regex reserved(R"(\b__vul_(?:idx_|array_idx_|store_|pipeline_)\w*)");
+        static const std::regex reserved(R"(\b__vul_(?:idx_|array_idx_|store_|pipeline_|async_)\w*)");
         for (const auto &line : cppparse::stripComments(lines).lines)
             if (std::regex_search(line, reserved)) throw VulException("Internal generated names are not a user API");
     };
@@ -48,18 +67,7 @@ void instantiateModule(
         local_config_lib[conf.name] = value;
         instance.local_consts[conf.name] = value;
     }
-    for (const auto &param : temp.params) {
-        VulErrorContextGuard _err{"Processing parameter '" + param.name + "'"};
-        ConfigRealValue value;
-        auto override_iter = param_overrides.find(param.name);
-        if (override_iter != param_overrides.end()) {
-            value = override_iter->second;
-        } else {
-            value = calculateConstexprValue(param.value, local_config_lib);
-        }
-        local_config_lib[param.name] = value;
-        instance.local_parameters[param.name] = value;
-    }
+    instance.local_parameters = resolveModuleParameters(temp, param_overrides, local_config_lib);
 
     for (const auto &bundle : temp.bundles) {
         VulErrorContextGuard _err{"Processing bundle '" + bundle.name + "'"};
@@ -71,9 +79,12 @@ void instantiateModule(
     vulmodule::detail::staticalizeTransactions(ctx);
     vulmodule::detail::staticalizeResources(ctx);
     vulmodule::detail::staticalizeChildren(ctx);
+    vulmodule::detail::staticalizeAsync(ctx);
     vulmodule::detail::staticalizeTicks(ctx);
     vulmodule::detail::staticalizeConnections(ctx);
     // helper codes
     instance.helper_codes = temp.helper_codes;
     instance.helper_codes_debug = temp.helper_codes_debug;
+    instance.declaration_locs = temp.declaration_locs;
+    vulmodule::detail::analyzePipelines(instance);
 }

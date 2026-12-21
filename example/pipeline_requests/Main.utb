@@ -1,0 +1,55 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Checkout.vul");
+PROJECT(".");
+REQUEST(push, ARG(uint32_t) id, ARG(uint32_t) quantity, ARG(bool) valid);
+QUERY(done, bool);
+QUERY(result, uint32_t);
+
+GLOBAL() {
+    uint32_t cycle = 0;
+    uint32_t priced = 0;
+    uint32_t posted = 0;
+}
+
+SERVICE(price, ready=(sku % 5U != 0), ARG(uint32_t) sku, RESP(uint32_t) unit_price) {
+    if (priced || sku != cycle - PRICE_STAGE + 101U) std::abort();
+    priced = sku;
+    unit_price = sku + cycle;
+}
+SERVICE(post, ARG(uint32_t) id, ARG(uint32_t) amount, RESP(uint32_t) receipt) {
+    if (posted || id != cycle - POST_STAGE + 1U || amount != (id % 4U) * (id + 100U + cycle - POST_STAGE + PRICE_STAGE))
+        std::abort();
+    posted = id;
+    receipt = amount + cycle;
+}
+
+SIMULATION() {
+    const uint32_t size = 32;
+    auto active = [&](uint32_t id) { return id >= 1 && id <= size && id % 7 != 0; };
+    auto accepted = [&](uint32_t id) { return active(id) && id % 4 != 0 && id % 5 != 0; };
+    sim_reset();
+    uint32_t held = 0;
+    for (cycle = 0; cycle < size + TOTAL_LATENCY + 2; ++cycle) {
+        priced = posted = 0;
+        push(cycle+1, (cycle+1)%4, active(cycle+1));
+        sim_nextcycle();
+        uint32_t lookup = cycle + 1 - PRICE_STAGE;
+        uint32_t commit = cycle + 1 - POST_STAGE;
+        uint32_t id = cycle + 1 - TOTAL_LATENCY;
+        if (active(id)) {
+            held = id;
+            if (accepted(id)) held += (id%4) * (id+100 + id-1+PRICE_STAGE) + id-1+POST_STAGE;
+        }
+        if (priced != (accepted(lookup) ? lookup+100 : 0) || posted != (accepted(commit) ? commit : 0)
+            || done() != active(id) || result() != held) {
+            std::fprintf(stderr, "cycle %u price %u post %u result %u (expected %u) valid %d\n",
+                         cycle, priced, posted, result(), held, int(done()));
+            std::exit(1);
+        }
+    }
+    std::puts("Checkout pipeline PASS");
+}

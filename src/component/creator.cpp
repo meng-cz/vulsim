@@ -138,6 +138,14 @@ std::string makeRtl(const ComponentDraft &draft, const VulStaticModuleInstance &
             emit(false, queryPort(port.name), packedWidth(module.queries.at(port.name).ret_type, bundles), "");
             continue;
         }
+        if (port.isAsync()) {
+            const auto &p = module.async_ports.at(port.name);
+            if (p.type.type.empty() || !p.width)
+                throw VulException("RTL template needs explicit type and width for ASYNC port " + port.name);
+            for (const auto &pin : asyncPins(p.enq, p.width, packedWidth(p.type, bundles)))
+                emit(pin.input, asyncPortBase(port.name) + pin.name, pin.width, "");
+            continue;
+        }
         const bool service = port.kind == CreatorPortKind::Service;
         const auto &signature = (service ? module.services : module.requests).at(port.name);
         const auto dims = signature.is_arrayed ? "[" + std::to_string(signature.array_size) + "]" : "";
@@ -165,6 +173,20 @@ std::vector<TemplateFile> previewComponent(const ComponentDraft &draft) {
     }
     for (const auto &port : draft.ports) {
         checkName(port.name, "port name");
+        if (port.isAsync()) {
+            interface += port.kind == CreatorPortKind::AsyncEnq ? "ASYNCENQ(" : "ASYNCDEQ(";
+            interface += port.name;
+            if (!port.type.empty()) {
+                checkField(port.type, "async element type");
+                interface += ", type=" + port.type;
+            }
+            if (!port.width.empty()) {
+                checkField(port.width, "async width");
+                interface += ", width=" + port.width;
+            }
+            interface += ");\n";
+            continue;
+        }
         if (port.kind == CreatorPortKind::Query) {
             checkField(port.type, "query return type");
             const auto signature = "QUERY(" + port.name + ", " + port.type + ")";

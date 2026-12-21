@@ -61,6 +61,28 @@ inline void vulDebugNormalize(vector<string> &codes, VulDebugLocs &debug) {
     }
 }
 
+// A generator fragment may contain several physical lines. Normalize at
+// file boundaries so Clang line numbers and embedded RTL offsets agree.
+inline void vulDebugSplitLines(vector<string> &codes, VulDebugLocs &debug) {
+    vulDebugNormalize(codes, debug);
+    vector<string> lines;
+    VulDebugLocs locs;
+    for (size_t i = 0; i < codes.size(); ++i) {
+        auto &code = codes[i];
+        size_t start = 0;
+        for (auto end = code.find('\n'); end != string::npos && end + 1 < code.size();
+             end = code.find('\n', start)) {
+            lines.push_back(code.substr(start, end + 1 - start));
+            locs.push_back(debug[i]);
+            start = end + 1;
+        }
+        lines.push_back(start ? code.substr(start) : std::move(code));
+        locs.push_back(std::move(debug[i]));
+    }
+    codes.swap(lines);
+    debug.swap(locs);
+}
+
 inline void vulDebugWriteMapToFile(const VulDebugLines &debug_lines, const string &filepath) {
     std::ofstream file(filepath);
     if (!file.is_open()) {

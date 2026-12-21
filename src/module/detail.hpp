@@ -33,8 +33,11 @@ struct InstantiationContext {
 void staticalizeTransactions(InstantiationContext &ctx);
 void staticalizeResources(InstantiationContext &ctx);
 void staticalizeChildren(InstantiationContext &ctx);
+void staticalizeAsync(InstantiationContext &ctx);
+string concreteChildExpr(const string &expr, const VulStaticConfigLib &config);
 void staticalizeTicks(InstantiationContext &ctx);
 void staticalizeConnections(InstantiationContext &ctx);
+void analyzePipelines(VulStaticModuleInstance &mod);
 
 string joinCode(const vector<string> &lines);
 vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name);

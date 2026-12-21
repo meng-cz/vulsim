@@ -1,0 +1,9 @@
+#pragma once
+#include <defhelper.hpp>
+
+// Even when this shell is stopped, the two external sources still run.
+CHILD_INSTANCE(Link, link, clock_div=5);
+USE_CHILD_QUERY(link, status, sample, uint32_t);
+USE_CHILD_QUERY(link, digest, checksum, uint32_t);
+QUERY(status, uint32_t) { return sample(); }
+QUERY(digest, uint32_t) { return checksum(); }

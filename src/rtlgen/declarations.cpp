@@ -30,7 +30,7 @@ void _procConstAndBundle(RTLGenContext &ctx){
         vulDebugAppendLine(
             ctx.hls_header,
             ctx.hls_header_debug,
-            definition
+            definition, ctx.declaration(cfg_name)
         );
     }
     if (!ctx.local_configlib.empty()) {
@@ -38,11 +38,14 @@ void _procConstAndBundle(RTLGenContext &ctx){
     }
 
     for (const auto &bundle : ctx.local_bundlelib) {
+        EmissionScope origin(ctx, ctx.declaration(bundle.name));
         auto bundle_lines = simgen::genStaticBundle(bundle);
         ctx.hls_header.insert(ctx.hls_header.end(), bundle_lines.begin(), bundle_lines.end());
         ctx.hls_header.push_back("\n");
     }
 
+    vulDebugNormalize(ctx.hls_header, ctx.hls_header_debug);
+    ctx.hls_header_debug.insert(ctx.hls_header_debug.end(), ctx.global_helper_debug.begin(), ctx.global_helper_debug.end());
     for (const auto &line : ctx.global_helper_codes) {
         if (line.ends_with("\n")) {
             ctx.hls_header.push_back(line);
@@ -65,6 +68,7 @@ void _procWires(RTLGenContext &ctx) {
     VulErrorContextGuard guard("processing wires");
 
     for (const auto &wire : ctx.module.wires) {
+        EmissionScope origin(ctx, ctx.declaration(wire.name));
         string def = wire.signature.toString() + " " + wire.name + ";\n";
         ctx.hls_init.push_back(def);
         ctx.hls_init_debug.push_back({});

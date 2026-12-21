@@ -1,0 +1,31 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(step, ARG(bool) submit, ARG(uint16_t) due, ARG(uint32_t) job, ARG(bool) take,
+            RESP(bool) accepted, RESP(bool) valid, RESP(uint16_t) deadline, RESP(uint32_t) selected);
+}
+
+// The job ID travels with the key. Only the deadline participates in ordering.
+STRUCT(Deadline) {
+    uint16_t due;
+    uint32_t job;
+};
+PRIORITYQUEUE(events, Deadline, 3, KeyHash(uint16_t, key.due),
+              order=min_first, mode=write_first);
+
+SERVICE(step, ARG(bool) submit, ARG(uint16_t) due, ARG(uint32_t) job, ARG(bool) take,
+        RESP(bool) accepted, RESP(bool) valid, RESP(uint16_t) deadline, RESP(uint32_t) selected) {
+    if (submit) {
+        Deadline entry = {};
+        entry.due = due;
+        entry.job = job;
+        events.pushnext(entry);
+    }
+    if (take) events.popnext();
+    Deadline previous = events.key();
+    accepted = events.accepted();
+    valid = events.valid();
+    deadline = previous.due;
+    selected = previous.job;
+}

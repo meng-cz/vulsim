@@ -11,7 +11,7 @@ struct CreatorParameter {
     std::string value;
 };
 
-enum class CreatorPortKind { Request, Service, Query };
+enum class CreatorPortKind { Request, Service, Query, AsyncEnq, AsyncDeq };
 
 struct CreatorArgument {
     bool response = false;
@@ -27,6 +27,8 @@ struct CreatorPort {
     std::string dimensions;
     std::string priority;
     std::vector<CreatorArgument> arguments;
+    std::string width;
+    bool isAsync() const { return kind == CreatorPortKind::AsyncEnq || kind == CreatorPortKind::AsyncDeq; }
 };
 
 struct ComponentDraft {

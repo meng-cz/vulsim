@@ -1,0 +1,9 @@
+TOP("Top.vul");
+
+SERVICE(report, ARG(uint32_t) a, ARG(uint32_t) b, ARG(uint32_t) c) {
+    printf("step counters: %u %u %u\n", a, b, c);
+}
+
+SIMULATION() {
+    for (uint32_t i = 0; i < 3; ++i) sim_nextcycle();
+}

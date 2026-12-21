@@ -1,0 +1,19 @@
+#pragma once
+#include <defhelper.hpp>
+
+CHILD_INSTANCE(Feed, source, clock_domain=bus);
+CHILD_INSTANCE(Relay, slow, clock_div=5);
+ASYNCQUEUE(data, uint32_t, 2);
+ASYNCQUEUE(reply, uint32_t, 1, deq=take);
+CONNECT_ASYNCQUEUE(source.tx, data.enq);
+CONNECT_ASYNCQUEUE(slow.rx, data.deq);
+CONNECT_ASYNCQUEUE(slow.tx, reply.enq);
+
+REGISTER(result, uint32_t);
+TICK_IMPL() {
+    if (take.valid()) result.setnext(take.deq());
+}
+USE_CHILD_QUERY(source, count, sent, uint32_t);
+QUERY(delivered, uint32_t) { return result.get(); }
+QUERY(accepted, uint32_t) { return sent(); }
+QUERY(pending, uint8_t) { return take.valid(); }

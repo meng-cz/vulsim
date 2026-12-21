@@ -1,0 +1,16 @@
+#pragma once
+#include <defhelper.hpp>
+
+ASYNCDEQ(rx);
+REGISTER(hash, uint32_t);
+QUERY(count, uint8_t) { return rx.valid(); }
+QUERY(digest, uint32_t) { return hash.get(); }
+TICK_IMPL() {
+    uint8_t n = rx.valid();
+    if (n) {
+        auto data = rx.deq();
+        uint32_t v = hash.get() * 31u + data[0];
+        if (n == 2) v = v * 31u + data[1];
+        hash.setnext(v);
+    }
+}

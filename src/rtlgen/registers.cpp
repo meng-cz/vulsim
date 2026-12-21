@@ -67,12 +67,20 @@ vector<string> substituteConfigConstants(
 void _procRegisters(RTLGenContext &ctx) {
 
     for (const auto &reg : ctx.module.registers) {
+        EmissionScope origin(ctx, ctx.declaration(reg.name));
         VulErrorContextGuard reg_guard("processing register " + reg.name);
         const auto usage_it = ctx.register_api_usage.find(reg.name);
         const bool uses_hold = usage_it != ctx.register_api_usage.end() && usage_it->second.hold;
         const bool uses_reset = usage_it != ctx.register_api_usage.end() && usage_it->second.reset;
 
         if (pipelineOutput(reg.role)) {
+            string enable;
+            for (const auto &pipe : ctx.module.pipelines) {
+                if (!pipe.requests.empty() && std::find(pipe.endpoints.begin(), pipe.endpoints.end(), reg.name) != pipe.endpoints.end()) {
+                    enable = "__vul_pipeline_active_" + pipe.name + "[" + std::to_string(pipe.latency - 1) + "]";
+                    break;
+                }
+            }
             uint32_t width = 0;
             vector<FlatField> fields;
             flatten_type_signature(reg.signature, ctx.local_bundlelib, "value", width, fields);
@@ -83,8 +91,13 @@ void _procRegisters(RTLGenContext &ctx) {
             ctx.rtl_logic.push_back("always @(posedge clk) begin\n");
             ctx.rtl_logic.push_back("  if (!rstn) begin\n");
             int reset_count = reg.dims.empty() ? 1 : static_cast<int>(reg.dims[0]);
-            for (int i=0; i<reset_count; ++i) ctx.rtl_logic.push_back("    __vul_pipeline_q_" + reg.name + (reg.dims.empty() ? "" : "[" + std::to_string(i) + "]") + " <= __vul_pipeline_reset_" + reg.name + "_" + std::to_string(i) + ";\n");
-            ctx.rtl_logic.push_back("  end else begin\n");
+            for (int i=0; i<reset_count; ++i) {
+                const string reset = enable.empty() ? "__vul_pipeline_reset_" + reg.name + "_" + std::to_string(i) : "'0";
+                ctx.rtl_logic.push_back("    __vul_pipeline_q_" + reg.name + (reg.dims.empty() ? "" : "[" + std::to_string(i) + "]") + " <= " + reset + ";\n");
+            }
+            if (!enable.empty() && reg.role == VulRegisterRole::Output)
+                ctx.rtl_logic.push_back("  end else if (" + enable + ") begin\n");
+            else ctx.rtl_logic.push_back("  end else begin\n");
             if (reg.dims.empty()) ctx.rtl_logic.push_back("  __vul_pipeline_q_" + reg.name + " <= __vul_pipeline_d_" + reg.name + ";\n");
             else ctx.rtl_logic.push_back("  for (int i = 0; i < " + std::to_string(reg.dims[0]) + "; ++i) __vul_pipeline_q_" + reg.name + "[i] <= __vul_pipeline_d_" + reg.name + "[i];\n");
             ctx.rtl_logic.push_back("  end\nend\n");

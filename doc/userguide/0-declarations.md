@@ -21,18 +21,29 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 | `WIRE` | `name, type` |
 | `REQUEST` | `name, handshake=false, dims=[]`，末尾业务参数序列 |
 | `SERVICE` | `name, handshake=false, dims=[], priority=0, ready=statement`，末尾业务参数序列 |
-| `QUERY` | `name, type` |
-| `CHILD_INSTANCE` | `module, name, dims=[]`，末尾参数覆盖和坐标绑定 |
+| `QUERY` | `name, type, debug=false` |
+| `CHILD_INSTANCE` | `module, name, dims=[], clock_div=1, clock_domain=继承父时钟, clock_phase=0`，末尾参数覆盖和坐标绑定 |
 | `USE_CHILD_SERVICE` | `instance, service, alias, dims`，末尾业务参数序列；dims 可省略以推断通配形状 |
 | `USE_CHILD_QUERY` | `instance, query, alias, type, dims`；dims 可省略以推断返回值的通配形状 |
 | `BRAM` | `name, type, size, read_ports=1, write_ports=1, mode=generic` |
 | `ROM` | `name, data_width, size, read_ports=1, init` |
 | `QUEUE` | `name, type, depth, enq_width=1, deq_width=1` |
+| `ASYNCQUEUE` | `name, type, depth, enq_width=1, deq_width=1, enq, deq`，末两项为可选本地别名，也可以写成 `enq_alias` 和 `deq_alias` |
+| `ASYNCENQ`、`ASYNCDEQ` | `name, type, width`，省略类型或宽度时从连接推导 |
+| `PRIORITYQUEUE` | `name, key, depth, read_ports=1, write_ports=1, priority_bits, order=max_first, mode=read_first, hash=KeyHash(...)`，省略 `priority_bits` 时使用排序键的完整位宽 |
+| `PRIORITYMAP` | 同 `PRIORITYQUEUE`，在 `key` 后增加必填的 `value` 类型 |
+| `IDPOOL` | `name, size, alloc_ports=1, free_ports=1, policy=lowest, mode=free_first` |
+| `LINKEDLIST` | `name, type, depth, read_ports=1, write_ports=1, mode=read_first, head_read_ports, head_write_ports, tail_read_ports, tail_write_ports, head_mode, tail_mode, end_priority=head_first`，各端专属属性可省略 |
+| `SET` | `name, key, ways=1, sets=1, policy=fifo, hash=KeyHash(...), read_ports=1, write_ports=1` |
+| `MAP` | `name, key, value, ways=1, sets=1, policy=fifo, hash=KeyHash(...), read_ports=1, write_ports=1` |
+| `SYNCSET` | 同 `SET`，在 `read_ports` 前增加 `mode=read_first` |
+| `SYNCMAP` | 同 `MAP`，在 `read_ports` 前增加 `mode=read_first` |
 | `CONNECT_CR_CS` | `srcchild, srcreq, dstchild, dstserv` |
 | `CONNECT_CR_S` | `srcchild, srcreq, dstserv` |
 | `CONNECT_CR_R` | `srcchild, srcreq, dstreq` |
 | `CONNECT_S_CS` | `srcserv, dstchild, dstserv` |
-| `PIPELINE` | `name, latency`，末尾 IREG／OREG／IVALID／OVALID 声明序列 |
+| `PIPELINE` | `name, latency, decomp=0`，decomp 取 0 或 1，末尾 IREG／OREG／IVALID／OVALID／REQUEST 声明序列。含请求且无写回时可省略 latency |
+| `PIPELINE` 内的 `REQUEST` | `name, stage`，引用本模块已有的请求，级数从 1 开始 |
 | `IREG` | `name, type, ports=1`，禁止 dims |
 | `OREG` | `name, type`，禁止 ports、dims 和复位块 |
 | `IVALID` | `name, ports=1`，固定 bool 标量、零初始化 |
@@ -42,12 +53,17 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 
 `HELPER()`、`INTERFACE()`、`TICK_IMPL()`、`GLOBAL()`、`SIMULATION()` 无参数。各宏的允许作用域与原有规则一致；测试入口与模块使用相同的声明参数规则。
 
-## 维度、事务和子实例
+## 维度、事务、子实例和内置组件
 
 - 维度必须写成 `dims=[N0,N1,...]`。显式空列表 `[]` 表示标量；数组维度必须是正整数常量表达式。省略普通声明的 dims 表示标量；省略子接口引出的 dims 则按通配实例推断。
 - 事务业务参数使用 `ARG(T) x`、`RESP(T) y`，位于所有属性之后，按源码顺序形成调用签名。可以不提供任何业务参数。
 - `handshake` 接受 `true/false` 或 `1/0`。SERVICE 的 `ready=条件` 隐含握手；与显式 `handshake=false` 冲突。握手 SERVICE 实现必须有 ready 条件，前置声明不能有 ready。
+- `QUERY` 的 `debug` 接受 `true/false` 或 `1/0`。设为 `true` 时，`vulrtlgen --release` 省略该查询的输出端口和实现。C++ 仿真和普通 RTL 生成保留该查询。
 - 子模块参数统一使用 `PARAM(name)=value`：普通值为常量表达式，坐标绑定使用 `PARAM(name)=COORD(dim)`。每个参数只允许赋值一次。
+- [PRIORITYQUEUE / PRIORITYMAP](13-priorityqueue.md) 按无符号排序键取最大或最小项。排序键默认使用完整的整数键或 `KeyHash` 结果，`priority_bits` 可指定参与比较的低位数。同级按入队顺序取出。
+- [IDPOOL](14-idpool.md) 分配和归还 `[0, size)` 内的编号。支持 `lowest`、`round_robin` 两种策略及 `free_first`、`alloc_first` 两种复用时序。
+- [LINKEDLIST](12-linkedlist.md) 两端分别继承默认端口数与读写模式，可单独覆盖。端口数设为 0 会关闭对应端口组，两端合计至少保留一读一写。
+- [SET / MAP 系列](11-map.md) 和两种优先级组件的 `hash=KeyHash(整数类型, 单行表达式)` 可简写为 `KeyHash(整数类型, 单行表达式)`。内置整数、`Int<N>` 及其标量别名可省略哈希，其他键须指定哈希。
 - BRAM 的 mode 只接受 `generic`、`1rw`；1rw 模式要求 read_ports 和 write_ports 求值后均为 1。
 
 ```cpp
@@ -63,7 +79,7 @@ QUERY 不接受阵列属性，也没有模板坐标调用。带 INTERFACE 的模
 
 运行期资源方法、事务调用坐标与连接端点索引规则保持原有语义。
 
-PIPELINE 仅用于模块实现；IREG、OREG、IVALID、OVALID 仅允许作为其嵌套端点。IREG／OREG 只接受非数组类型（包括解析类型别名后的类型），不接受 dims（包括空列表）；结构体可以含数组字段。OREG 不接受 ports，即使 ports=1 也非法。valid 必须成对且唯一，只有 IREG 可带复位块。端点半寄存器 API、周期计数及输出复位限制见 [流水线块](3-module.md#流水线块-pipeline)。
+PIPELINE 仅用于模块实现；IREG、OREG、IVALID、OVALID 仅允许作为其嵌套端点。IREG／OREG 只接受非数组类型（包括解析类型别名后的类型），不接受 dims（包括空列表）；结构体可以含数组字段。OREG 不接受 ports，即使 ports=1 也非法。只有 IREG 可带复位块。普通流水线的 valid 必须成对且唯一。含请求的流水线允许单独使用 IVALID，省略 latency 时取最大的 stage，声明 OREG 或 OVALID 时必须指定 latency。端点半寄存器 API、周期计数及输出复位限制见 [流水线块](3-module.md#310-流水线块-pipeline)。
 
 ## 迁移规则
 

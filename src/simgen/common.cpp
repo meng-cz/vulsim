@@ -44,35 +44,6 @@ vector<string> genHeaderPrelude() {
     return out;
 }
 
-string childPtrFieldName(const string &name, const vector<ConfigRealValue> &indices) {
-    string out = "__instptr_" + name;
-    for (auto index : indices) out += "__" + std::to_string(index);
-    return out;
-}
-
-string childPtrFieldName(const VulStaticModuleInstance &parent, const string &name) {
-    for (const auto &child : parent.children)
-        if (child->instance_path.back() == name) return childPtrFieldName(name, {});
-    throw VulException("Concrete child pointer target not found: " + name);
-}
-
-namespace {
-vector<ConfigRealValue> childArrayDims(const VulStaticModuleInstance &mod) {
-    if (!mod.parent) return {};
-    auto it = mod.parent->instances.find(mod.instance_decl_name.empty() ? mod.instance_path.back() : mod.instance_decl_name);
-    return it == mod.parent->instances.end() ? vector<ConfigRealValue>{} : it->second.array_dims;
-}
-
-} // namespace
-
-bool childIsArrayTemplate(const VulStaticModuleInstance &mod) { return !childArrayDims(mod).empty(); }
-
-const VulStaticModuleInstance &findChildTemplateByName(const VulStaticModuleInstance &mod, const string &name) {
-    for (const auto &child : mod.children) if (child->instance_path.back() == name) return *child;
-    throw VulException("Concrete child not found: " + name);
-}
-
-
 } // namespace detail
 
 } // namespace simgen

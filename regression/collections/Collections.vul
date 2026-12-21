@@ -1,0 +1,42 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(step, ARG(uint8_t) op, ARG(uint8_t) id, ARG(uint8_t) value,
+            RESP(uint32_t) status, RESP(uint8_t) result);
+}
+
+ALIAS(Key, int8_t);
+STRUCT(Update) {
+    Key id;
+    uint8_t data;
+};
+
+// Head writes precede reads, tail reads precede writes. Only the second
+// head write port is used, to exercise an asymmetric port configuration.
+LINKEDLIST(pending, Update, 2, head_mode=write_first, tail_mode=read_first,
+           head_write_ports=2, tail_write_ports=0);
+SYNCMAP(table, Key, uint8_t, sets=3, mode=write_first, write_ports=2);
+
+SERVICE(step, ARG(uint8_t) op, ARG(uint8_t) id, ARG(uint8_t) value,
+        RESP(uint32_t) status, RESP(uint8_t) result) {
+    Key key = static_cast<Key>(id);
+    if (op & 1U) {
+        Update item = {};
+        item.id = key;
+        item.data = value;
+        pending.push_head_next<1>(item);
+    }
+    if (op & 2U) pending.pop_head_next();
+    if (op & 4U) pending.pop_tail_next();
+    if (op & 8U) table.readnext(key);
+    // Both consumers publish last cycle's popped nodes. The high port wins.
+    if (pending.tail_valid())
+        table.writenext<1>(pending.tail_value().id, pending.tail_value().data);
+    if (pending.head_valid())
+        table.writenext<0>(pending.head_value().id, pending.head_value().data);
+    status = (table.hit() ? 1U : 0U) | (pending.head_valid() ? 2U : 0U)
+           | (pending.tail_valid() ? 4U : 0U) | (pending.head_accepted<1>() ? 8U : 0U)
+           | (pending.size() << 4);
+    result = table.value();
+}

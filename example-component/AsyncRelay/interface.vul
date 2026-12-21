@@ -1,0 +1,4 @@
+PARAMETER(OFFSET, 1);
+ASYNCDEQ(rx, type=uint32_t, width=2);
+ASYNCENQ(tx, type=uint32_t, width=3);
+QUERY(processed, uint32_t);

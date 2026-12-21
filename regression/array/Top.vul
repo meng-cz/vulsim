@@ -10,7 +10,7 @@ INTERFACE() {
     QUERY(snapshot, MatrixState);
 }
 
-CHILD_INSTANCE(PE, mesh, dims=[SIZE, SIZE], PARAM(ROW)=COORD(0), PARAM(COL)=COORD(1));
+CHILD_INSTANCE(PE, mesh, dims=[SIZE, SIZE]);
 CONNECT_S_CS(left, mesh[*][0], left);
 CONNECT_S_CS(up, mesh[0][*], up);
 CONNECT_CR_CS(mesh[$][?], right, mesh[$][?+1], left);

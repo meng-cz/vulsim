@@ -1,0 +1,23 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(schedule, ARG(uint8_t) urgent, ARG(uint8_t) normal, ARG(bool) run, ARG(bool) steal,
+            RESP(uint8_t) local_job, RESP(uint8_t) stolen_job, RESP(uint32_t) queued, RESP(uint8_t) accepted);
+}
+
+// Zero is reserved for an idle lane. The local worker wins the last job.
+// Both workers pop before new arrivals are linked into the work list.
+LINKEDLIST(jobs, uint8_t, 8, head_mode=read_first, tail_mode=read_first, end_priority=head_first);
+
+SERVICE(schedule, ARG(uint8_t) urgent, ARG(uint8_t) normal, ARG(bool) run, ARG(bool) steal,
+        RESP(uint8_t) local_job, RESP(uint8_t) stolen_job, RESP(uint32_t) queued, RESP(uint8_t) accepted) {
+    if (urgent != 0) jobs.push_head_next(urgent);
+    if (normal != 0) jobs.push_tail_next(normal);
+    if (steal) jobs.pop_tail_next();
+    if (run) jobs.pop_head_next();
+    local_job = jobs.head_valid() ? jobs.head_value() : 0;
+    stolen_job = jobs.tail_valid() ? jobs.tail_value() : 0;
+    queued = jobs.size();
+    accepted = (jobs.head_accepted() ? 1U : 0U) | (jobs.tail_accepted() ? 2U : 0U);
+}

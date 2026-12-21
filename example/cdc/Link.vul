@@ -1,0 +1,19 @@
+#pragma once
+#include <defhelper.hpp>
+
+CHILD_INSTANCE(Producer, src, clock_domain=io);
+CHILD_INSTANCE(Receiver, dst, clock_domain=cpu, clock_div=2);
+ASYNCQUEUE(stream, uint32_t, 5, enq_width=3, deq_width=2);
+CONNECT_ASYNCQUEUE(src.tx, stream.enq);
+CONNECT_ASYNCQUEUE(dst.rx, stream.deq);
+
+USE_CHILD_QUERY(src, space, free_slots, uint8_t);
+USE_CHILD_QUERY(dst, count, visible, uint8_t);
+USE_CHILD_QUERY(dst, digest, checksum, uint32_t);
+REGISTER(ticks, uint32_t);
+TICK_IMPL() { ticks.setnext(ticks.get() + 1u); }
+// Observation only. No state update depends on an asynchronous query.
+QUERY(status, uint32_t) {
+    return (ticks.get() << 16) | (uint32_t(free_slots()) << 8) | uint32_t(visible());
+}
+QUERY(digest, uint32_t) { return checksum(); }

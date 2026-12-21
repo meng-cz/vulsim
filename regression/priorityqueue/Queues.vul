@@ -1,0 +1,99 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(step, ARG(uint8_t) cmd, ARG(uint32_t) a, ARG(uint32_t) b, ARG(uint8_t) x, ARG(uint8_t) y,
+            RESP(uint64_t) high, RESP(uint64_t) low, RESP(uint64_t) single,
+            RESP(uint64_t) high_keys, RESP(uint64_t) low_keys, RESP(uint32_t) single_key);
+}
+
+STRUCT(Task) {
+    uint8_t id;
+    bool lane;
+};
+STRUCT(Ticket) {
+    uint8_t rank;
+    Task task;
+};
+CONFIG(N, 2);
+PRIORITYQUEUE(urgent, Ticket, N*2+1, read_ports=N, write_ports=N,
+              KeyHash(uint8_t, key.rank), priority_bits=N+1);
+PRIORITYMAP(early, uint32_t, Task, 3, order=min_first, mode=write_first, priority_bits=1,
+              read_ports=N, write_ports=N);
+ALIAS(Rank, uint32_t);
+PRIORITYQUEUE(one, Rank, 1);
+PRIORITYMAP(tiny, Rank, bool, 1);
+
+SERVICE(step, ARG(uint8_t) cmd, ARG(uint32_t) a, ARG(uint32_t) b, ARG(uint8_t) x, ARG(uint8_t) y,
+        RESP(uint64_t) high, RESP(uint64_t) low, RESP(uint64_t) single,
+        RESP(uint64_t) high_keys, RESP(uint64_t) low_keys, RESP(uint32_t) single_key) {
+    Task first = {};
+    first.id = x;
+    Task second = {};
+    second.id = y;
+    second.lane = true;
+    // Issue higher-numbered ports first. Peek and pop share a read port.
+    if (cmd & 32U) {
+        Ticket ticket = {};
+        ticket.task = second;
+        ticket.rank = b;
+        urgent.pushnext<1>(ticket);
+        early.pushnext<1>(b, second);
+    }
+    if (cmd & 16U) {
+        Ticket ticket = {};
+        ticket.task = first;
+        ticket.rank = a;
+        urgent.pushnext(ticket);
+        early.pushnext(a, first);
+        one.pushnext(a);
+        tiny.pushnext(a, (x & 1U) != 0);
+    }
+    if (cmd & 8U) {
+        urgent.popnext<1>();
+        early.popnext<1>();
+    } else if (cmd & 4U) {
+        urgent.peeknext<1>();
+        early.peeknext<1>();
+    }
+    if (cmd & 2U) {
+        urgent.popnext();
+        early.popnext();
+        one.popnext();
+        tiny.popnext();
+    } else if (cmd & 1U) {
+        urgent.peeknext();
+        early.peeknext();
+        one.peeknext();
+        tiny.peeknext();
+    }
+    if (cmd & 64U) {
+        urgent.clrnext();
+        early.clrnext();
+        one.clrnext();
+        tiny.clrnext();
+    }
+    Ticket h0 = urgent.key();
+    Ticket h1 = urgent.key<1>();
+    Task l0 = early.value();
+    Task l1 = early.value<1>();
+    high = urgent.size() | (urgent.empty() ? 8U : 0U) | (urgent.full() ? 16U : 0U)
+         | (urgent.valid() ? 32U : 0U) | (urgent.valid<1>() ? 64U : 0U)
+         | (urgent.accepted() ? 128U : 0U) | (urgent.accepted<1>() ? 256U : 0U)
+         | (uint64_t(h0.task.id) << 16) | (uint64_t(h0.task.lane) << 24)
+         | (uint64_t(h1.task.id) << 32) | (uint64_t(h1.task.lane) << 40);
+    low = early.size() | (early.empty() ? 8U : 0U) | (early.full() ? 16U : 0U)
+        | (early.valid() ? 32U : 0U) | (early.valid<1>() ? 64U : 0U)
+        | (early.accepted() ? 128U : 0U) | (early.accepted<1>() ? 256U : 0U)
+        | (uint64_t(l0.id) << 16) | (uint64_t(l0.lane) << 24)
+        | (uint64_t(l1.id) << 32) | (uint64_t(l1.lane) << 40);
+    // Only the comparison is truncated. Return all bits from both ports.
+    high_keys = uint64_t(h0.rank) | (uint64_t(h1.rank) << 32);
+    low_keys = uint64_t(early.key()) | (uint64_t(early.key<1>()) << 32);
+    single = one.size() | (one.empty() ? 8U : 0U) | (one.full() ? 16U : 0U)
+           | (one.valid() ? 32U : 0U) | (one.accepted() ? 128U : 0U)
+           | (uint64_t(tiny.value()) << 16)
+           | ((tiny.key() != one.key() || tiny.valid() != one.valid() ||
+               tiny.accepted() != one.accepted() || tiny.size() != one.size()) ? 512U : 0U);
+    single_key = one.key();
+}

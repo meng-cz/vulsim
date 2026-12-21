@@ -1,0 +1,87 @@
+#include <cstdio>
+#include <cstdlib>
+#include <vector>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Queues.vul");
+PROJECT(".");
+REQUEST(step, ARG(uint8_t) cmd, ARG(uint32_t) a, ARG(uint32_t) b, ARG(uint8_t) x, ARG(uint8_t) y,
+        RESP(uint64_t) high, RESP(uint64_t) low, RESP(uint64_t) single,
+        RESP(uint64_t) high_keys, RESP(uint64_t) low_keys, RESP(uint32_t) single_key);
+
+SIMULATION() {
+    // Keep arrival order. Find the oldest best rank at read time.
+    struct Model {
+        struct Item { unsigned key, data; };
+        unsigned depth, ports, mask;
+        bool min_first, write_first;
+        std::vector<Item> items;
+        uint64_t reply = 0, keys = 0;
+
+        void check(unsigned cycle, uint64_t actual, uint64_t actual_keys) {
+            uint64_t expected = reply | items.size() | (items.empty() ? 8 : 0) | (items.size() == depth ? 16 : 0);
+            if (actual != expected || actual_keys != keys) {
+                std::printf("cycle %u depth %u got %llx keys %llx expected %llx keys %llx\n", cycle, depth,
+                            (unsigned long long)actual, (unsigned long long)actual_keys,
+                            (unsigned long long)expected, (unsigned long long)keys);
+                std::exit(1);
+            }
+            reply = keys = 0;
+        }
+        void read(unsigned cmd) {
+            for (unsigned p = 0; p < ports; ++p) {
+                unsigned op = (cmd >> (p * 2)) & 3;
+                if (!op || items.empty()) continue;
+                auto best = items.begin();
+                for (auto it = best + 1; it != items.end(); ++it)
+                    if (min_first ? (it->key & mask) < (best->key & mask)
+                                  : (it->key & mask) > (best->key & mask)) best = it;
+                reply |= 32U << p;
+                reply |= uint64_t(best->data) << (16 + 16 * p);
+                keys |= uint64_t(best->key) << (32 * p);
+                if (op & 2) items.erase(best);
+            }
+        }
+        void update(unsigned cmd, unsigned a, unsigned b, unsigned x, unsigned y) {
+            if (cmd & 64) { items.clear(); return; }
+            if (!write_first) read(cmd);
+            for (unsigned p = 0; p < ports; ++p) {
+                if (!(cmd & (16U << p)) || items.size() == depth) continue;
+                items.push_back({p ? b : a, ports == 1 ? (x & 1U) : (p ? y + 256 : x)});
+                reply |= 128U << p;
+            }
+            if (write_first) read(cmd);
+        }
+    };
+    Model high{5, 2, 7, false, false}, low{3, 2, 1, true, true}, one{1, 1, UINT32_MAX, false, false};
+    // Ties, peeking, full replacement attempts, empty bypass, clear vs all ports.
+    const unsigned directed[] = {48, 5, 48, 48, 58, 9, 10, 10, 58, 127, 0};
+    uint32_t seed = 19237;
+    auto random = [&]() { seed = seed * 1664525U + 1013904223U; return seed; };
+    for (unsigned cycle = 0; cycle <= 30000; ++cycle) {
+        if (cycle == 15000) {
+            sim_reset();
+            for (auto model : {&high, &low, &one}) { model->items.clear(); model->reply = model->keys = 0; }
+        }
+        unsigned cmd = (random() >> 12) & 63;
+        if (cycle % 157 == 156) cmd |= 64;
+        if (cycle < sizeof(directed) / sizeof(directed[0])) cmd = directed[cycle];
+        if (cycle == 30000) cmd = 0;
+        unsigned a = cycle < 5 ? UINT32_MAX : random();
+        unsigned b = cycle % 3 ? random() : a;
+        unsigned x = cycle ? random() >> 24 : 0, y = random() >> 24;
+        uint64_t h = 0, l = 0, s = 0, high_keys = 0, low_keys = 0;
+        uint32_t single_key = 0;
+        step(cmd, a, b, x, y, h, l, s, high_keys, low_keys, single_key);
+        high.check(cycle, h, high_keys);
+        low.check(cycle, l, low_keys);
+        one.check(cycle, s, single_key);
+        high.update(cmd, uint8_t(a), uint8_t(b), x, y);
+        low.update(cmd, a, b, x, y);
+        one.update(cmd, a, b, x, y);
+        sim_nextcycle();
+    }
+    std::printf("PRIORITYQUEUE and PRIORITYMAP passed 30000 cycles plus drain\n");
+}

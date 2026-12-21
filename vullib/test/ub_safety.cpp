@@ -14,7 +14,10 @@ void test_uint_64bit_mask_paths() {
     assert(ReduceAnd(all_ones));
     assert(!ReduceXor(all_ones));
 
-    auto plus_one = all_ones + uint64_t(1);
+    auto truncated = all_ones + uint64_t(1);
+    static_assert(std::is_same_v<decltype(truncated), Int<64>>);
+    assert(truncated == Int<64>(0));
+    auto plus_one = AddCarry(all_ones, Int<64>(1));
     static_assert(std::is_same_v<decltype(plus_one), Int<65>>);
     assert((plus_one.at<63, 0>()) == 0);
     assert(static_cast<bool>(plus_one.at<64>()));

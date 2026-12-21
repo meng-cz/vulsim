@@ -15,6 +15,7 @@
 #pragma once
 
 #include "rtlgen.h"
+#include <exception>
 #include "apiinline/register_usage_check.hpp"
 
 namespace rtlgen::detail {
@@ -24,18 +25,28 @@ struct RTLGenContext {
     const VulStaticConfigLib &local_configlib;
     const VulStaticBundleLib &local_bundlelib;
     const vector<string> &global_helper_codes;
+    const VulDebugLocs &global_helper_debug;
+    const bool release;
     apiinline::RegisterAPIUsageMap register_api_usage;
 
     RTLGenContext(
         const VulStaticModuleInstance &module,
         const VulStaticConfigLib &local_configlib,
         const VulStaticBundleLib &local_bundlelib,
-        const vector<string> &global_helper_codes
+        const vector<string> &global_helper_codes,
+        const VulDebugLocs &global_helper_debug,
+        bool release
     )
         : module(module),
           local_configlib(local_configlib),
           local_bundlelib(local_bundlelib),
-          global_helper_codes(global_helper_codes) {}
+          global_helper_codes(global_helper_codes),
+          global_helper_debug(global_helper_debug),
+          release(release) {}
+
+    bool emitsQuery(const VulStaticQuery &query) const {
+        return !release || !query.debug;
+    }
 
     vector<string> hls_header; // 文件开头的常量和结构体声明
     VulDebugLocs hls_header_debug;
@@ -60,16 +71,64 @@ struct RTLGenContext {
     vector<string> rtl_logicports;  // RTL框架中实例化逻辑子模块时连接的端口代码，每个一行，没有逗号或换行
 
     vector<string> resource_files;
+    std::map<string, VulDebugLocs> connection_locations;
+    VulDebugLocs hls_arguments_debug, rtl_ports_debug, rtl_decl_debug, rtl_logic_debug, rtl_inst_debug;
+    vector<string> async_helpers;
+    VulDebugLocs async_helpers_debug;
+
+    VulDebugLoc declaration(const string &name) const {
+        return module.declaration(name);
+    }
 };
 
+// A declaration can emit fragments into several independent buffers. Tag only
+// the newly appended ranges, preserving more precise body/reset locations.
+class EmissionScope {
+    struct Range {
+        const vector<string> &lines;
+        VulDebugLocs &debug;
+        size_t begin = lines.size();
+    };
+    VulDebugLoc loc;
+    Range ranges[12];
+public:
+    EmissionScope(RTLGenContext &c, const VulDebugLoc &source)
+        : loc(c.release ? VulDebugLoc{} : source), ranges{
+            {c.hls_arguments, c.hls_arguments_debug}, {c.hls_init, c.hls_init_debug},
+            {c.hls_helpers, c.hls_helpers_debug}, {c.hls_blocks, c.hls_blocks_debug},
+            {c.hls_reset_init, c.hls_reset_init_debug}, {c.hls_body, c.hls_body_debug},
+            {c.hls_final, c.hls_final_debug}, {c.hls_header, c.hls_header_debug},
+            {c.rtl_ports, c.rtl_ports_debug}, {c.rtl_decl, c.rtl_decl_debug},
+            {c.rtl_logic, c.rtl_logic_debug}, {c.rtl_inst, c.rtl_inst_debug}} {}
+    ~EmissionScope() noexcept(false) {
+        if (!loc.valid() || std::uncaught_exceptions()) return;
+        for (auto &[lines, debug, begin] : ranges) {
+            if (lines.size() <= begin) continue;
+            debug.resize(lines.size());
+            for (auto i = begin; i < lines.size(); ++i)
+                if (!debug[i].valid()) debug[i] = loc;
+        }
+    }
+};
+
+void addArrayPort(RTLGenContext &ctx, string &inst, const string &prefix, unsigned count,
+                  const string &name, unsigned width, bool input = false);
 void _procConstAndBundle(RTLGenContext &ctx);
 void _procWires(RTLGenContext &ctx);
 void _procRegisters(RTLGenContext &ctx);
 void _procRequests(RTLGenContext &ctx);
+void emitPipelineRequests(RTLGenContext &ctx, const VulStaticPipeline &pipe,
+                          PipelineRTLUnit &unit, vector<string> &body, bool check_order);
 void _procServicesAndTicks(RTLGenContext &ctx);
 void _procQueries(RTLGenContext &ctx);
 void _procChildrenAndConnection(RTLGenContext &ctx);
+void _procSchedulers(RTLGenContext &ctx);
+void _procLinkedLists(RTLGenContext &ctx);
+void _procMaps(RTLGenContext &ctx);
 void _procQueues(RTLGenContext &ctx);
-void _procBRAMAndROM(RTLGenContext &ctx);
+void emitAsyncQueues(RTLGenContext &ctx);
+void bindAsyncChild(RTLGenContext &ctx, const VulStaticModuleInstance &child,
+                    const vector<const VulAsyncRoute *> &routes, vector<string> &bindings);
+void _procBRAMAndROM(RTLGenContext &ctx, const string &project_dir);
 
 } // namespace rtlgen::detail

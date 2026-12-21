@@ -26,9 +26,7 @@ void emitLocalDeclarations(ModuleGenContext &ctx) {
     auto &decl_private_field = ctx.decl_private_field;
     // local params and consts
     for (const auto &param : mod.local_parameters) {
-        auto bound = mod.parameter_coordinate_indices.find(param.first);
-        const string value = bound == mod.parameter_coordinate_indices.end() ? std::to_string(param.second) : "__vul_idx_" + std::to_string(bound->second);
-        decl_private_field.push_back("static constexpr int64_t " + param.first + " = " + value + ";\n");
+        decl_private_field.push_back("static constexpr int64_t " + param.first + " = " + std::to_string(param.second) + ";\n");
     }
     for (const auto &constvar : mod.local_consts) {
         decl_private_field.push_back("static constexpr int64_t " + constvar.first + " = " + std::to_string(constvar.second) + ";\n");
@@ -63,6 +61,10 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
     }
 
     for (const auto &pipe : mod.pipelines) {
+        if (!pipe.requests.empty()) {
+            emitRequestPipeline(ctx, pipe);
+            continue;
+        }
         const string prefix = "__vul_pipeline_" + pipe.name;
         decl_private_field.push_back("struct " + prefix + "_scope {\n");
         vulDebugAppendLines(decl_private_field, decl_private_field_debug, mod.helper_codes, mod.helper_codes_debug);
@@ -99,6 +101,12 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
             decl_private_field.push_back(type + " " + value + "{};\n");
             if (pipe.latency > 1) decl_private_field.push_back("std::array<" + type + ", " + std::to_string(pipe.latency - 1) + "> " + prefix + "_buffer_" + name + "{};\n");
         }
+        // At execute the cursor names the oldest stage. Commit replaces only
+        // that slot and advances all outputs (including valid) together.
+        const string cursor = prefix + "_cursor";
+        const string slot = pipe.latency > 2 ? cursor : "0";
+        if (pipe.latency > 2)
+            decl_private_field.push_back("size_t " + cursor + " = 0;\n");
         decl_private_field.push_back("void " + prefix + "_execute() {\n");
         const string result_valid = ov.empty() ? "" : prefix + "_result_" + ov;
         const string valid_buffer = ov.empty() ? "" : prefix + "_buffer_" + ov;
@@ -108,31 +116,27 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
         }
         decl_private_field.push_back(prefix + "_scope{}.compute(" + arguments + ");\n");
         if (!ov.empty()) decl_private_field.push_back("}\n");
-        const string output_valid = pipe.latency == 1 ? result_valid : valid_buffer + "[" + std::to_string(pipe.latency - 2) + "]";
+        const string output_valid = pipe.latency == 1 ? result_valid : valid_buffer + "[" + slot + "]";
         for (const auto *reg : outputs) {
             const string name = reg->name;
             const bool guarded = !ov.empty() && name != ov;
-            const string value = pipe.latency == 1 ? prefix + "_result_" + name : prefix + "_buffer_" + name + "[" + std::to_string(pipe.latency - 2) + "]";
+            const string value = pipe.latency == 1 ? prefix + "_result_" + name : prefix + "_buffer_" + name + "[" + slot + "]";
             if (guarded) decl_private_field.push_back("if (" + output_valid + ") {\n");
             if (reg->dims.empty()) decl_private_field.push_back("__vul_store_" + name + ".setnext(" + value + ");\n");
             else for (int i = 0; i < reg->dims[0]; ++i) decl_private_field.push_back("__vul_store_" + name + ".setnext(" + std::to_string(i) + ", " + value + "[" + std::to_string(i) + "]);\n");
             if (guarded) decl_private_field.push_back("}\n");
-            if (pipe.latency > 1 && name != ov) {
-                const string buffer = prefix + "_buffer_" + name;
-                const string move_guard = guarded ? "if (" + valid_buffer + "[i-1]) " : "";
+            if (pipe.latency > 1) {
                 const string insert_guard = guarded ? "if (" + result_valid + ") " : "";
-                ctx.impl_commit_field.push_back("for (int i = " + std::to_string(pipe.latency - 2) + "; i > 0; --i) " + move_guard + buffer + "[i] = " + buffer + "[i-1];\n");
-                ctx.impl_commit_field.push_back(insert_guard + buffer + "[0] = " + prefix + "_result_" + name + ";\n");
+                ctx.impl_commit_field.push_back(insert_guard + prefix + "_buffer_" + name +
+                    "[" + slot + "] = " + prefix + "_result_" + name + ";\n");
             }
         }
-        // Move valid last so every data buffer observes the old source validity,
-        // regardless of endpoint declaration order.
-        if (pipe.latency > 1 && !ov.empty()) {
-            ctx.impl_commit_field.push_back("for (int i = " + std::to_string(pipe.latency - 2) + "; i > 0; --i) " + valid_buffer + "[i] = " + valid_buffer + "[i-1];\n");
-            ctx.impl_commit_field.push_back(valid_buffer + "[0] = " + result_valid + ";\n");
-        }
+        if (pipe.latency > 2)
+            ctx.impl_commit_field.push_back("if (++" + cursor + " == " +
+                std::to_string(pipe.latency - 1) + ") " + cursor + " = 0;\n");
         decl_private_field.push_back("}\n");
         decl_private_field.push_back("void " + prefix + "_reset() {\n");
+        if (pipe.latency > 2) decl_private_field.push_back(cursor + " = 0;\n");
         for (const auto *reg : outputs) decl_private_field.push_back(prefix + "_result_" + reg->name + " = {};\n");
         decl_private_field.push_back(prefix + "_scope{}.compute(" + arguments + ");\n");
         if (!ov.empty()) decl_private_field.push_back(prefix + "_result_" + ov + " = __vul_store_" + iv + ".get();\n");
@@ -153,12 +157,13 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
 
 } // namespace detail
 
-StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &original, const vector<VulTracedSignal> &traced_signals) {
-    ModuleGenContext ctx(original, traced_signals);
+StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, const VulTraceTable &trace_table) {
+    ModuleGenContext ctx(definition, trace_table);
     emitLocalDeclarations(ctx);
     emitTransactions(ctx);
     emitResources(ctx);
     emitHierarchy(ctx);
+    emitAsync(ctx);
     emitTicksAndHelpers(ctx);
     emitTracing(ctx);
 
@@ -186,6 +191,18 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
     decl.push_back("#include \"common.h\"\n");
     decl.push_back("#include \"header.hpp\"\n");
     decl.push_back("#include \"vullib.h\"\n");
+    const bool array = mod.inArray();
+    const bool mixed = ctx.parent_types.size() > 1;
+    if (mixed) decl.push_back("#include <variant>\n");
+    const auto latency = mod.maxRequestPipelineLatency();
+    const bool scheduled = latency > 0;
+    const bool local_clock = scheduled && mod.clockBoundary();
+    if (local_clock) {
+        decl_private_field.push_back("vulpipeline::Scheduler __vul_tasks{" +
+            std::to_string(latency) + "};\n");
+        impl_sys_reset_field.push_back("__vul_tasks.reset();\n");
+    }
+    if (scheduled) decl.push_back("#include \"pipeline.hpp\"\n");
     decl.push_back("#include <stdexcept>\n");
     decl.push_back("\n");
 
@@ -198,35 +215,27 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
     }
     decl.push_back("\n");
 
-    auto forward = [](const VulStaticModuleInstance &node) {
-        const auto coords = node.coordinateContext();
-        string out;
-        if (!coords.empty()) {
-            out += "template <";
-            for (size_t i = 0; i < coords.size(); ++i) {
-                if (i) out += ", ";
-                out += "uint32_t __vul_idx_" + std::to_string(i);
-            }
-            out += "> ";
-        }
-        out += "class " + node.simClassName() + ";\n";
-        if (!coords.empty()) out += "template <> class " + node.simConcreteClassName() + ";\n";
-        return out;
-    };
-    decl.push_back(forward(*mod.parent));
-    decl.push_back(forward(mod));
-    decl.push_back((mod.coordinateContext().empty() ? "" : "template <> ") + string("class ") + mod_class_name + " {\n");
+    string parent_type;
+    for (const auto &type : ctx.parent_types) {
+        decl.push_back("class " + type + ";\n");
+        if (!parent_type.empty()) parent_type += ", ";
+        parent_type += type + " *";
+    }
+    if (mixed) parent_type = "std::variant<" + parent_type + ">";
+    decl.push_back("class " + mod_class_name + " {\n");
+    const auto *harness = &mod;
+    while (harness->parent) harness = harness->parent.get();
+    decl.push_back("friend class " + harness->simClassName() + ";\n");
     decl.push_back("private:\n");
-    decl.push_back(CodeTab + mod.parent->simConcreteClassName() + " * __parent;\n");
-    const auto allcoords = mod.coordinateContext();
-    for (size_t i = 0; i < allcoords.size(); ++i)
-        decl.push_back("static constexpr uint32_t __vul_idx_" + std::to_string(i) + " = " + std::to_string(allcoords[i]) + ";\n");
-    for (size_t i = 0; i < mod.instance_array_indices.size(); ++i)
-        decl.push_back("static constexpr uint32_t __array_idx_" + std::to_string(i) + " = " + std::to_string(mod.instance_array_indices[i]) + ";\n");
-    decl.push_back("\n");
+    decl.push_back(CodeTab + parent_type + " __parent;\n");
+    if (array) {
+        decl.push_back(CodeTab + "uint32_t __vul_slot;\n");
+        decl.push_back(CodeTab + "uint32_t __vul_instance;\n");
+    }
 
     // entry declarations
     decl.push_back("public:\n");
+    if (scheduled) decl.push_back("vulpipeline::Scheduler &__vul_pipeline_clock();\n");
     decl.push_back("void " + TickFunctionName + "();\n");
     decl.push_back("void " + ApplyTickFunctionName + "();\n");
     decl.push_back("void __sys_reset();\n");
@@ -236,11 +245,15 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
     decl.push_back("void init();\n");
     decl.push_back("\n");
 
-    // constructor declaration
-    string ctor_sig = mod.simClassName() + "(" + mod.parent->simConcreteClassName() + " *parent";
-    string ctor_init = "__parent(parent)";
-    ctor_sig += ")";
-    decl.push_back(ctor_sig + " : " + ctor_init + " {\n");
+    // Array elements live in place. Bind them only after their parent exists.
+    if (array) {
+        decl.push_back("void __vul_bind(" + parent_type + " parent, size_t slot, size_t instance) {\n");
+        decl.push_back(CodeTab + "__parent = parent;\n");
+        decl.push_back(CodeTab + "__vul_slot = slot;\n");
+        decl.push_back(CodeTab + "__vul_instance = instance;\n");
+    } else {
+        decl.push_back(mod_class_name + "(" + parent_type + " parent) : __parent(parent) {\n");
+    }
     decl.push_back(CodeTab + "init();\n");
     decl.push_back(CodeTab + "__init_reg_reset_values();\n");
     decl.push_back(CodeTab + "__reg_reset();\n");
@@ -268,31 +281,22 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &origin
     VulDebugLocs impl_debug;
 
     impl.push_back("#include \"" + mod.simDeclPath() + "\"\n");
+    if (scheduled) {
+        const string clock = local_clock ? "__vul_tasks" : mixed
+            ? "std::visit([](auto *p) -> auto& { return p->__vul_pipeline_clock(); }, __parent)"
+            : "__parent->__vul_pipeline_clock()";
+        impl.push_back("vulpipeline::Scheduler &" + mod_class_name +
+            "::__vul_pipeline_clock() { return " + clock + "; }\n");
+    }
     impl.push_back("\n");
 
-    // tick function implementations
     impl.push_back("void " + mod_class_name + "::" + TickFunctionName + "() {\n");
-    for (const auto &id : mod.update_seq) {
-        if (id == mod.instance_id) {
-            for (const auto &pipe : mod.pipelines) impl.push_back(CodeTab + "__vul_pipeline_" + pipe.name + "_execute();\n");
-            // tick functions here
-            for (uint64_t i = 0; i < mod.tick_blocks.size(); i++) {
-                impl.push_back(CodeTab + "__tick" + std::to_string(i) + "();\n");
-            }
-        } else {
-            for (const auto &inst_ptr : mod.children) {
-                if (inst_ptr->instance_id == id) {
-                    impl.push_back(CodeTab + childPtrFieldName(inst_ptr->instance_path.back(), {}) + "->" + TickFunctionName + "();\n");
-                    break;
-                }
-            }
-        }
-    }
-    impl.push_back("}\n");
-    impl.push_back("\n");
+    emitSchedule(ctx, impl);
+    impl.push_back("}\n\n");
 
     // apply tick function implementations
     impl.push_back("void " + mod_class_name + "::" + ApplyTickFunctionName + "() {\n");
+    if (local_clock) impl.push_back("__vul_tasks.advance();\n");
     vulDebugAppendLines(impl, impl_debug, impl_commit_field, impl_commit_field_debug);
     impl.push_back("}\n");
 

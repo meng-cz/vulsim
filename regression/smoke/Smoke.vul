@@ -1,0 +1,258 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(alu, ARG(uint8_t) x, ARG(uint8_t) y, RESP(Arithmetic) out);
+    SERVICE(tables, ARG(uint8_t) id, ARG(uint8_t) op, RESP(uint32_t) hits,
+            RESP(uint32_t) now, RESP(uint32_t) later);
+    SERVICE(issue, ARG(bool) put, ARG(bool) take);
+    QUERY(issued, Issue);
+    SERVICE(reserve, ARG(bool) release, ARG(bool) second, RESP(uint32_t) fixed, RESP(uint32_t) rotating);
+    SERVICE(launch, handshake=true, ARG(uint32_t) value);
+    QUERY(valid, bool);
+    QUERY(answer, uint32_t);
+    QUERY(copy, uint32_t);
+    SERVICE(storage, ARG(uint32_t) cmd, ARG(uint32_t) a, ARG(uint32_t) b,
+            ARG(uint32_t) x, ARG(uint32_t) y, RESP(Sample) result);
+}
+
+BRAM(bank, uint32_t, WORDS, read_ports=2, write_ports=2);
+BRAM(single, uint32_t, WORDS, mode=1rw);
+ROM(lookup, 8, WORDS, read_ports=2, init="data.hex");
+REGISTER(read_bank, bool);
+REGISTER(read_single, bool);
+REGISTER(shadow, uint32_t, ports=2, dims=[WORDS]);
+QUEUE(fifo, uint32_t, 3);
+QUEUE(batch, uint32_t, 5, enq_width=2, deq_width=2);
+
+SERVICE(storage, ARG(uint32_t) cmd, ARG(uint32_t) a, ARG(uint32_t) b,
+        ARG(uint32_t) x, ARG(uint32_t) y, RESP(Sample) result) {
+    Sample s = {};
+    if (read_bank) {
+        s.ram0 = bank.readdata<0>();
+        s.ram1 = bank.readdata<1>();
+        s.rom0 = lookup.readdata<0>().to<uint32_t>();
+        s.rom1 = lookup.readdata<1>().to<uint32_t>();
+    }
+    if (read_single) s.shared = single.readdata();
+    s.reg = shadow[a];
+    bool read = (cmd & 1U) != 0;
+    bool write = (cmd & 8U) != 0;
+    read_bank.setnext(read);
+    read_single.setnext(read && !write);
+    if (read) {
+        bank.readreq<0>(a);
+        bank.readreq<1>(b);
+        lookup.readreq<0>(a);
+        lookup.readreq<1>(b);
+    }
+    if (read || write) single.req(a, x, write);
+    // Same address: port 1 wins for BRAM, port 0 wins for REGISTER.
+    if (cmd & 4U) {
+        bank.write<1>(b, y);
+        shadow.setnext<1>(b, y);
+    }
+    if (cmd & 2U) {
+        bank.write<0>(a, x);
+        shadow.setnext<0>(a, x);
+    }
+
+    s.ready = fifo.enqready();
+    s.valid = fifo.deqvalid();
+    if (s.valid) s.front = fifo.front();
+    s.space = batch.enqreqdy();
+    s.count = batch.deqvalid();
+    Pair head = batch.front(s.count);
+    if (s.count) s.first = head[0];
+    if (s.count > 1) s.second = head[1];
+    uint32_t push = (cmd >> 5) & 3U;
+    uint32_t pop = (cmd >> 7) & 3U;
+    if (push && s.ready) fifo.enqnext(x);
+    if (pop && s.valid) fifo.deqnext();
+    Pair data = {x, y};
+    if (push) batch.enqnext(data, push < s.space ? push : s.space);
+    if (pop) batch.deqnext(pop < s.count ? pop : s.count);
+    if (cmd & 16U) {
+        fifo.clrnext();
+        batch.clrnext();
+    }
+    result = s;
+}
+
+// Keys 1, 3 and 5 all collide in the same two-way set.
+STRUCT(Tag) { uint8_t id; };
+SET(seen, uint8_t, ways=2, sets=2);
+MAP(lines, Tag, uint32_t, ways=2, sets=2, policy=lru, KeyHash(Int<1>, key.id),
+    read_ports=2, write_ports=2);
+SYNCSET(recent, uint8_t, ways=2, sets=2, policy=mru, mode=read_first);
+SYNCMAP(forwarded, uint8_t, uint32_t, ways=2, sets=2, mode=write_first);
+SYNCSET(direct, uint8_t, mode=write_first);
+SYNCMAP(previous, uint8_t, uint32_t, mode=read_first);
+
+SERVICE(tables, ARG(uint8_t) id, ARG(uint8_t) op, RESP(uint32_t) hits,
+        RESP(uint32_t) now, RESP(uint32_t) later) {
+    Tag tag = {id};
+    bool a = seen.read(id);
+    bool b = lines.read<1>(tag);
+    if (op != 4) {
+        recent.readnext(id);
+        forwarded.readnext(id);
+        direct.readnext(id);
+        previous.readnext(id);
+    }
+    hits = (a ? 1U : 0U) | (b ? 2U : 0U) | (recent.hit() ? 4U : 0U)
+         | (forwarded.hit() ? 8U : 0U) | (direct.hit() ? 16U : 0U)
+         | (previous.hit() ? 32U : 0U) | (previous.value() << 8);
+    now = lines.value<1>();
+    later = forwarded.value();
+    if (op == 1) {
+        seen.writenext(id);
+        lines.writenext<1>(tag, id + 10U);
+        lines.writenext<0>(tag, id);
+        recent.writenext(id);
+        forwarded.writenext(id, id + 10U);
+        direct.writenext(id);
+        previous.writenext(id, id);
+    } else if (op == 2) {
+        seen.erasenext(id);
+        lines.erasenext(tag);
+        recent.erasenext(id);
+        forwarded.erasenext(id);
+        direct.erasenext(id);
+        previous.erasenext(id);
+    } else if (op == 3) {
+        seen.clrnext();
+        lines.clrnext();
+        recent.clrnext();
+        forwarded.clrnext();
+        direct.clrnext();
+        previous.clrnext();
+    }
+}
+
+STRUCT(Ticket) { uint8_t due; uint8_t job; };
+LINKEDLIST(work, uint8_t, 2, head_mode=read_first, tail_mode=write_first, end_priority=tail_first);
+LINKEDLIST(stream, uint8_t, 1, head_write_ports=0, tail_read_ports=0, mode=write_first);
+PRIORITYQUEUE(events, Ticket, 2, KeyHash(uint8_t, key.due), write_ports=2,
+              order=min_first, mode=write_first);
+PRIORITYMAP(tasks, uint8_t, uint32_t, 2, priority_bits=2, write_ports=2);
+PRIORITYQUEUE(plain, uint8_t, 1);
+PRIORITYMAP(tiny, uint8_t, bool, 1);
+
+SERVICE(issue, ARG(bool) put, ARG(bool) take) {
+    if (put) {
+        work.push_head_next(9);
+        work.push_tail_next(7);
+        stream.push_tail_next(6);
+        Ticket a = {2, 9};
+        Ticket b = {1, 7};
+        events.pushnext<1>(b);
+        events.pushnext(a);
+        tasks.pushnext<1>(5, 7);
+        tasks.pushnext(2, 9);
+        plain.pushnext(3);
+        tiny.pushnext(3, true);
+    }
+    if (take) {
+        work.pop_head_next();
+        work.pop_tail_next();
+        stream.pop_head_next();
+        events.popnext();
+        tasks.popnext();
+        plain.popnext();
+        tiny.popnext();
+    }
+}
+
+QUERY(issued, Issue) {
+    Issue s = {};
+    s.accepted = (events.accepted() ? 1U : 0U) | (events.accepted<1>() ? 2U : 0U)
+               | (tasks.accepted() ? 4U : 0U) | (tasks.accepted<1>() ? 8U : 0U)
+               | (plain.accepted() ? 16U : 0U);
+    s.valid = (work.head_valid() ? 1U : 0U) | (work.tail_valid() ? 2U : 0U)
+            | (stream.head_valid() ? 4U : 0U) | (events.valid() ? 8U : 0U)
+            | (tasks.valid() ? 16U : 0U) | (plain.valid() ? 32U : 0U);
+    s.head = work.head_value();
+    s.tail = work.tail_value();
+    s.bypass = stream.head_value();
+    Ticket ticket = events.key();
+    s.deadline = ticket.due;
+    s.job = ticket.job;
+    s.rank = tasks.key();
+    s.slot = tasks.value();
+    s.plain = plain.key();
+    if (tiny.key() != plain.key() || tiny.value() != plain.valid() ||
+        tiny.valid() != plain.valid() || tiny.accepted() != plain.accepted()) s.valid |= 64U;
+    return s;
+}
+
+IDPOOL(ids, 2, alloc_ports=2, free_ports=2);
+IDPOOL(slots, 3, policy=round_robin, mode=alloc_first);
+
+SERVICE(reserve, ARG(bool) release, ARG(bool) second, RESP(uint32_t) fixed, RESP(uint32_t) rotating) {
+    if (second) ids.allocnext<1>();
+    ids.allocnext();
+    slots.allocnext();
+    if (release) {
+        ids.freenext<1>(0);
+        ids.freenext(0);
+        slots.freenext(0);
+    }
+    fixed = (ids.allocated() ? 1U : 0U) | (ids.allocated<1>() ? 2U : 0U)
+          | (ids.freed() ? 4U : 0U) | (ids.freed<1>() ? 8U : 0U)
+          | (ids.id() << 4) | (ids.id<1>() << 5) | (ids.available() << 6);
+    rotating = (slots.allocated() ? 1U : 0U) | (slots.freed() ? 2U : 0U)
+             | (slots.id() << 2) | (slots.available() << 4);
+}
+
+REGISTER(phase, Phase) { phase = Phase::Open; }
+WIRE(sent, bool) { sent = false; }
+PIPELINE(increment, 2, IREG(input_word, uint32_t), IVALID(input_valid),
+         OREG(output_word, uint32_t), OVALID(done)) {
+    output_word = input_word + 1U;
+}
+PIPELINE(identity, 1, IREG(raw_in, uint32_t), OREG(raw_out, uint32_t)) {
+    raw_out = raw_in;
+}
+SERVICE(launch, ready=uint32_t(phase.get()) == uint32_t(Phase::Open), ARG(uint32_t) value) {
+    sent = true;
+    input_word.setnext(value);
+    raw_in.setnext(value);
+}
+TICK_IMPL() {
+    input_valid.setnext(sent);
+    phase.setnext(sent ? Phase::Closed : Phase::Open);
+}
+QUERY(valid, bool) { return done; }
+QUERY(answer, uint32_t) { return output_word; }
+QUERY(copy, uint32_t) { return raw_out; }
+
+HELPER() {
+    inline uint32_t pack_bytes(Int<8> x, Int<8> y) {
+        Int<32> word = Cat(Repeat<2>(x), y, x);
+        word.at<15, 12>() = x.at<3, 0>();
+        word.pick<4>(y.to<uint32_t>() & 7U) = y.at<7, 4>();
+        word.at<31>() = x.pick(y.to<uint32_t>() & 7U);
+        return word.to<uint32_t>();
+    }
+}
+
+SERVICE(alu, ARG(uint8_t) x, ARG(uint8_t) y, RESP(Arithmetic) out) {
+    Int<8> a = x, b = y;
+    uint32_t shift = y & 7U;
+    Arithmetic s = {};
+    s.sum = (a + b).to<uint32_t>();
+    s.carry = AddCarry(a, b, a.at<7>()).to<uint32_t>();
+    s.diff = (a - b).to<uint32_t>();
+    s.neg = (-a).to<uint32_t>();
+    s.extended = Int<16>(a.sint()).to<uint32_t>();
+    s.product = (a.sint() * b.sint()).to<uint32_t>();
+    s.mixed = (a.sint() * b).to<uint32_t>();
+    s.bits = Cat(a & b, a | b, a ^ b, ~a).to<uint32_t>();
+    s.shifts = Cat(a << shift, a >> shift, a.sint() >> shift).to<uint32_t>();
+    s.flags = (ReduceOr(a) ? 1U : 0U) | (ReduceAnd(a) ? 2U : 0U) | (ReduceXor(a) ? 4U : 0U)
+            | (a == b ? 8U : 0U) | (a.sint() < b.sint() ? 16U : 0U)
+            | (a.sint() >= b ? 32U : 0U) | (a > b ? 64U : 0U) | (a <= b.sint() ? 128U : 0U);
+    s.packed = pack_bytes(a, b);
+    out = s;
+}

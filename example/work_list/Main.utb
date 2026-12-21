@@ -1,0 +1,33 @@
+#include <cstdio>
+#include <cstdlib>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./WorkList.vul");
+PROJECT(".");
+REQUEST(schedule, ARG(uint8_t) urgent, ARG(uint8_t) normal, ARG(bool) run, ARG(bool) steal,
+        RESP(uint8_t) local_job, RESP(uint8_t) stolen_job, RESP(uint32_t) queued, RESP(uint8_t) accepted);
+
+SIMULATION() {
+    auto cycle = [&](unsigned urgent, unsigned normal, bool run, bool steal,
+                     unsigned local, unsigned remote, unsigned expected_count, unsigned expected_ack) {
+        uint8_t job = 0, stolen = 0, ack = 0;
+        uint32_t count = 0;
+        schedule(urgent, normal, run, steal, job, stolen, count, ack);
+        std::printf("queued %u, local %u, stolen %u\n", count, job, stolen);
+        if (job != local || stolen != remote || count != expected_count || ack != expected_ack) std::exit(1);
+        sim_nextcycle();
+    };
+    cycle(0, 11, true, false, 0, 0, 0, 0);   // Empty read, enqueue job 11.
+    cycle(99, 12, false, false, 0, 0, 1, 2); // [99, 11, 12]
+    cycle(0, 0, true, true, 0, 0, 3, 3);
+    cycle(0, 13, true, true, 99, 12, 1, 0);  // Both workers request job 11.
+    cycle(0, 0, false, true, 11, 0, 1, 2);
+    cycle(0, 0, false, false, 0, 13, 0, 0);
+    for (unsigned i = 0; i < 4; ++i)
+        cycle(21 + i, 31 + i, false, false, 0, 0, 2 * i, i == 0 ? 0 : 3);
+    cycle(42, 43, false, false, 0, 0, 8, 3); // Full. Neither job can be linked.
+    cycle(42, 43, true, true, 0, 0, 8, 0);  // Retry after removing two jobs.
+    cycle(0, 0, false, false, 24, 34, 8, 3);
+}

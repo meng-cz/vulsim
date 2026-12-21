@@ -25,16 +25,23 @@
 #include "module.h"
 #include "project.h"
 
+struct PipelineTimingConfig;
+
 namespace rtlgen {
 
 inline string LogicSubModuleName(const ModuleName &module_name) {
     return "LogicSubModule_" + module_name;
 }
 
+enum class PipelineKind { Compute, Transactional };
+
 struct PipelineRTLUnit {
+    PipelineKind kind = PipelineKind::Compute;
+    std::map<string, int> port_stages;
     string name, top_function;
     string input_valid_name, output_valid_name;
     int latency = 1;
+    bool decomp = false;
     VulDebugLoc declaration_loc;
     vector<string> source, reset_source;
     string reset_top;
@@ -43,7 +50,14 @@ struct PipelineRTLUnit {
     vector<pair<string, string>> bindings;
 };
 
+struct SignalTrace {
+    uint32_t rtl_line = 0;
+    string relation = "source";
+    VulDebugLocs locations;
+};
+
 struct RTLGenResult {
+    std::map<string, SignalTrace> signal_traces;
     vector<PipelineRTLUnit> pipelines;
     bool has_logic_submodule = true;
     vector<string> logic_hls_codes;
@@ -71,7 +85,10 @@ RTLGenResult genModuleRTL(
     const VulStaticModuleInstance &module,
     const VulStaticConfigLib &configlib,
     const VulStaticBundleLib &bundlelib,
-    const vector<string> &global_helper_codes
+    const vector<string> &global_helper_codes,
+    bool release = false,
+    const string &project_dir = ".",
+    const VulDebugLocs &global_helper_debug = {}
 );
 
 LogicRTLResult appendLogicRTL(
@@ -82,7 +99,8 @@ LogicRTLResult appendLogicRTL(
     int unroll_limit = 1024,
     bool release = false,
     bool use_circt = false,
-    std::function<void(const std::string &)> progress_callback = {}
+    std::function<void(const std::string &)> progress_callback = {},
+    const PipelineTimingConfig* timing = nullptr
 );
 
 vector<string> genVerilatorTestMainCpp(

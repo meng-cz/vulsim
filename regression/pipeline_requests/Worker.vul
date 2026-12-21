@@ -1,0 +1,28 @@
+#pragma once
+#include "header.uh"
+SERVICE(push, ARG(uint32_t) word, ARG(bool) valid);
+REQUEST(start, ARG(uint32_t) word, RESP(uint32_t) tag);
+REQUEST(lookup, ARG(uint32_t) tag, RESP(uint32_t) value);
+REQUEST(finish, ARG(uint32_t) value);
+REQUEST(heartbeat);
+
+// No writeback. Declaration order is intentionally different from call order.
+PIPELINE(send, REQUEST(finish, stage=FINAL_STAGE), IVALID(issue), IREG(data, uint32_t),
+         REQUEST(start, 1), REQUEST(lookup, stage=1)) {
+    uint32_t tag = 0;
+    uint32_t result = 0;
+    if ((data & 3U) != 0) {
+        start(data, tag);
+        lookup(tag, result);
+    }
+    if ((data & 4U) == 0) finish(result ^ data);
+}
+
+PIPELINE(count, REQUEST(heartbeat, stage=1)) {
+    heartbeat();
+}
+
+SERVICE(push, ARG(uint32_t) word, ARG(bool) valid) {
+    data.setnext(word);
+    issue.setnext(valid);
+}

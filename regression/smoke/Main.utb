@@ -1,0 +1,235 @@
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <random>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Smoke.vul");
+PROJECT(".");
+REQUEST(alu, ARG(uint8_t) x, ARG(uint8_t) y, RESP(Arithmetic) out);
+REQUEST(tables, ARG(uint8_t) id, ARG(uint8_t) op, RESP(uint32_t) hits,
+        RESP(uint32_t) now, RESP(uint32_t) later);
+REQUEST(issue, ARG(bool) put, ARG(bool) take);
+QUERY(issued, Issue);
+REQUEST(reserve, ARG(bool) release, ARG(bool) second, RESP(uint32_t) fixed, RESP(uint32_t) rotating);
+REQUEST(launch, handshake=true, ARG(uint32_t) value);
+QUERY(valid, bool);
+QUERY(answer, uint32_t);
+QUERY(copy, uint32_t);
+REQUEST(storage, ARG(uint32_t) cmd, ARG(uint32_t) a, ARG(uint32_t) b,
+        ARG(uint32_t) x, ARG(uint32_t) y, RESP(Sample) result);
+
+SIMULATION() {
+    unsigned cycle = 0;
+    auto check = [&](const char *field, uint32_t actual, uint32_t expected) {
+        if (actual != expected) {
+            std::printf("cycle %u %s got %u expected %u\n", cycle, field, actual, expected);
+            std::exit(1);
+        }
+    };
+    const char *level = std::getenv("VUL_REGRESSION_LEVEL");
+    const bool full = level && std::strcmp(level, "full") == 0;
+    std::mt19937 rng(0x5137);
+    const uint32_t rom[] = {0, 129, 66, 255};
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        sim_reset();
+        uint32_t ram[WORDS] = {}, single[WORDS] = {}, regs[WORDS] = {};
+        std::deque<uint32_t> fifo, batch;
+        Sample prev{};
+        auto step = [&](unsigned cmd, unsigned a, unsigned b, uint32_t x, uint32_t y) {
+            Sample s{};
+            storage(cmd, a, b, x, y, s);
+            check("ram0", s.ram0, prev.ram0);
+            check("ram1", s.ram1, prev.ram1);
+            check("rom0", s.rom0, prev.rom0);
+            check("rom1", s.rom1, prev.rom1);
+            check("shared", s.shared, prev.shared);
+            check("register", s.reg, regs[a]);
+            // Sample old data first. Resolve collisions independently for each resource.
+            prev = {};
+            if (cmd & 1) {
+                prev.ram0 = ram[a];
+                prev.ram1 = ram[b];
+                prev.rom0 = rom[a];
+                prev.rom1 = rom[b];
+                if (!(cmd & 8)) prev.shared = single[a];
+            }
+            if (cmd & 8) single[a] = x;
+            if (cmd & 2) ram[a] = x;
+            if (cmd & 4) ram[b] = regs[b] = y;
+            if (cmd & 2) regs[a] = x;
+
+            unsigned space = std::min(2U, 5U - unsigned(batch.size()));
+            unsigned count = std::min(2U, unsigned(batch.size()));
+            check("ready", s.ready, fifo.size() < 3);
+            check("valid", s.valid, !fifo.empty());
+            check("front", s.front, fifo.empty() ? 0 : fifo.front());
+            check("space", s.space, space);
+            check("count", s.count, count);
+            check("first", s.first, count ? batch[0] : 0);
+            check("second", s.second, count > 1 ? batch[1] : 0);
+            unsigned push = (cmd >> 5) & 3, pop = (cmd >> 7) & 3;
+            if (cmd & 16) {
+                fifo.clear();
+                batch.clear();
+            } else {
+                bool accept = push && fifo.size() < 3;
+                if (pop && !fifo.empty()) fifo.pop_front();
+                if (accept) fifo.push_back(x);
+                for (unsigned i = 0; i < std::min(pop, count); ++i) batch.pop_front();
+                if (push && space) batch.push_back(x);
+                if (push >= 2 && space >= 2) batch.push_back(y);
+            }
+            sim_nextcycle();
+            ++cycle;
+        };
+
+        // Initialize every memory address before reading, including after reset.
+        for (unsigned i = 0; i < WORDS; ++i) step(2 | 8, i, i, 10 + i, 0);
+        constexpr unsigned read = 1, both = 6, push2 = 2 << 5, pop2 = 2 << 7;
+        for (unsigned i = 0; i < WORDS; ++i)
+            step(read | both | push2, i, i, 20 + i, 30 + i);
+        step(read | push2 | pop2, 0, 3, 40, 41);
+        step(read | push2 | pop2, 1, 2, 42, 43);
+        step(read | pop2, 2, 1, 0, 0);
+        step(read | push2 | pop2 | 16, 3, 0, 50, 51);
+        if (full) {
+            for (unsigned i = 0; i < 15000; ++i) {
+                unsigned cmd = rng() & 0x1efU; // Sparse clears keep wraparound frequent.
+                if (i % 211 == 0) cmd |= 16;
+                unsigned a = rng() % WORDS, b = i % 3 ? rng() % WORDS : a;
+                uint32_t x = rng(), y = rng();
+                step(cmd, a, b, x, y);
+            }
+        }
+        // Check outstanding reads and drain the deepest queue.
+        for (unsigned i = 0; i < 4; ++i) step(pop2, i, i, 0, 0);
+    }
+    std::printf("Storage passed %u cycles\n", cycle);
+
+    sim_reset();
+    unsigned resident = 0, direct_reply = 0; // Probe IDs are nonzero.
+    auto probe = [&](unsigned id, unsigned op, unsigned hit_mask, unsigned data, unsigned delayed) {
+        uint32_t hits = 0, now = 0, later = 0;
+        tables(id, op, hits, now, later);
+        check("table hits", hits, hit_mask | direct_reply);
+        check("map value", now, data);
+        check("syncmap value", later, delayed);
+        // The read-first map sees the old resident, the write-first set sees the new one.
+        direct_reply = op != 4 && resident == id ? 32U | (id << 8) : 0;
+        if (op == 1) resident = id;
+        if ((op == 2 && resident == id) || op == 3) resident = 0;
+        if (op != 4 && resident == id) direct_reply |= 16U;
+        sim_nextcycle();
+        ++cycle;
+    };
+    // Hit bits: FIFO SET, LRU MAP, read-first MRU SYNCSET, write-first SYNCMAP.
+    // Inserting 5 after touching 1 evicts 1 in FIFO/MRU and 3 in LRU.
+    probe(1, 1,  0,  0,  0);
+    probe(3, 1,  8,  0, 11);
+    probe(1, 0, 11, 11, 13);
+    probe(5, 1, 12,  0, 11);
+    probe(1, 0, 10, 11, 15);
+    probe(3, 2,  1,  0,  0);
+    probe(3, 0,  4,  0,  0);
+    probe(5, 3,  3, 15,  0);
+    probe(5, 4,  4,  0,  0);
+    // Without the extra touch the MRU victim is 3. Drain synchronous reads.
+    probe(1, 1,  0,  0,  0);
+    probe(3, 1,  8,  0, 11);
+    probe(5, 1,  8,  0, 13);
+    probe(1, 0,  8,  0, 15);
+    probe(1, 4,  4,  0,  0);
+
+    auto dispatch = [&](bool put, bool take, Issue expected) {
+        issue(put, take);
+        sim_nextcycle();
+        ++cycle;
+        auto s = issued();
+        check("accepted", s.accepted, expected.accepted);
+        check("issued", s.valid, expected.valid);
+        check("head", s.head, expected.head);
+        check("tail", s.tail, expected.tail);
+        check("bypass", s.bypass, expected.bypass);
+        check("deadline", s.deadline, expected.deadline);
+        check("job", s.job, expected.job);
+        check("rank", s.rank, expected.rank);
+        check("slot", s.slot, expected.slot);
+        check("plain", s.plain, expected.plain);
+    };
+    // Only the write-first ports can pop an item from an initially empty structure.
+    dispatch(true,  true, {31, 14, 0, 7, 6, 1, 7, 0, 0, 0});
+    dispatch(false, true, { 0, 57, 9, 0, 0, 2, 9, 2, 9, 3});
+    dispatch(false, true, { 0, 16, 0, 0, 0, 0, 0, 5, 7, 0});
+    dispatch(false, true, {});
+
+    auto alloc = [&](bool release, bool second, unsigned want_fixed, unsigned want_rotating) {
+        uint32_t fixed = 0, rotating = 0;
+        reserve(release, second, fixed, rotating);
+        check("free-first", fixed, want_fixed);
+        check("alloc-first", rotating, want_rotating);
+        sim_nextcycle();
+        ++cycle;
+    };
+    alloc(false, true, 128, 48);
+    alloc(true, true, 35, 33);  // Return 0. The rotating pool allocates 1.
+    alloc(false, false, 5, 39);
+    alloc(false, false, 0, 25); // Both 0 and 2 were free. Rotation chose 2.
+    alloc(true, true, 0, 1);    // Full pools. Both free ports target 0.
+    alloc(false, false, 5, 18); // Only free-first could immediately reuse 0.
+    alloc(false, false, 0, 1);
+
+    sim_reset();
+    for (unsigned i = 0; i < 10; ++i) {
+        check("ready", launch(100 + i), i % 2 == 0);
+        sim_nextcycle();
+        ++cycle;
+        check("valid", valid(), i >= 2 && i % 2 == 0);
+        if (valid()) check("answer", answer(), 100 + i - 2 + 1);
+        check("copy", copy(), i ? 100 + ((i - 1) & ~1U) : 0);
+    }
+    sim_reset();
+    check("reset valid", valid(), 0);
+    check("reset copy", copy(), 0);
+
+    // The oracle uses only native arithmetic. Full enumerates every pair of bytes.
+    auto compute = [&](uint32_t x, uint32_t y) {
+        Arithmetic s{};
+        alu(x, y, s);
+        int sx = int(x) - (x >= 128 ? 256 : 0);
+        int sy = int(y) - (y >= 128 ? 256 : 0);
+        unsigned shift = y & 7;
+        check("sum", s.sum, (x + y) & 255);
+        check("carry", s.carry, x + y + (x >> 7));
+        check("difference", s.diff, (x - y) & 255);
+        check("negation", s.neg, (-x) & 255);
+        check("sign extension", s.extended, uint16_t(sx));
+        check("signed product", s.product, uint16_t(sx * sy));
+        check("mixed product", s.mixed, uint16_t(sx * int(y)));
+        check("bits", s.bits, ((x & y) << 24) | ((x | y) << 16) | ((x ^ y) << 8) | (255 - x));
+        check("shifts", s.shifts, (((x << shift) & 255) << 16) | ((x >> shift) << 8)
+              | ((uint32_t(sx) >> shift) & 255));
+        unsigned parity = 0;
+        for (unsigned v = x; v; v >>= 1) parity ^= v & 1;
+        check("flags", s.flags, (x != 0) | ((x == 255) << 1) | (parity << 2) | ((x == y) << 3)
+              | ((sx < sy) << 4) | ((sx >= int(y)) << 5) | ((x > y) << 6) | ((int(x) <= sy) << 7));
+        uint32_t packed = (x << 24) | (x << 16) | ((x & 15) << 12) | ((y & 15) << 8) | x;
+        packed = (packed & ~(15U << shift)) | ((y >> 4) << shift);
+        packed = (packed & 0x7fffffffU) | (((x >> shift) & 1U) << 31);
+        check("packed", s.packed, packed);
+        sim_nextcycle();
+        ++cycle;
+    };
+    if (full) {
+        for (unsigned x = 0; x < 256; ++x)
+            for (unsigned y = 0; y < 256; ++y) compute(x, y);
+    } else {
+        for (unsigned x : {0U, 1U, 127U, 128U, 255U})
+            for (unsigned y : {0U, 7U, 128U, 255U}) compute(x, y);
+    }
+    std::printf("Smoke passed %u cycles\n", cycle);
+}

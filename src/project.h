@@ -30,11 +30,12 @@ struct VulStaticProject {
     VulStaticConfigLib          global_configlib;
     VulStaticBundleLib          global_bundlelib;
     vector<string>              global_helper_codes;
+    VulDebugLocs                global_helper_debug;
     std::unordered_map<string, string> global_names;
 
     vulcomponent::Extractions   component_extractions;
     vulcomponent::Index         components;
-    vulcomponent::Index         used_components;
+    std::map<string, vulcomponent::Files> used_components;
 
     VulStaticTestHarnessModule  test_harness;
     shared_ptr<VulStaticModuleInstance> top_module_instance;

@@ -1,0 +1,70 @@
+#include <run.hpp>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+
+TOP("Top.vul");
+PROJECT(".");
+QUERY(sent, uint32_t);
+QUERY(processed, uint32_t);
+QUERY(last, uint32_t);
+
+SIMULATION() {
+    for (unsigned length : {17u, 103u, 8000u}) {
+        sim_reset();
+        unsigned root = 0, io = 0, issued = 0, moved = 0, received = 0;
+        unsigned slots = 5, commands = 0, space = 3, replies = 0;
+        std::deque<unsigned> to_worker, to_root, give_slots, give_space;
+        unsigned single = 0, pairs = 0, stalled = 0;
+        for (unsigned t = 0; t < length; ++t) {
+            const bool r = t % 29 < 19 && t % 3 != 2;
+            const bool w = t % 23 < 17;
+            root += r;
+            io += w;
+            // Deadlines count destination edges strictly after the transfer.
+            if (r && slots) {
+                --slots;
+                ++issued;
+                to_worker.push_back(io/2 + 2);
+            }
+            if (w && io%2 == 0 && commands) {
+                unsigned n = commands < 2 ? commands : 2;
+                if (space >= n) {
+                    if (n == 2) ++pairs;
+                    else ++single;
+                    moved += n;
+                    commands -= n;
+                    space -= n;
+                    for (unsigned k = 0; k < n; ++k) {
+                        to_root.push_back(root + 2);
+                        give_slots.push_back(root + 2);
+                    }
+                } else ++stalled;
+            }
+            if (r && replies) {
+                --replies;
+                ++received;
+                give_space.push_back(io/2 + 2);
+            }
+            auto mature = [](auto &due, unsigned now, unsigned &count) {
+                while (!due.empty() && due.front() <= now) {
+                    ++count;
+                    due.pop_front();
+                }
+            };
+            mature(to_worker, io/2, commands);
+            mature(give_space, io/2, space);
+            mature(to_root, root, replies);
+            mature(give_slots, root, slots);
+            sim_nextcycle((r ? CLK_root : 0) | (w ? CLK_io : 0));
+            unsigned expected = received ? received + 17 : 0;
+            if (sent() != issued || processed() != moved || last() != expected) {
+                std::printf("slot %u got %u %u %u expected %u %u %u\n",
+                            t, sent(), processed(), last(), issued, moved, expected);
+                std::exit(1);
+            }
+        }
+        if (length == 8000 && (!single || !pairs || !stalled)) std::exit(1);
+    }
+    std::puts("component CDC passed");
+}

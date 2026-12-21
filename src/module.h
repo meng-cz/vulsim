@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 
 using std::pair;
 using std::map;
@@ -63,27 +64,11 @@ enum class VulConnIndexKind {
 struct VulConnIndexExpr {
     VulConnIndexKind kind = VulConnIndexKind::ConstantExpr;
     int32_t loop_dim = -1; // 0 for '$', 1 for '?'
-    int64_t offset = 0;
     string expr; // original constant/general expression or "*" for wildcard
 
-    inline string toString() const {
-        if (kind == VulConnIndexKind::Wildcard) {
-            return "*";
-        }
-        if (kind == VulConnIndexKind::LoopVar) {
-            string out = (loop_dim == 0 ? "$" : "?");
-            if (offset > 0) out += "+" + std::to_string(offset);
-            if (offset < 0) out += std::to_string(offset);
-            return out;
-        }
-        return expr;
-    }
+    const string &toString() const { return expr; }
+    bool operator==(const VulConnIndexExpr &) const = default;
 };
-
-inline bool operator==(const VulConnIndexExpr &a, const VulConnIndexExpr &b) {
-    return std::tie(a.kind, a.loop_dim, a.offset, a.expr) ==
-           std::tie(b.kind, b.loop_dim, b.offset, b.expr);
-}
 
 struct VulReqServConnection {
     InstanceName    req_instance;
@@ -97,6 +82,7 @@ struct VulReqServConnection {
 
     int64_t req_port_index = -1;
     int64_t serv_port_index = -1;
+    VulDebugLoc source_loc;
 
     inline string toString() const {
         string req_side = "'" + req_instance + "'.'" + req_name + "'";
@@ -132,14 +118,27 @@ inline bool pipelineInput(VulRegisterRole r) { return r == VulRegisterRole::Inpu
 inline bool pipelineOutput(VulRegisterRole r) { return r == VulRegisterRole::Output || r == VulRegisterRole::OutputValid; }
 
 struct VulTempPipeline {
-    string name, latency;
+    string name, latency, decomp = "0";
+    map<string, string> requests;
     VulDebugLoc declaration_loc;
     vector<string> endpoints, codelines;
     VulDebugLocs codelines_debug;
 };
+// Byte ranges refer to the normalized pipeline body, before either lowering.
+struct VulPipelineCall {
+    string name, coordinates;
+    vector<uint32_t> slots; // Empty in a discarded if constexpr branch.
+    uint32_t begin, args_begin, end; // Offsets in the original body, after ( and ) respectively.
+    VulDebugLoc location;
+};
+
 struct VulStaticPipeline {
     string name;
     int latency = 1;
+    bool decomp = false;
+    map<string, int> requests; // Module REQUEST name -> one-based call stage.
+    vector<VulPipelineCall> calls; // Closing parenthesis order, so arguments precede their caller.
+    vector<uint32_t> returns; // Only returns from this pipeline, excluding lambdas.
     VulDebugLoc declaration_loc;
     vector<string> endpoints, codelines;
     VulDebugLocs codelines_debug;
@@ -251,6 +250,7 @@ struct VulTempServ : public VulTempReqServBase {
 
 struct VulTempQuery {
     bool is_declaration = false;
+    std::optional<bool> debug;
     VulDebugLoc source_loc;
     string name;
     string ret_type;
@@ -262,6 +262,9 @@ using VulTempTickBlock = vector<string>;
 using VulTempTickBlockDebug = VulDebugLocs;
 
 struct VulTempInstance {
+    string clock_phase;
+    string clock_domain;
+    string clock_div;
     string name;
     string module_name;
     vector<string> array_dims;
@@ -303,6 +306,34 @@ struct VulTempDigitalROM {
     string init_path;
 };
 
+struct VulTempKeyed {
+    string name, key, value, hash_type, hash_expr;
+    string read_ports = "1", write_ports = "1";
+};
+
+struct VulTempPriorityQueue : VulTempKeyed {
+    string depth, priority_bits;
+    string order = "max_first", mode = "read_first";
+};
+
+struct VulTempIDPool {
+    string name, size;
+    string alloc_ports = "1", free_ports = "1";
+    string policy = "lowest", mode = "free_first";
+};
+
+struct VulTempLinkedList {
+    string name, type, depth;
+    string read_ports = "1", write_ports = "1", mode = "read_first";
+    string head_reads, tail_reads, head_writes, tail_writes;
+    string head_mode, tail_mode, end_priority = "head_first";
+};
+
+struct VulTempMap : VulTempKeyed {
+    string ways = "1", sets = "1", policy = "fifo", mode = "read_first";
+    bool sync;
+};
+
 struct VulTempQueue {
     string name;
     string type;
@@ -311,9 +342,21 @@ struct VulTempQueue {
     string deq_width;
 };
 
-namespace vulcomponent { struct Package; }
+namespace vulcomponent { struct Selection; }
+
+struct VulTempAsyncPort {
+    string name, type, width;
+    bool enq;
+};
+
+struct VulTempAsyncQueue : VulTempQueue {
+    string enq_alias, deq_alias;
+};
 
 struct VulTempModule {
+    vector<VulTempAsyncPort> async_ports;
+    vector<VulTempAsyncQueue> async_queues;
+    vector<pair<string, string>> async_connections;
     vector<string> simulation_headers;
     bool is_opaque_rtl = false;
     string name;
@@ -329,15 +372,21 @@ struct VulTempModule {
     vector<VulTempWire> wires;
     vector<VulTempBRAM> brams;
     vector<VulTempDigitalROM> roms;
+    vector<VulTempPriorityQueue> priority_queues;
+    vector<VulTempIDPool> id_pools;
+    vector<VulTempLinkedList> linked_lists;
+    vector<VulTempMap> maps;
     vector<VulTempQueue> queues;
     vector<VulTempInstance> instances;
     vector<VulTempTickBlock> tick_blocks;
     vector<VulTempTickBlockDebug> tick_blocks_debug;
+    VulDebugLocs tick_locations;
     vector<VulReqServConnection>  req_connections;
     vector<VulTempChildServiceUse> child_service_uses;
     vector<VulTempChildQueryUse> child_query_uses;
     vector<string> helper_codes;
     VulDebugLocs helper_codes_debug;
+    unordered_map<string, VulDebugLoc> declaration_locs;
 };
 
 using VulTempModuleCache = std::unordered_map<string, VulTempModule>; // map from module name to its parsed temp module
@@ -348,19 +397,11 @@ using VulTempModuleCache = std::unordered_map<string, VulTempModule>; // map fro
 using VulInstanceID = uint32_t;
 using VulLogicBlockID = uint32_t;
 
-struct LogicBlockCall {
-    InstanceName instance; // empty if call is in the module itself
-    ReqServName port; // request port for self-call, or service port for child instance call
-    string index_expression;
-    VulDebugLoc source_location;
-};
-
 struct VulLogicBlock {
     vector<string> codelines;
     vector<string> cond_codelines;
     VulDebugLocs codelines_debug;
     VulDebugLocs cond_codelines_debug;
-    vector<LogicBlockCall> call_requests; // all transaction ports called within this block
     VulLogicBlockID block_id; // instance-unique block id, assigned during module tree construction
     int32_t priority; // only for service logic block, larger value means higher priority, default 0
     bool with_priority = false; // whether the priority is specified by user
@@ -369,10 +410,14 @@ struct VulLogicBlock {
 struct VulTickBlock {
     vector<string> codelines;
     VulDebugLocs codelines_debug;
-    vector<LogicBlockCall> call_requests; // all transaction ports called within this block
+    vector<ReqServName> external_requests; // synthetic TestMain sources, in declaration order
+    VulDebugLoc declaration_loc;
 };
 
 struct VulStaticInstanceDecl {
+    uint32_t clock_phase = 0;
+    string clock_domain;
+    uint32_t clock_div = 1;
     InstanceName        name;
     ModuleName          module_name;
     vector<ConfigRealValue> array_dims;
@@ -492,6 +537,7 @@ VulStaticReqServ staticalizeReqServ(const VulTempReqServBase &item, const VulSta
 struct VulStaticQuery {
     ReqServName name;
     VulStaticTypeSignature ret_type;
+    bool debug = false;
 };
 
 struct VulStaticRegister {
@@ -530,6 +576,42 @@ struct VulStaticDigitalROM {
     string init_path;
 };
 
+struct VulStaticKeyed {
+    string name, hash_expr;
+    VulStaticTypeSignature key, value, hash;
+    bool has_value, custom_hash, write_first;
+    uint32_t read_ports, write_ports;
+    uint32_t key_width = 0, value_width = 0, hash_width = 0;
+    vector<FlatField> key_fields, value_fields;
+};
+
+struct VulStaticPriorityQueue : VulStaticKeyed {
+    uint32_t depth, priority_bits;
+    bool min_first;
+    bool storeKey() const { return custom_hash || priority_bits != key_width; }
+};
+
+struct VulStaticIDPool {
+    string name;
+    uint32_t size, alloc_ports, free_ports;
+    bool round_robin, free_first;
+};
+
+struct VulStaticLinkedList {
+    string name;
+    VulStaticTypeSignature type;
+    uint32_t depth, head_reads, tail_reads, head_writes, tail_writes;
+    bool head_write_first, tail_write_first, tail_first;
+    uint32_t width = 0;
+    vector<FlatField> fields;
+};
+
+struct VulStaticMap : VulStaticKeyed {
+    bool sync;
+    enum Policy { FIFO = 0, LRU = 1, MRU = 2 } policy;
+    uint32_t ways, sets;
+};
+
 struct VulStaticQueue {
     InstanceName name;
     VulStaticTypeSignature type;
@@ -539,17 +621,69 @@ struct VulStaticQueue {
 };
 
 inline string concreteInstanceName(const string &name, const vector<ConfigRealValue> &indices) {
-    string out = indices.empty() ? name : "__vul_instance_" + name;
+    if (indices.empty()) return name;
+    // Rank separates a[0][1] from a__0[1] in the reserved generator namespace.
+    string out = "__vul_instance_" + std::to_string(indices.size()) + "d_" + name;
     for (auto index : indices) out += "__" + std::to_string(index);
     return out;
 }
 
+// A port either terminates at a local caller or passes through to one child.
+// A nonempty queue names a local alias, which has no external pins.
+struct VulAsyncPort {
+    bool enq = false;
+    VulStaticTypeSignature type{};
+    uint32_t width = 0;
+    string queue;
+    bool forwarded = false;
+    uint32_t caller_clock = 0;
+};
+
+struct VulAsyncRoute {
+    string child, port;
+    string target;  // local queue or outward-facing port
+    bool queue;
+    bool enq = false;
+};
+
+// Clock zero is the existing top-level clk. Every derived clock follows
+// its parent in this table, so edge computation never needs recursion.
+struct VulClock {
+    uint32_t parent, source, divisor;
+    uint32_t phase = 0;
+    uint32_t resetCounter() const { return phase ? divisor - phase : 0; }
+};
+struct VulClockPlan {
+    vector<VulClock> clocks{{0,0,1}};
+    map<string, uint32_t> sources{{"root",0}};
+    vector<string> testConstants() const;
+};
+struct VulQueueClocks {
+    uint32_t writer, reader;
+    bool cdc;
+};
+
 struct VulStaticModuleInstance {
-    shared_ptr<const vulcomponent::Package> component;
-    shared_ptr<const vulcomponent::Package> simulation_package;
+    uint32_t clock_phase = 0;
+    string clock_domain;
+    bool clockBoundary() const { return clock_div > 1 || !clock_domain.empty(); }
+    uint32_t clock_id = 0;
+    shared_ptr<const VulClockPlan> clock_plan;
+    map<string, VulQueueClocks> queue_clocks;
+    std::set<string> clock_wires; // descendant clock and enable inputs for RTL
+    uint32_t clock_div = 1;
+    map<string, VulAsyncPort> async_ports;
+    map<string, VulStaticQueue> async_queues;
+    vector<VulAsyncRoute> async_routes;
+    shared_ptr<const vulcomponent::Selection> component;
     vector<string> simulation_headers;
     std::map<string, vector<ConfigRealValue>> child_service_shapes;
     bool child_service_ports_materialized = false;
+
+    VulDebugLoc declaration(const string &name) const {
+        auto it = declaration_locs.find(name);
+        return it == declaration_locs.end() ? VulDebugLoc{} : it->second;
+    }
 
     inline vector<string> normalizedInstancePath() const {
         vector<const VulStaticModuleInstance *> chain;
@@ -630,40 +764,31 @@ struct VulStaticModuleInstance {
         return out;
     }
 
-    vector<ConfigRealValue> coordinateContext() const {
-        vector<ConfigRealValue> out = parent ? parent->coordinateContext() : vector<ConfigRealValue>{};
-        out.insert(out.end(), instance_array_indices.begin(), instance_array_indices.end());
-        return out;
+    // Assigned before code generation. A definition can serve many physical nodes.
+    size_t definition_variant = 0;
+    size_t preorder_index = 0;
+
+    bool inArray() const {
+        return !instance_array_indices.empty() || (parent && parent->inArray());
     }
-    string simConcreteClassName() const {
-        string out = simClassName();
-        const auto coords = coordinateContext();
-        if (!coords.empty()) {
-            out += "<";
-            for (size_t i = 0; i < coords.size(); ++i) {
-                if (i) out += ", ";
-                out += std::to_string(coords[i]);
-            }
-            out += ">";
-        }
-        return out;
+    string definitionSuffix() const {
+        return definition_variant ? "__v" + std::to_string(definition_variant) : "";
     }
-    string rtlConcreteClassName() const {
-        return simClassName() + (coordinateContext().empty() ? "" : "__v" + std::to_string(instance_id));
-    }
+    string simConcreteClassName() const { return simClassName() + definitionSuffix(); }
+    string rtlConcreteClassName() const { return simConcreteClassName(); }
     string rtlConcreteHlsPath() const {
         string out = rtlHlsPath();
-        if (!coordinateContext().empty()) out.insert(out.size() - 10, "__v" + std::to_string(instance_id));
+        out.insert(out.size() - 10, definitionSuffix());
         return out;
     }
     string rtlConcreteSvPath() const {
         string out = rtlSvPath();
-        if (!coordinateContext().empty()) out.insert(out.size() - 3, "__v" + std::to_string(instance_id));
+        out.insert(out.size() - 3, definitionSuffix());
         return out;
     }
-    std::map<string, size_t> parameter_coordinate_indices;
     // The concrete tree retains declaration names separately for generation identity.
     vector<VulReqServConnection> concrete_connections;
+    unordered_set<ReqServName> child_driven_ports; // local ports driven by a child REQUEST
     VulStaticConfigLib connection_config;
 
     VulStaticConfigLib local_parameters;
@@ -679,6 +804,10 @@ struct VulStaticModuleInstance {
     vector<VulStaticWire> wires;
     vector<VulStaticBRAM> brams;
     vector<VulStaticDigitalROM> roms;
+    vector<VulStaticPriorityQueue> priority_queues;
+    vector<VulStaticIDPool> id_pools;
+    vector<VulStaticLinkedList> linked_lists;
+    vector<VulStaticMap> maps;
     vector<VulStaticQueue> queues;
 
     unordered_map<ReqServName, VulLogicBlock> serv_logic_blocks;
@@ -686,6 +815,7 @@ struct VulStaticModuleInstance {
     vector<VulTickBlock> tick_blocks;
     vector<string> helper_codes;
     VulDebugLocs helper_codes_debug;
+    unordered_map<string, VulDebugLoc> declaration_locs;
 
     unordered_map<InstanceName, VulStaticInstanceDecl> instances;
 
@@ -694,11 +824,24 @@ struct VulStaticModuleInstance {
     vector<VulStaticChildQueryUse> child_query_uses;
 
     unordered_set<ReqServName> exported_services; // services that are connected to parent instance, and should not be connected or called within the module itself
-    vector<VulInstanceID> update_seq; // topological order of instance update in simulation
+    vector<VulInstanceID> update_seq; // local tick and children inheriting this clock only
+
+    int maxRequestPipelineLatency() const {
+        int maximum = 0;
+        for (const auto &pipe : pipelines)
+            if (!pipe.requests.empty()) maximum = std::max(maximum, pipe.latency);
+        for (const auto &child : children)
+            if (!child->clockBoundary()) maximum = std::max(maximum, child->maxRequestPipelineLatency());
+        return maximum;
+    }
 
     InstanceName instance_decl_name; // empty for top / synthetic instances
     vector<ConfigRealValue> instance_array_indices; // empty for scalar instance or top
 };
+
+VulStaticConfigLib resolveModuleParameters(
+    const VulTempModule &temp, const VulStaticConfigLib &overrides, VulStaticConfigLib &scope
+);
 
 void instantiateModule(
     VulStaticModuleInstance &instance,
@@ -708,9 +851,13 @@ void instantiateModule(
     const VulStaticBundleLib &global_bundles
 );
 
-void detectRequestCallInLogicBlocks(VulStaticModuleInstance &module_instance);
 
-void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top);
+using ServiceEndpoint = std::pair<ReqServName, uint32_t>;
+struct ServiceCallback {
+    ServiceEndpoint endpoint;
+    bool from_pipeline = false;
+};
+void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks);
 
 
 struct VulStaticTestHarnessModule {
@@ -721,6 +868,7 @@ struct VulStaticTestHarnessModule {
 
     unordered_map<ReqServName, VulTempReq>      requests;
     unordered_map<ReqServName, VulTempServ>      services;
+    vector<ServiceCallback>                     callback_order; // resolved TestMain callbacks, including array indices
     vector<ReqServName>                         service_order; // deterministic TestMain callback order
     unordered_map<ReqServName, VulStaticQuery>  queries;
 
@@ -731,5 +879,3 @@ struct VulStaticTestHarnessModule {
     vector<string> globalCodes;
     VulDebugLocs globalCodes_debug;
 };
-
-void materializeConcreteConnections(const shared_ptr<VulStaticModuleInstance> &root);

@@ -62,6 +62,14 @@ REGISTER(name, type, ports=portnum, dims=[size]) { reset_loop_or_assignments }
 WIRE(name, type) { init_each_cycle }
 QUEUE(name, type, depth);
 QUEUE(name, type, depth, enq_width=enqwidth, deq_width=deqwidth);
+PRIORITYQUEUE(name, key, depth, read_ports=2, order=max_first);
+PRIORITYMAP(name, key, value, depth, write_ports=2, mode=write_first);
+IDPOOL(name, size, alloc_ports=2, free_ports=1, policy=round_robin);
+LINKEDLIST(name, type, depth, head_read_ports=2, tail_write_ports=2);
+SET(name, key, ways=2, sets=4);
+MAP(name, key, value, read_ports=2, write_ports=1);
+SYNCSET(name, key, mode=read_first);
+SYNCMAP(name, key, value, mode=write_first);
 BRAM(name, datatype, size, read_ports=readports, write_ports=writeports);
 BRAM(name, datatype, size, mode=1rw);
 ROM(name, datawidth, size, read_ports=readports, init=path/without/quotes);
@@ -185,7 +193,7 @@ SIMULATION() {
 - 运算位宽：`+ -> Int<max(A,B)+1>`，`- -> Int<max(A,B)>`，`* -> Int<A+B>`，移位结果保持左侧宽度。
 - `& | ^ == !=` 通常要求等宽无符号 `Int/Ref`；`< <= > >=` 可混合 `.sint()`。当前无 `/`、`%`。
 
-## 8. Queue
+## 8. 队列、链表、集合、映射与编号池
 
 - `QUEUE(q,T,D)`：`enqready()`、`enqnext(v)`、`deqvalid()`、`front()`、`deqnext()`、`clrnext()`。
 - 调用前先检查：`enqready()` 为真才能 `enqnext`；`deqvalid()` 为真才能 `front/deqnext`。
@@ -193,6 +201,40 @@ SIMULATION() {
 - `front()` 不出队；`deqnext()` 不返回数据且下周期才生效。
 - 提交顺序：clear 最先；然后 dequeue；然后 enqueue。`enqready()` 不考虑本周期尚未提交的 dequeue。
 - `QUEUE(q, T, D, enq_width=EW, deq_width=DW)`：`enqreqdy()` 返回本周期可入队数；`deqvalid()` 返回可出队数；`front(num)` 返回长度 `DW` 的数组且只有前 `deqvalid()` 项有效；`enqnext(values,num)`、`deqnext(num)` 前保证 num 合法。
+
+### [分频时钟域与 ASYNCQUEUE](15-asyncqueue.md)
+
+- `CHILD_INSTANCE(Node, u, clock_div=N)` 默认在第 N、2N 等上游周期执行。`clock_phase=P` 选择周期号除以 N 余 P 的边沿，0 ≤ P < N。N 大于 1 时子模块只能有 QUERY、ASYNCENQ、ASYNCDEQ 端口。
+- `clock_domain=io` 使用独立时钟源，同样限制端口。此时 `clock_div` 相对 io 计数。分频或显式选择时钟源的实例由全局时钟调度，事务优先级限制在各自子树内。Main 中用 `sim_nextcycle(CLK_root | CLK_io)` 表示同时到沿。
+- ASYNCQUEUE 在任一端到沿时全局提交一次。异源传输和容量返回各需随后两个目的端有效沿同步。跨独立域的 QUERY 仅用于观测。
+- 接口声明 `ASYNCENQ(tx, type=T)` 或 `ASYNCDEQ(rx)`。类型和宽度可从队列推导。
+- 实现域声明 `ASYNCQUEUE(q, T, 8, enq_width=2, deq=take)`，用 `CONNECT_ASYNCQUEUE(u.tx, q.enq)` 绑定写端。本地仅能通过别名调用。每端独占，禁止用户清空或复位。转接用 `CONNECT_ASYNCQUEUE(u.tx, tx)`。
+- `ready()` 和 `valid()` 是周期开始时的可用数量。每端每拍最多一次操作。写入用 `tx.enq(data, num)` 或 `tx.enq(data, mask)`，数量不得超过 ready。仅在 valid 非零时调用 `take.deq()`，一次取走 valid 个。多路数据用定长数组。
+
+### [PRIORITYQUEUE / PRIORITYMAP](13-priorityqueue.md)
+
+- `PRIORITYQUEUE` 用 `pushnext<P>(key)` 入队，`PRIORITYMAP` 用 `pushnext<P>(key, value)`。下周期查 `accepted<P>()`。
+- `peeknext<P>()` 查看，`popnext<P>()` 出队，两者共用读端口。下周期 `valid<P>()` 为真时查 `key<P>()`，仅 `PRIORITYMAP` 另有 `value<P>()`。
+- 非整数键必须提供 `KeyHash(整数类型, 单行表达式)`。按键或哈希的无符号位模式排序，可用 `priority_bits` 选择低位。返回完整键。默认 `max_first`，可选 `min_first`，重复键与同级项先入先出。
+- 默认 `read_first`，可选 `write_first`。同类请求按端口编号递增执行。
+
+### [IDPOOL](14-idpool.md)
+
+- `allocnext<P>()` 申请编号，下周期 `allocated<P>()` 为真时读取 `id<P>()`。`freenext<P>(id)` 归还，下周期查 `freed<P>()`。`available()` 返回当前空闲数。
+- 默认 `lowest` 选择最小空闲编号，可选 `round_robin`。默认 `free_first` 允许当周期复用，`alloc_first` 延迟一周期。只能归还原已占用的编号，同号并发归还时低号端口优先。
+
+### [LINKEDLIST](12-linkedlist.md)
+
+- `LINKEDLIST(name, T, depth, read_ports=1, write_ports=1)` 两端各自继承端口数，用 `head_read_ports`、`head_write_ports`、`tail_read_ports` 和 `tail_write_ports` 单独覆盖。
+- `peek_head_next<P>()` 和 `pop_head_next<P>()` 共用读端口。下周期用 `head_valid<P>()` 和 `head_value<P>()` 取结果。`push_head_next<P>(v)` 下周期用 `head_accepted<P>()` 确认。尾部将 `head` 换为 `tail`。
+- 根据 `head_mode` 和 `tail_mode` 先执行读优先端的读和删除，再插入，最后执行写优先端的读和删除。同阶段按 `end_priority` 和端口号递增顺序执行。`clrnext()` 取消同周期所有请求。
+
+### [SET / MAP](11-map.md)
+
+- `SET(name, key, ways=1, sets=1, policy=fifo)` 只存键，`MAP` 在 key 后增加 value 类型。内置整数、`Int<N>` 及其标量别名以外的键须提供 `KeyHash(整数类型, 单行表达式)`，表达式用 `key`。
+- `read(k)` 当周期返回命中位，组合映射先发起读请求再取值。带 `SYNC` 前缀时调用 `readnext(k)`，下周期用 `hit()`。映射用 `value()` 取值。
+- `read_ports` 和 `write_ports` 都是正整数常量，默认各 1。接口的模板参数指定端口号，省略时为 0。例如 `readnext<1>(k)` 对应下一周期的 `hit<1>()` 和 `value<1>()`。
+- 每个读端口一周期最多发起一次读。每个写端口每周期在 `writenext<P>(k[, v])`、`erasenext<P>(k)`、`clrnext<P>()` 中最多调用一次。写端口按编号递增提交，同键写入以高号端口为准。
 
 ## 9. BRAM / ROM
 
@@ -288,14 +330,18 @@ SIMULATION() {
 ## QUERY 声明和通配规则
 
 - 有 INTERFACE 时，所有 QUERY 必须先声明在 INTERFACE 内，并在默认实现或所选 VERSION 中提供同名、同返回类型的实现。QUERY 不接受 dims、ARG/RESP 或模板坐标。
+- `QUERY(name, T, debug=true)` 只在 `vulrtlgen --release` 时省略。普通查询和功能逻辑不能依赖调试查询或它的子实例别名。
 - `USE_CHILD_QUERY(instance, query, alias, T, dims=[...])` 的 T 是子 QUERY 的元素返回类型。无通配保持 T；多个通配依次在 T 外层嵌套 std::array。dims 省略时从通配形状推断，显式指定时必须逐维相同。
 - 使用 `auto values=alias(); values[i][j]` 访问通配 QUERY 快照；禁止旧的 `alias<...>()` 写法。子返回类型已有的数组维度在更内层保留，每次调用返回独立值副本。
 
 ## PIPELINE
 
-- `PIPELINE(name, latency, IREG(...), OREG(...), IVALID(...), OVALID(...)) { ... }` 只在模块实现中使用，latency>0；边界输入生效后恰好 latency 周期写入边界输出。
-- IREG 接受 name/type/ports 和可选复位块，外部只有 setnext；OREG 仅接受 name/type，外部只读，禁止 ports 和复位块。两者禁止 dims，类型及其别名目标必须非数组；结构体可含数组字段。内部输入是 const 值参数，输出是引用参数，不可访问其他 VUL 组件，仅可调用自封闭帮助函数。
-- IVALID/OVALID 可同时省略，否则各唯一一个；固定 bool 标量、零初始化，仅 IVALID 允许 ports。内部可读 IVALID，不能访问 OVALID；simgen 自动推进 valid；rtlgen 将端口名交给 RTLZZ，在物化后生成等延迟 valid 链。
-- valid 不暂停流水线。simgen 跳过无效输入计算和无效缓冲的数据传递，valid 始终推进；rtlgen 的 valid 链持续推进，中间数据寄存器由来源阶段的 valid 使能，各阶段直接引用 IVALID 时读取对应阶段的 valid；OVALID 为 false 时数据不可依赖。simgen 复位仍无条件计算初值。未写入的 IVALID 保持，脉冲需明确写 false。rtlgen 必须完整定义每个 OREG，simgen 不作完整赋值／可综合检查。
-- IREG/IVALID 有复位；OREG 禁止用户复位块，其复位值由输入初值运行函数推导。全部内部寄存器、缓冲和输出恢复对应推导值，OVALID 为 false，复位清除在途事务。rtlgen 采用同步低有效 rstn 复位字面量。
-- RTLZZ 原生后端插入 latency−1 级内部寄存器；simgen 使用同级数缓冲。普通逻辑的 CIRCT 设置不改变 PIPELINE 后端。
+- `PIPELINE(name, latency, IREG(...), OREG(...), IVALID(...), OVALID(...)) { ... }` 只在模块实现中使用。普通计算流水线至少各有一个 IREG 和 OREG。输入在边沿 k 生效，输出在边沿 k+latency 生效。
+- 在端点前写 `decomp=1` 可让 RTLZZ 尝试拆分宽乘法、加减法和 AddCarry。此配置取 0 或 1，默认 0。它保留 latency、请求级数和 valid 时序，单级流水线不拆分。
+- 用 `vulrtlgen -d DIR` 或 `--config-dir DIR` 读取 [DIR/pipeline-delays.xml](pipeline-delays.md)，缺省使用可执行文件旁的 config。vulsimgen 预留同名选项，当前不读取延迟配置。
+- IREG 可设 ports 和复位块，外部只写。OREG 禁止 ports 和复位块，外部只读。均禁止 dims 和数组类型，允许结构体含数组。内部输入只读，OREG 必须在所有路径赋值。仅可使用端点、类型、配置常量、纯帮助函数和本流水线声明的请求。
+- 在模块中声明请求签名，在端点列表用 `REQUEST(name, stage=N)` 引用。每个请求由一条流水线独占。流水线请求不参与模块更新顺序推导，不得依赖流水线与其他服务或 TICK 的相对执行顺序。N 为 1 到 latency 的常量，调用周期从边沿 k+N−1 开始。含请求时可无 IREG 和 OREG。无 OREG、OVALID 时可省略 latency，取最大 N。
+- 请求直接写在流水线函数体内，不能放入局部 lambda。循环中可调用请求，同一端口每周期至多调用一次，握手被拒绝也计数。嵌套调用先求实参，再执行外层请求。每个具体端口只允许一处调用，批量调用占用全部端口，`if constexpr` 舍弃的分支不计。
+- 同一笔输入可跳过请求，实际调用级数须单调不减，同级请求按代码顺序执行。握手失败返回 false，不能使用失败响应。流水线始终推进，不重试。simgen 用 C++20 协程等待调用级并检查逆序，rtlgen 固定事务端口级数，禁止从后级向前级传值。非发布版 RTL 在末级检查逆序。
+- IVALID、OVALID 可成对声明或同时省略，含请求时还可单独声明 IVALID。均为 bool 标量，只有 IVALID 可设 ports。内部可读 IVALID，不可访问 OVALID。未写入的 IVALID 保持，脉冲需明确写 false。空拍不发请求，OVALID 为 false 时不要依赖输出数据。
+- 普通计算流水线由输入初值推导输出和内部复位值。含请求的流水线复位时清空在途任务并清零输出，不调用请求。无 IVALID 时复位后每周期接收输入。

@@ -1,0 +1,10 @@
+#pragma once
+#include <defhelper.hpp>
+
+REGISTER(n, uint32_t);
+WIRE(current, uint32_t) { current = 0; }
+TICK_IMPL() {
+    current = n.get() + 1u;
+    n.setnext(current);
+}
+SERVICE(read_value, priority=-10, RESP(uint32_t) value) { value = current; }

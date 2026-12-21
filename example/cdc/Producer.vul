@@ -1,0 +1,21 @@
+#pragma once
+#include <defhelper.hpp>
+
+ASYNCENQ(tx, type=uint32_t);
+REGISTER(sent, uint32_t);
+QUERY(space, uint8_t) { return tx.ready(); }
+TICK_IMPL() {
+    uint8_t n = tx.ready();
+    if (n) {
+        uint32_t first = sent.get() + 1u;
+        std::array<uint32_t,3> data = {first, first + 1u, first + 2u};
+        if (n >= 2 && (first & 1u)) {
+            data[2] = first + 1u;
+            tx.enq(data, Int<3>(5));
+            sent.setnext(sent.get() + 2u);
+        } else {
+            tx.enq(data, n);
+            sent.setnext(sent.get() + n);
+        }
+    }
+}

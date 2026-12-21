@@ -2,8 +2,6 @@
 #include "header.uh"
 
 INTERFACE() {
-    PARAMETER(ROW, 0);
-    PARAMETER(COL, 0);
     SERVICE(left, ARG(Operand) value);
     SERVICE(up, ARG(Operand) value);
     SERVICE(clear);

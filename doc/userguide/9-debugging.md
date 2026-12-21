@@ -228,3 +228,43 @@ EOF
 如果该条件从某个周期开始连续多个周期都保持为真，则：
 - 第一次变真时会暂停
 - 用户选择 `continue` 后，只要该条件没有重新变假，就不会在后续周期反复暂停
+
+## 3. 从 RTL 信号反查 VUL 源码
+
+在项目根目录执行以下命令。用普通模式生成 RTL，保留输出目录里的调试文件。
+
+```bash
+cmake -S . -B build
+cmake --build build --target vulrtlgen vul-signal-tracer
+build/vulrtlgen -m example/prodcon/Main.utb -o build/prodcon-debug
+build/vul-signal-tracer -r build/prodcon-debug -s example/prodcon \
+    -m Producer_sim_top_prod -n send__vld__
+```
+
+首行给出模块、信号和 SV 声明行。后续每行给出一个源码文件、行号、列号和对应的原文。例如 `send__vld__` 可以查到 `Producer.vul` 中的 `REQUEST(send, ...)`、`if (send(cycle))` 和所在的 `TICK_IMPL()`。行列从 1 开始。位置以原始声明或代码片段的起点为准，列号可能指向行首。
+
+| 参数 | 含义 |
+|---|---|
+| `-r` / `--rtl-dir` | `vulrtlgen` 的输出目录。工具递归查找 `*.sv.signals`。注意 `vulrtlgen -r` 本身表示发布模式，会省略索引。 |
+| `-s` / `--src-dir` | 与生成时同版本的 VUL 源码目录。移动源码后按完整路径分量从末尾匹配，同名文件有多个同等匹配时会报错。 |
+| `-m` / `--module` | SV 的 `module` 声明名，包括生成器添加的实例或参数变体后缀。 |
+| `-n` / `--signal` | 区分大小写的声明名。查询数组时用整个数组名，结果合并各元素的来源。 |
+
+也可以使用位置参数 `RTL目录 源码目录 模块名.信号名`。例如下面两次查询分别查找跨模块连接和流水线内的运算。
+
+```bash
+build/vul-signal-tracer build/prodcon-debug example/prodcon TopModule_sim_top.prod_send_d__
+build/vulrtlgen -m example/pipeline_decomp/Main.utb -o build/mac-debug
+build/vul-signal-tracer build/mac-debug example/pipeline_decomp \
+    Top_sim_top.__vul_pipeline_mac.s8_norm_mul_5_v0
+```
+
+流水线内的信号可写成 `__vul_pipeline_<名称>.<信号名>`。省略作用域时优先匹配模块顶层信号，多个流水线里有同名信号时会列出候选。优化选项或编译器版本可能改变内部名字，请使用本次输出中的实际名字。
+
+### 结果如何解释
+
+- 同一运算经过拆分可以对应多条 RTL 信号，公共子表达式合并后一个信号也可以对应多个源位置。查询结果包含定义、声明、内联调用点及有关的操作数位置。它们用于定位代码，不表示所有语句在同一周期执行。
+- 生成器把框架和资源连线关联到声明或连接语句。RTLzz 在优化前保存定义，跟踪被折叠的赋值、合并的表达式、流水线拆分和插入的寄存器。使用 `--circt` 时还会读取导出的 MLIR 位置。
+- 若生成的临时量缺少直接位置，工具会标明从直接使用者推导的结果或仅能定位到外围流水线声明的结果。没有对应 VUL 语句的全局 `clk`、`rstn` 可以仅有 RTL 行号。运行库和预制件中直接复制的手写 SV 内部信号没有 VUL 索引。
+- `*.logic.cpp.dbgmap` 和 `*.sv.dbgmap` 记录生成行到源位置的映射，`*.sv.dbg` 保留 RTLzz 报告，`*.sv.signals` 保存每个声明的全部候选位置。旧版本或 `--release` 输出需要重新生成。工具不检查源码内容是否已修改。
+- 查询成功返回 0。查无信号、匹配不唯一、没有源码位置或无法读取全部源码时返回 1，参数错误返回 2。

@@ -352,6 +352,20 @@ private:
         const uint32_t first_word = lo / WORD_BITS;
         const uint32_t last_word = hi / WORD_BITS;
 
+        // A narrow dynamic slice spans at most two lanes, even in a very
+        // wide parent. Read the source first (the two slices can overlap).
+        if constexpr (DstBitWidth <= WORD_BITS) {
+            const unsigned offset = lo % WORD_BITS;
+            const uint64_t bits = value.data[0] & word_mask(COPY_BITS);
+            const uint64_t mask = word_mask(DstBitWidth);
+            data[first_word] = (data[first_word] & ~(mask << offset)) | (bits << offset);
+            if (last_word != first_word) {
+                const unsigned high = WORD_BITS - offset; // 1..63 on a split
+                data[last_word] = (data[last_word] & ~(mask >> high)) | (bits >> high);
+            }
+            return;
+        }
+
         auto clear_mask = [](uint32_t bit_in_word, uint32_t bits) constexpr {
             return word_mask(bits) << bit_in_word;
         };
@@ -364,11 +378,6 @@ private:
                 data[w] = 0;
             }
             data[last_word] &= ~clear_mask(0, (hi % WORD_BITS) + 1);
-        }
-
-        if constexpr (BitWidth <= WORD_BITS && SrcBitWidth <= WORD_BITS) {
-            data[0] |= (value.data[0] & word_mask(COPY_BITS)) << lo;
-            return;
         }
 
         const uint32_t write_hi = lo + COPY_BITS - 1;
@@ -1134,62 +1143,22 @@ constexpr auto operator+(const LhsOperand& lhs_operand, const RhsOperand& rhs_op
     constexpr uint32_t RESULT_BIT_WIDTH = (LHS_BIT_WIDTH > RHS_BIT_WIDTH) ? LHS_BIT_WIDTH : RHS_BIT_WIDTH;
     constexpr uint32_t LHS_WORDS = Int<LHS_BIT_WIDTH>::NUM_WORDS;
     constexpr uint32_t RHS_WORDS = Int<RHS_BIT_WIDTH>::NUM_WORDS;
-    constexpr uint32_t MAX_WORDS = (LHS_WORDS > RHS_WORDS) ? LHS_WORDS : RHS_WORDS;
 
     const Int<LHS_BIT_WIDTH> lhs = get_int_operand_value(lhs_operand);
     const Int<RHS_BIT_WIDTH> rhs = get_int_operand_value(rhs_operand);
-    Int<RESULT_BIT_WIDTH> out(0);
-
-    if constexpr (LHS_BIT_WIDTH <= 64 && RHS_BIT_WIDTH <= 64) {
-        const uint64_t l = lhs.data[0];
-        const uint64_t r = rhs.data[0];
-        const uint64_t sum = l + r;
-        out.data[0] = sum;
-        if constexpr (RESULT_BIT_WIDTH > 64) {
-            out.data[1] = (sum < l) ? 1 : 0;
-        }
-        out.mask_high_bits();
-        return out;
-    } else {
-        uint64_t carry = 0;
-
-        if constexpr (LHS_WORDS <= RHS_WORDS) {
-            for (uint32_t i = 0; i < LHS_WORDS; ++i) {
-                const uint64_t s1 = lhs.data[i] + rhs.data[i];
-                const uint64_t c1 = (s1 < lhs.data[i]) ? 1 : 0;
-                const uint64_t s2 = s1 + carry;
-                const uint64_t c2 = (s2 < s1) ? 1 : 0;
-                out.data[i] = s2;
-                carry = c1 | c2;
-            }
-            for (uint32_t i = LHS_WORDS; i < RHS_WORDS; ++i) {
-                const uint64_t s = rhs.data[i] + carry;
-                out.data[i] = s;
-                carry = (s < rhs.data[i]) ? 1 : 0;
-            }
-        } else {
-            for (uint32_t i = 0; i < RHS_WORDS; ++i) {
-                const uint64_t s1 = lhs.data[i] + rhs.data[i];
-                const uint64_t c1 = (s1 < lhs.data[i]) ? 1 : 0;
-                const uint64_t s2 = s1 + carry;
-                const uint64_t c2 = (s2 < s1) ? 1 : 0;
-                out.data[i] = s2;
-                carry = c1 | c2;
-            }
-            for (uint32_t i = RHS_WORDS; i < LHS_WORDS; ++i) {
-                const uint64_t s = lhs.data[i] + carry;
-                out.data[i] = s;
-                carry = (s < lhs.data[i]) ? 1 : 0;
-            }
-        }
-
-        if constexpr (Int<RESULT_BIT_WIDTH>::NUM_WORDS > MAX_WORDS) {
-            out.data[MAX_WORDS] = carry;
-        }
-
-        out.mask_high_bits();
-        return out;
+    Int<RESULT_BIT_WIDTH> out{};
+    // The high half carries exactly one bit. Constant loop bounds let the
+    // compiler lower this to add/adc on hosts with a carry flag.
+    uint64_t carry = 0;
+    for (uint32_t i = 0; i < out.NUM_WORDS; ++i) {
+        const uint64_t l = i < LHS_WORDS ? lhs.data[i] : 0;
+        const uint64_t r = i < RHS_WORDS ? rhs.data[i] : 0;
+        const uint128_t sum = uint128_t(l) + r + carry;
+        out.data[i] = uint64_t(sum);
+        carry = uint64_t(sum >> 64);
     }
+    out.mask_high_bits();
+    return out;
 }
 
 template <typename IntOperand, typename T>
@@ -1226,45 +1195,16 @@ constexpr auto operator-(const LhsOperand& lhs_operand, const RhsOperand& rhs_op
     const Int<RHS_BIT_WIDTH> rhs = get_int_operand_value(rhs_operand);
     Int<RESULT_BIT_WIDTH> out(0);
 
-    if constexpr (RESULT_BIT_WIDTH <= 64) {
-        out.data[0] = lhs.data[0] - rhs.data[0];
-        out.mask_high_bits();
-        return out;
-    } else {
-        uint64_t borrow = 0;
-
-        if constexpr (LHS_WORDS <= RHS_WORDS) {
-            for (uint32_t i = 0; i < LHS_WORDS; ++i) {
-                const uint64_t l = lhs.data[i];
-                const uint64_t r = rhs.data[i];
-                out.data[i] = l - r - borrow;
-                const uint64_t rb = r + borrow;
-                borrow = ((rb < r) ? 1 : 0) | ((l < rb) ? 1 : 0);
-            }
-            for (uint32_t i = LHS_WORDS; i < RHS_WORDS; ++i) {
-                const uint64_t r = rhs.data[i];
-                out.data[i] = uint64_t(0) - r - borrow;
-                const uint64_t rb = r + borrow;
-                borrow = ((rb < r) ? 1 : 0) | ((rb != 0) ? 1 : 0);
-            }
-        } else {
-            for (uint32_t i = 0; i < RHS_WORDS; ++i) {
-                const uint64_t l = lhs.data[i];
-                const uint64_t r = rhs.data[i];
-                out.data[i] = l - r - borrow;
-                const uint64_t rb = r + borrow;
-                borrow = ((rb < r) ? 1 : 0) | ((l < rb) ? 1 : 0);
-            }
-            for (uint32_t i = RHS_WORDS; i < LHS_WORDS; ++i) {
-                const uint64_t l = lhs.data[i];
-                out.data[i] = l - borrow;
-                borrow = (l < borrow) ? 1 : 0;
-            }
-        }
-
-        out.mask_high_bits();
-        return out;
+    uint64_t borrow = 0;
+    for (uint32_t i = 0; i < out.NUM_WORDS; ++i) {
+        const uint64_t l = i < LHS_WORDS ? lhs.data[i] : 0;
+        const uint64_t r = i < RHS_WORDS ? rhs.data[i] : 0;
+        const uint128_t diff = uint128_t(l) - r - borrow;
+        out.data[i] = uint64_t(diff);
+        borrow = uint64_t(diff >> 127);
     }
+    out.mask_high_bits();
+    return out;
 }
 
 template <typename IntOperand, typename T>
@@ -1367,6 +1307,21 @@ constexpr auto operator*(const LhsOperand& lhs_operand, const RhsOperand& rhs_op
         out.mask_high_bits();
         return out;
     } else {
+        // Unsigned operands have no extension limbs. The last carry of
+        // each row lands in a word untouched by earlier rows.
+        if constexpr (!LhsTraits::IS_SIGNED && !RhsTraits::IS_SIGNED) {
+            for (uint32_t i = 0; i < LHS_WORDS; ++i) {
+                uint64_t carry = 0;
+                for (uint32_t j = 0; j < RHS_WORDS; ++j) {
+                    const uint128_t acc = uint128_t(lhs.data[i]) * rhs.data[j] + out.data[i+j] + carry;
+                    out.data[i+j] = uint64_t(acc);
+                    carry = uint64_t(acc >> 64);
+                }
+                if (i + RHS_WORDS < OUT_WORDS) out.data[i + RHS_WORDS] = carry;
+            }
+            out.mask_high_bits();
+            return out;
+        }
         auto lhs_ext_word = [&](uint32_t i) constexpr -> uint64_t {
             if (i < LHS_WORDS) {
                 uint64_t w = lhs.data[i];
@@ -1606,6 +1561,14 @@ constexpr auto operator<<(const LhsOperand& lhs_operand, const RhsOperand& rhs_o
     }
 
     const uint32_t shift = static_cast<uint32_t>(rhs.data[0]);
+    if constexpr (NUM_WORDS == 2) {
+        uint128_t wide = (uint128_t(lhs.data[1]) << 64) | lhs.data[0];
+        wide <<= shift;
+        out.data[0] = uint64_t(wide);
+        out.data[1] = uint64_t(wide >> 64);
+        out.mask_high_bits();
+        return out;
+    }
     if (shift == 0) {
         return lhs;
     }
@@ -1664,6 +1627,20 @@ constexpr auto operator>>(const LhsOperand& lhs_operand, const RhsOperand& rhs_o
     }
 
     const uint32_t shift = static_cast<uint32_t>(rhs.data[0]);
+    if constexpr (NUM_WORDS == 2) {
+        uint128_t wide = (uint128_t(lhs.data[1]) << 64) | lhs.data[0];
+        if constexpr (LhsTraits::IS_SIGNED) {
+            // Move the sign to bit 127 before the arithmetic shift.
+            constexpr auto pad = 128 - BIT_WIDTH;
+            wide = uint128_t(int128_t(wide << pad) >> (shift + pad));
+        } else {
+            wide >>= shift;
+        }
+        out.data[0] = uint64_t(wide);
+        out.data[1] = uint64_t(wide >> 64);
+        out.mask_high_bits();
+        return out;
+    }
     if (shift == 0) {
         return lhs;
     }

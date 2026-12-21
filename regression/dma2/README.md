@@ -1,7 +1,7 @@
 # 双通道 DMA 回归
 
 同一个 Main 在 C++ 和 Verilator 中运行独立逐周期模型；无需额外配置。
-从仓库根目录执行 `./regression.sh` 可运行本项目及现有回归。
+从仓库根目录执行 `./regression.sh full` 可运行本项目及全部回归。默认的 `lite` 只使用本工程检查调度和仿真代码生成。
 单独执行：
 
 ```sh
@@ -64,7 +64,7 @@ Main 将 BASE_DEPTH 默认 2 覆盖为 3，将 RESET_SEED 覆盖为 0x4A31。
 独立回归元素 `regression/generator_scheduling_connectivity.py` 使用临时工程
 补充祖先 Tick／后代调用排序和数组服务
 转发的正例，以及缺少实现、类型不匹配、双重实现、多调用源、调用环、
-重复调用和更新顺序环的拒绝诊断。`regression.sh` 扫描 `regression/*.py`，
+重复调用和更新顺序环的拒绝诊断。`regression.sh full` 扫描 `regression/*.py`，
 按文件名顺序逐一运行，并将每个脚本的退出码作为独立 PASS／FAIL 项目汇总；
 专项检查结果与 DMA2 的 C++／RTL 回归结果分别统计。
 

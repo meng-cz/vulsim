@@ -17,7 +17,6 @@
 #include "instance_graph.h"
 #include "port_shape.h"
 #include <cctype>
-#include <functional>
 #include <optional>
 
 namespace vulmodule::detail {
@@ -107,40 +106,6 @@ static ParsedInstanceExpr parseInstanceExpr(const string &expr_raw) {
     return out;
 }
 
-static string arrayInstanceName(const string &base_name, const vector<ConfigRealValue> &indices) {
-    return concreteInstanceName(base_name, indices);
-}
-
-static string replaceLoopVars(const string &expr, const vector<ConfigRealValue> &loop_vars) {
-    string out;
-    out.reserve(expr.size() * 2);
-    for (char c : expr) {
-        if (c == '$') {
-            out += "__v0";
-        } else if (c == '?') {
-            out += "__v1";
-        } else {
-            out.push_back(c);
-        }
-    }
-    return out;
-}
-
-static ConfigRealValue evalExprWithLoopVars(
-    const string &expr,
-    const VulStaticConfigLib &config_lib,
-    const vector<ConfigRealValue> &loop_vars
-) {
-    VulStaticConfigLib eval_cfg = config_lib;
-    if (loop_vars.size() > 0) {
-        eval_cfg["__v0"] = loop_vars[0];
-    }
-    if (loop_vars.size() > 1) {
-        eval_cfg["__v1"] = loop_vars[1];
-    }
-    return calculateConstexprValue(replaceLoopVars(expr, loop_vars), eval_cfg);
-}
-
 static const VulStaticInstanceDecl &requireInstanceDecl(
     const unordered_map<InstanceName, VulStaticInstanceDecl> &instances,
     const string &name,
@@ -153,92 +118,21 @@ static const VulStaticInstanceDecl &requireInstanceDecl(
     return it->second;
 }
 
-template<typename Fn>
-static void forEachIndexTuple(const vector<ConfigRealValue> &dims, Fn fn) {
-    vector<ConfigRealValue> indices(dims.size(), 0);
-    std::function<void(size_t)> dfs = [&](size_t dim) {
-        if (dim == dims.size()) {
-            fn(indices);
-            return;
-        }
-        for (ConfigRealValue idx = 0; idx < dims[dim]; ++idx) {
-            indices[dim] = idx;
-            dfs(dim + 1);
-        }
-    };
-    if (dims.empty()) {
-        fn(indices);
-    } else {
-        dfs(0);
-    }
-}
-
-static bool hasLoopVar(const string &expr) {
-    return expr.find('$') != string::npos || expr.find('?') != string::npos;
-}
-
-static bool hasWildcard(const string &expr) {
-    return expr.find('*') != string::npos;
-}
-
-static VulConnIndexExpr parseConnIndexExpr(const string &expr_raw) {
-    const string expr = stringop::trim(expr_raw);
-    if (expr.empty()) {
-        throw VulException("Empty array index expression");
-    }
+// Only bare loop variables introduce a binding. All arithmetic, including
+// constant offsets, goes through the same expression evaluator at expansion.
+static VulConnIndexExpr parseConnIndexExpr(const string &expr) {
+    if (expr.empty()) throw VulException("Empty array index expression");
+    VulConnIndexExpr index;
+    index.expr = expr;
     if (expr == "*") {
-        VulConnIndexExpr out;
-        out.kind = VulConnIndexKind::Wildcard;
-        out.expr = expr;
-        return out;
+        index.kind = VulConnIndexKind::Wildcard;
+    } else if (expr == "$" || expr == "?") {
+        index.kind = VulConnIndexKind::LoopVar;
+        index.loop_dim = expr == "$" ? 0 : 1;
+    } else if (expr.find_first_of("$?") != string::npos) {
+        index.kind = VulConnIndexKind::GeneralExpr;
     }
-
-    auto parse_loop_var = [&](char symbol, int32_t loop_dim) -> std::optional<VulConnIndexExpr> {
-        const size_t pos = expr.find(symbol);
-        if (pos == string::npos) return std::nullopt;
-        if (expr.find(symbol, pos + 1) != string::npos) {
-            return std::nullopt;
-        }
-        if (expr.find(symbol == '$' ? '?' : '$') != string::npos) {
-            return std::nullopt;
-        }
-        string lhs = stringop::trim(expr.substr(0, pos));
-        string rhs = stringop::trim(expr.substr(pos + 1));
-        int64_t offset = 0;
-        if (!lhs.empty()) {
-            return std::nullopt;
-        }
-        if (!rhs.empty()) {
-            if (rhs[0] == '+') {
-                offset = std::stoll(stringop::trim(rhs.substr(1)));
-            } else if (rhs[0] == '-') {
-                offset = -std::stoll(stringop::trim(rhs.substr(1)));
-            } else {
-                return std::nullopt;
-            }
-        }
-        VulConnIndexExpr out;
-        out.kind = VulConnIndexKind::LoopVar;
-        out.loop_dim = loop_dim;
-        out.offset = offset;
-        out.expr = expr;
-        return out;
-    };
-
-    if (auto parsed = parse_loop_var('$', 0)) return *parsed;
-    if (auto parsed = parse_loop_var('?', 1)) return *parsed;
-
-    if (hasLoopVar(expr)) {
-        VulConnIndexExpr out;
-        out.kind = VulConnIndexKind::GeneralExpr;
-        out.expr = expr;
-        return out;
-    }
-
-    VulConnIndexExpr out;
-    out.kind = VulConnIndexKind::ConstantExpr;
-    out.expr = expr;
-    return out;
+    return index;
 }
 
 static vector<VulConnIndexExpr> parseConnIndices(const ParsedInstanceExpr &parsed) {
@@ -250,35 +144,14 @@ static vector<VulConnIndexExpr> parseConnIndices(const ParsedInstanceExpr &parse
     return out;
 }
 
-static bool tryResolveConcreteInstance(
-    const ParsedInstanceExpr &parsed,
-    const VulStaticInstanceDecl &decl,
-    const VulStaticConfigLib &config_lib,
-    const vector<ConfigRealValue> &loop_vars,
-    string &concrete_name
-) {
-    if (parsed.index_exprs.size() != decl.array_dims.size()) {
-        throw VulException("Dimension mismatch when resolving instance '" + parsed.base_name + "'");
-    }
-    vector<ConfigRealValue> indices;
-    indices.reserve(parsed.index_exprs.size());
-    for (size_t i = 0; i < parsed.index_exprs.size(); ++i) {
-        const string &expr = parsed.index_exprs[i];
-        if (hasWildcard(expr)) {
-            throw VulException("Wildcard '*' is only allowed in module boundary connections");
-        }
-        ConfigRealValue idx = evalExprWithLoopVars(expr, config_lib, loop_vars);
-        if (idx < 0 || idx >= decl.array_dims[i]) {
-            return false;
-        }
-        indices.push_back(idx);
-    }
-    concrete_name = decl.isArrayed() ? arrayInstanceName(parsed.base_name, indices) : parsed.base_name;
-    return true;
-}
-
-
 } // namespace
+
+string concreteChildExpr(const string &expr, const VulStaticConfigLib &config) {
+    const auto parsed = parseInstanceExpr(expr);
+    vector<ConfigRealValue> indices;
+    for (const auto &index : parsed.index_exprs) indices.push_back(calculateConstexprValue(index, config));
+    return concreteInstanceName(parsed.base_name, indices);
+}
 
 void staticalizeConnections(InstantiationContext &ctx) {
     auto &instance = ctx.instance;
@@ -298,124 +171,38 @@ void staticalizeConnections(InstantiationContext &ctx) {
         conn.serv_instance_base = serv_expr.base_name;
         conn.serv_indices = parseConnIndices(serv_expr);
 
-        auto validate_child_ref = [&](const ParsedInstanceExpr &expr, const vector<VulConnIndexExpr> &indices, const string &ctx, bool allow_wildcard) {
-            if (expr.base_name.empty()) return;
-            const auto &decl = requireInstanceDecl(instance.instances, expr.base_name, ctx);
-            if (expr.index_exprs.size() != decl.array_dims.size()) {
-                throw VulException("Dimension mismatch for array instance '" + expr.base_name + "'");
-            }
-            size_t wildcard_count = 0;
+        const bool boundary = req_is_top || serv_is_top;
+        auto validate_child_ref = [&](const ParsedInstanceExpr &ref, const vector<VulConnIndexExpr> &indices) {
+            if (ref.base_name.empty()) return;
+            const auto &decl = requireInstanceDecl(instance.instances, ref.base_name, "processing connection");
+            if (indices.size() != decl.array_dims.size())
+                throw VulException("Dimension mismatch for array instance '" + ref.base_name + "'");
             for (const auto &idx : indices) {
-                if (idx.kind == VulConnIndexKind::Wildcard) {
-                    ++wildcard_count;
-                    if (!allow_wildcard) {
-                        throw VulException("Wildcard '*' is only allowed in module boundary connections");
-                    }
-                }
+                if (!boundary && idx.kind == VulConnIndexKind::Wildcard)
+                    throw VulException("Wildcard '*' is only allowed in module boundary connections");
+                if (boundary && (idx.kind == VulConnIndexKind::LoopVar || idx.kind == VulConnIndexKind::GeneralExpr))
+                    throw VulException("Loop variables are only allowed in internal array connection rules");
             }
         };
+        validate_child_ref(req_expr, conn.req_indices);
+        validate_child_ref(serv_expr, conn.serv_indices);
 
-        if (!req_is_top) {
-            validate_child_ref(req_expr, conn.req_indices, "processing request side connection", serv_is_top);
+        bool bound[2] = {};
+        for (const auto &idx : conn.req_indices) {
+            if (idx.kind == VulConnIndexKind::GeneralExpr)
+                throw VulException("Loop variables on source instance '" + req_expr.base_name +
+                    "' must appear alone in one dimension, such as [$] or [?]");
+            if (idx.kind != VulConnIndexKind::LoopVar) continue;
+            if (bound[idx.loop_dim])
+                throw VulException("Loop variable appears multiple times on source instance '" + req_expr.base_name + "'");
+            bound[idx.loop_dim] = true;
         }
-        if (!serv_is_top) {
-            validate_child_ref(serv_expr, conn.serv_indices, "processing service side connection", req_is_top);
+        for (const auto &idx : conn.serv_indices) {
+            if (idx.expr.find('$') != string::npos && !bound[0])
+                throw VulException("Destination expression '" + idx.expr + "' uses '$' without a matching source-side [$]");
+            if (idx.expr.find('?') != string::npos && !bound[1])
+                throw VulException("Destination expression '" + idx.expr + "' uses '?' without a matching source-side [?]");
         }
-
-        if (!req_is_top && !serv_is_top) {
-            const auto &req_decl = requireInstanceDecl(instance.instances, req_expr.base_name, "checking request side");
-            const auto &serv_decl = requireInstanceDecl(instance.instances, serv_expr.base_name, "checking service side");
-            vector<ConfigRealValue> loop_dims(2, -1);
-            vector<int32_t> source_loop_dim_pos(2, -1);
-            for (size_t i = 0; i < conn.req_indices.size(); ++i) {
-                const auto &idx = conn.req_indices[i];
-                if (idx.kind == VulConnIndexKind::GeneralExpr) {
-                    throw VulException(
-                        "Loop variables on source instance '" + req_expr.base_name +
-                        "' must appear alone in one dimension, such as [$] or [?]"
-                    );
-                }
-                if (idx.kind != VulConnIndexKind::LoopVar) continue;
-                if (idx.offset != 0) {
-                    throw VulException(
-                        "Loop variables on source instance '" + req_expr.base_name +
-                        "' cannot use offsets; use [$] or [?] instead of '" + idx.expr + "'"
-                    );
-                }
-                const int32_t loop_dim = idx.loop_dim;
-                if (loop_dim < 0 || static_cast<size_t>(loop_dim) >= loop_dims.size()) {
-                    throw VulException("Loop variable index out of range in '" + req_expr.base_name + "'");
-                }
-                if (source_loop_dim_pos[loop_dim] >= 0) {
-                    throw VulException("Loop variable appears multiple times on source instance '" + req_expr.base_name + "'");
-                }
-                source_loop_dim_pos[loop_dim] = static_cast<int32_t>(i);
-                loop_dims[loop_dim] = req_decl.array_dims[i];
-            }
-
-            auto validate_loop_var_uses = [&](const vector<VulConnIndexExpr> &indices, const string &instance_name) {
-                for (const auto &idx : indices) {
-                    if (idx.kind == VulConnIndexKind::ConstantExpr || idx.kind == VulConnIndexKind::Wildcard) {
-                        continue;
-                    }
-                    if (idx.kind == VulConnIndexKind::LoopVar) {
-                        if (idx.loop_dim < 0 || static_cast<size_t>(idx.loop_dim) >= loop_dims.size() || source_loop_dim_pos[idx.loop_dim] < 0) {
-                            throw VulException("Loop variable used in destination instance '" + instance_name + "' is not defined on the source side");
-                        }
-                        continue;
-                    }
-                    if (idx.kind == VulConnIndexKind::GeneralExpr) {
-                        if (idx.expr.find('$') != string::npos && source_loop_dim_pos[0] < 0) {
-                            throw VulException("Destination expression '" + idx.expr + "' uses '$' without a matching source-side [$]");
-                        }
-                        if (idx.expr.find('?') != string::npos && source_loop_dim_pos[1] < 0) {
-                            throw VulException("Destination expression '" + idx.expr + "' uses '?' without a matching source-side [?]");
-                        }
-                    }
-                }
-            };
-            validate_loop_var_uses(conn.serv_indices, serv_expr.base_name);
-
-            vector<ConfigRealValue> loop_vars(2, 0);
-            std::function<void(size_t)> validate_dest_eval = [&](size_t var_id) {
-                if (var_id == loop_dims.size()) {
-                    for (size_t dim = 0; dim < conn.serv_indices.size(); ++dim) {
-                        const auto &idx = conn.serv_indices[dim];
-                        if (idx.kind == VulConnIndexKind::Wildcard) {
-                            throw VulException("Wildcard '*' is only allowed in module boundary connections");
-                        }
-                        if (idx.kind == VulConnIndexKind::ConstantExpr || idx.kind == VulConnIndexKind::GeneralExpr) {
-                            (void)evalExprWithLoopVars(idx.expr, local_config_lib, loop_vars);
-                        }
-                    }
-                    return;
-                }
-                if (source_loop_dim_pos[var_id] < 0) {
-                    validate_dest_eval(var_id + 1);
-                    return;
-                }
-                for (ConfigRealValue idx = 0; idx < loop_dims[var_id]; ++idx) {
-                    loop_vars[var_id] = idx;
-                    validate_dest_eval(var_id + 1);
-                }
-            };
-            validate_dest_eval(0);
-        } else {
-            const ParsedInstanceExpr &child_expr = req_is_top ? serv_expr : req_expr;
-            const vector<VulConnIndexExpr> &child_indices = req_is_top ? conn.serv_indices : conn.req_indices;
-            if (!child_expr.base_name.empty()) {
-                const auto &child_decl = requireInstanceDecl(instance.instances, child_expr.base_name, "checking module boundary connection");
-                if (child_decl.isArrayed() && child_indices.empty()) {
-                    throw VulException("Array child instance '" + child_expr.base_name + "' requires explicit indices in connection");
-                }
-                for (const auto &idx : child_indices) {
-                    if (idx.kind == VulConnIndexKind::LoopVar || idx.kind == VulConnIndexKind::GeneralExpr) {
-                        throw VulException("Loop variables are only allowed in internal array connection rules");
-                    }
-                }
-            }
-        }
-
         instance.req_connections.push_back(std::move(conn));
     }
 
@@ -458,7 +245,7 @@ void staticalizeConnections(InstantiationContext &ctx) {
                 coords.push_back(value);
             }
             VulStaticChildServiceUse use;
-            use.alias_name = temp_use.alias_name; use.instance_name = arrayInstanceName(expr.base_name, coords);
+            use.alias_name = temp_use.alias_name; use.instance_name = concreteInstanceName(expr.base_name, coords);
             use.service_name = temp_use.service_name; use.alias_indexed = !shape.empty(); use.alias_index = i;
             instance.child_service_uses.push_back(std::move(use));
         }
@@ -497,7 +284,7 @@ void staticalizeConnections(InstantiationContext &ctx) {
             }
             VulStaticChildQueryUse use;
             use.alias_name = temp_use.alias_name;
-            use.instance_name = arrayInstanceName(expr.base_name, coordinates);
+            use.instance_name = concreteInstanceName(expr.base_name, coordinates);
             use.query_name = temp_use.query_name;
             use.ret_type = type;
             use.return_dims = shape;

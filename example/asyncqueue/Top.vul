@@ -1,0 +1,32 @@
+#pragma once
+#include <defhelper.hpp>
+
+INTERFACE() {
+    QUERY(sent, uint32_t);
+    QUERY(received, uint32_t);
+    QUERY(last, uint32_t);
+}
+
+CONFIG(DIV, 2);
+CHILD_INSTANCE(Sender, src, clock_div=DIV);
+CHILD_INSTANCE(Relay, dst, clock_div=DIV);
+
+ASYNCQUEUE(stream, uint32_t, 5, enq_width=3, deq_width=2);
+CONNECT_ASYNCQUEUE(src.tx, stream.enq);
+CONNECT_ASYNCQUEUE(stream.deq, dst.rx);
+
+ASYNCQUEUE(commands, uint8_t, 2, enq=issue);
+CONNECT_ASYNCQUEUE(src.go, commands.deq);
+ASYNCQUEUE(results, uint32_t, 1, deq=collect);
+CONNECT_ASYNCQUEUE(dst.outbox, results.enq);
+
+USE_CHILD_QUERY(src, count, sent_count, uint32_t);
+USE_CHILD_QUERY(dst, total, digest, uint32_t);
+REGISTER(answer, uint32_t) { answer = 0; }
+TICK_IMPL() {
+    if (issue.ready()) issue.enq(1);
+    if (collect.valid()) answer.setnext(collect.deq());
+}
+QUERY(sent, uint32_t) { return sent_count(); }
+QUERY(received, uint32_t) { return digest(); }
+QUERY(last, uint32_t) { return answer.get(); }

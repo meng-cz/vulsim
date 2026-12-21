@@ -32,12 +32,16 @@ struct Replacement {
     uint32_t start = 0;
     uint32_t end = 0;
     string text;
+    VulDebugLoc origin;
 };
 
 struct InlineCode {
     vector<string> lines;
     VulDebugLocs debug;
 };
+
+string packedSlice(const string &root, const FlatField &field);
+string packPort(const string &port, unsigned width, const vector<FlatField> &fields, const string &index = "P");
 
 string joinLines(const vector<string> &lines);
 
@@ -85,7 +89,8 @@ vector<string> splitTopLevelArgs(
 
 bool overlapsExisting(const vector<Replacement> &repls, uint32_t start, uint32_t end);
 
-vector<TokenInfo> tokenizeWithLibclang(const string &code);
+vector<TokenInfo> tokenizeWithLibclang(const string &code, CXCursorVisitor visitor = nullptr,
+                                      CXClientData data = nullptr);
 
 string applyReplacements(string code, vector<Replacement> repls);
 

@@ -1,0 +1,71 @@
+#include <cstdio>
+#include <cstdlib>
+#include <queue>
+#include <defhelper.hpp>
+#include <run.hpp>
+
+TOP("../../example/priority_dispatch/Dispatch.vul");
+PROJECT("../../example/priority_dispatch");
+
+REQUEST(step, ARG(bool) submit, ARG(uint8_t) rank, ARG(bool) run,
+        RESP(bool) admitted, RESP(bool) valid, RESP(uint32_t) slot, RESP(uint32_t) level);
+
+SIMULATION() {
+    struct Job {
+        unsigned slot, rank, arrival;
+        bool operator<(const Job &other) const {
+            return rank == other.rank ? arrival > other.arrival : rank < other.rank;
+        }
+    };
+    uint32_t seed = 1009;
+    auto random = [&]() { seed = seed * 1664525U + 1013904223U; return seed >> 8; };
+    for (unsigned epoch = 0; epoch < 2; ++epoch) {
+        if (epoch) sim_reset();
+        std::priority_queue<Job> ready;
+        bool busy[3] = {};
+        unsigned cursor = 0, admitted_count = 0, dispatched_count = 0;
+        bool entering = false, leaving = false;
+        Job incoming{}, outgoing{};
+        // Reset the first epoch with outstanding work. Drain the second completely.
+        for (unsigned cycle = 0; cycle < (epoch ? 15006U : 15000U); ++cycle) {
+            bool submit = cycle < 15000 && random() % 4 != 0;
+            bool run = epoch && cycle >= 15000 ? true : random() % 3 != 0;
+            if (!epoch && cycle >= 14996) { submit = true; run = false; }
+            unsigned rank = random() % 8;
+            bool admitted = false, valid = false;
+            uint32_t slot = 0, level = 0;
+            step(submit, rank, run, admitted, valid, slot, level);
+            if (admitted != entering || valid != leaving ||
+                slot != (leaving ? outgoing.slot : 0) || level != (leaving ? outgoing.rank : 0)) {
+                std::printf("epoch %u cycle %u grant %d/%d valid %d/%d slot %u/%u level %u/%u\n",
+                            epoch, cycle, admitted, entering, valid, leaving, slot, leaving ? outgoing.slot : 0,
+                            level, leaving ? outgoing.rank : 0);
+                std::exit(1);
+            }
+            if (leaving) {
+                busy[outgoing.slot] = false;
+                ++dispatched_count;
+            }
+            leaving = run && !ready.empty();
+            if (leaving) { outgoing = ready.top(); ready.pop(); }
+            if (entering) ready.push(incoming);
+            entering = false;
+            if (submit) {
+                for (unsigned offset = 0; offset < 3; ++offset) {
+                    unsigned id = (cursor + offset) % 3;
+                    if (busy[id]) continue;
+                    busy[id] = true;
+                    cursor = (id + 1) % 3;
+                    incoming = {id, rank, cycle};
+                    entering = true;
+                    ++admitted_count;
+                    break;
+                }
+            }
+            sim_nextcycle();
+        }
+        if (epoch && (admitted_count != dispatched_count || !ready.empty() || entering || leaving))
+            std::exit(1);
+    }
+    std::printf("Priority dispatch passed 30000 cycles plus drain\n");
+}

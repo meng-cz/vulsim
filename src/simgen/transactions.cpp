@@ -19,10 +19,32 @@
 namespace simgen {
 namespace detail {
 
-namespace {
-string moduleWrapperBaseName(const VulStaticModuleInstance &mod) { return mod.instance_path.back(); }
+ServiceCallGuard::ServiceCallGuard(const string &module, const VulStaticReqServ &port) {
+    const string name = "__service_called_" + port.name;
+    const string type = port.is_arrayed ? "std::array<bool, " + std::to_string(port.array_size) + ">" : "bool";
+    declaration = type + " " + name + "{};\n";
+    clear = name + " = {};\n";
+    flag = name + (port.is_arrayed ? "[IDX]" : "");
+    message = "SERVICE '" + module + "::" + port.name + "' may only be called once per cycle";
+    if (port.is_arrayed) message += " (for each array index)";
+}
 
-} // namespace
+// Keep directives on distinct generated lines for source locations.
+void ServiceCallGuard::emitDeclaration(vector<string> &out) const {
+    out.insert(out.end(), {"#ifndef NDEBUG\n", declaration, "#endif\n"});
+}
+
+void ServiceCallGuard::emitClear(vector<string> &out) const {
+    out.insert(out.end(), {"#ifndef NDEBUG\n", clear, "#endif\n"});
+}
+
+void ServiceCallGuard::emitCheck(vector<string> &out) const {
+    // A rejected handshake also consumes this port's attempt for the cycle.
+    out.push_back("#ifndef NDEBUG\n");
+    out.push_back(CodeTab + "assert(!" + flag + " && \"" + message + "\");\n");
+    out.push_back(CodeTab + flag + " = true;\n");
+    out.push_back("#endif\n");
+}
 
 void emitTransactions(ModuleGenContext &ctx) {
     const auto &mod = ctx.mod;
@@ -51,18 +73,21 @@ void emitTransactions(ModuleGenContext &ctx) {
         decl_private_field.push_back(portRequestFacade(req));
         decl_private_field.push_back("\n");
 
-        string call_prefix = (rettype == "void" ? "" : "return ");
-        string wrapper_name = "__parent->__wrapper_" + moduleWrapperBaseName(mod) + "_" + req_entry.first;
-        string wrapper_prefix_args;
-        wrapper_prefix_args += argnames;
-        if (is_arrayed) {
-            impl_field.push_back("template <uint32_t IDX>\n");
-            impl_field.push_back(rettype + " " + mod_class_name + "::" + callname + "(" + arglists + ") {\n");
-            impl_field.push_back(CodeTab + call_prefix + wrapper_name + "<IDX>(" + wrapper_prefix_args + ");\n");
-        } else {
-            impl_field.push_back(rettype + " " + mod_class_name + "::" + callname + "(" + arglists + ") {\n");
-            impl_field.push_back(CodeTab + call_prefix + wrapper_name + "(" + wrapper_prefix_args + ");\n");
+        string target = wrapperName(mod, req_entry.first);
+        if (mod.inArray()) {
+            string index = "__vul_slot";
+            if (is_arrayed) index = "size_t(__vul_slot) * " + std::to_string(req.array_size) + " + IDX";
+            argnames = index + (argnames.empty() ? "" : ", " + argnames);
+        } else if (is_arrayed) {
+            target += "<IDX>";
         }
+        if (is_arrayed) impl_field.push_back("template <uint32_t IDX>\n");
+        impl_field.push_back(rettype + " " + mod_class_name + "::" + callname + "(" + arglists + ") {\n");
+        const string call = target + "(" + argnames + ")";
+        if (ctx.parent_types.size() > 1)
+            impl_field.push_back(CodeTab + "return std::visit([&](auto *p) { return p->" + call + "; }, __parent);\n");
+        else
+            impl_field.push_back(CodeTab + "return __parent->" + call + ";\n");
         impl_field.push_back("}\n");
         impl_field.push_back("\n");
     }
@@ -70,24 +95,15 @@ void emitTransactions(ModuleGenContext &ctx) {
     // generate service declarations
     for (const auto &serv_entry : mod.services) {
         const auto &serv = serv_entry.second;
-        const string call_guard_name = "__service_called_" + serv_entry.first;
-        const string service_assert_msg =
-            "SERVICE '" + mod.module_name + "::" + serv_entry.first +
-            "' may only be called once per cycle";
+        const ServiceCallGuard guard(mod.module_name, serv);
         string rettype = serv.returnType();
         string argnames = serv.signatureArgNameList();
         string arglists = serv.signatureArgOnly();
         const bool is_arrayed = serv.is_arrayed;
 
-        if (is_arrayed) {
-            decl_private_field.push_back("std::array<bool, " + std::to_string(serv.array_size) + "> " + call_guard_name + "{};\n");
-            impl_sys_reset_field.push_back("for (auto &__flag : " + call_guard_name + ") __flag = false;\n");
-            impl_commit_field.push_back("for (auto &__flag : " + call_guard_name + ") __flag = false;\n");
-        } else {
-            decl_private_field.push_back("bool " + call_guard_name + "{};\n");
-            impl_sys_reset_field.push_back(call_guard_name + " = false;\n");
-            impl_commit_field.push_back(call_guard_name + " = false;\n");
-        }
+        guard.emitDeclaration(decl_private_field);
+        guard.emitClear(impl_sys_reset_field);
+        guard.emitClear(impl_commit_field);
 
         if (is_arrayed) {
             decl_public_field.push_back("template <uint32_t IDX = 0>\n");
@@ -113,13 +129,7 @@ void emitTransactions(ModuleGenContext &ctx) {
                     impl_field.push_back("template <uint32_t IDX>\n");
                 }
                 impl_field.push_back("void " + mod_class_name + "::" + serv_entry.first + "(" + arglists + ") {\n");
-                if (is_arrayed) {
-                    impl_field.push_back(CodeTab + "assert(!" + call_guard_name + "[IDX] && \"" + service_assert_msg + " (for each array index)\");\n");
-                    impl_field.push_back(CodeTab + call_guard_name + "[IDX] = true;\n");
-                } else {
-                    impl_field.push_back(CodeTab + "assert(!" + call_guard_name + " && \"" + service_assert_msg + "\");\n");
-                    impl_field.push_back(CodeTab + call_guard_name + " = true;\n");
-                }
+                guard.emitCheck(impl_field);
                 vulDebugAppendLines(impl_field, impl_field_debug, lowerPortIndexDims(lb_iter->second.codelines, serv.port_dims, mod.connection_config), lb_iter->second.codelines_debug);
                 impl_field.push_back("}\n");
             } else {
@@ -137,13 +147,7 @@ void emitTransactions(ModuleGenContext &ctx) {
                     impl_field.push_back("template <uint32_t IDX>\n");
                 }
                 impl_field.push_back("bool " + mod_class_name + "::" + serv_entry.first + "(" + arglists + ") {\n");
-                if (is_arrayed) {
-                    impl_field.push_back(CodeTab + "assert(!" + call_guard_name + "[IDX] && \"" + service_assert_msg + " (for each array index)\");\n");
-                    impl_field.push_back(CodeTab + call_guard_name + "[IDX] = true;\n");
-                } else {
-                    impl_field.push_back(CodeTab + "assert(!" + call_guard_name + " && \"" + service_assert_msg + "\");\n");
-                    impl_field.push_back(CodeTab + call_guard_name + " = true;\n");
-                }
+                guard.emitCheck(impl_field);
                 if (is_arrayed) {
                     impl_field.push_back(CodeTab + "bool cond = __cond_" + serv_entry.first + "<IDX>(" + argnames + ");\n");
                     impl_field.push_back(CodeTab + "if (cond) __impl_" + serv_entry.first + "<IDX>(" + argnames + ");\n");
@@ -173,24 +177,8 @@ void emitTransactions(ModuleGenContext &ctx) {
         if (lb_iter == mod.serv_logic_blocks.end()) {
             if (is_arrayed) impl_field.push_back("template <uint32_t IDX>\n");
             impl_field.push_back(rettype + " " + mod_class_name + "::" + serv_entry.first + "(" + arglists + ") {\n");
-            const string flag = call_guard_name + (is_arrayed ? "[IDX]" : "");
-            impl_field.push_back(CodeTab + "assert(!" + flag + " && \"" + service_assert_msg + "\");\n");
-            impl_field.push_back(CodeTab + flag + " = true;\n");
-            bool found = false;
-            for (const auto &forward : mod.req_connections) {
-                if (!forward.req_instance.empty() || forward.req_name != serv_entry.first || forward.serv_instance.empty()) continue;
-                found = true;
-                bool guarded = is_arrayed && forward.req_port_index >= 0;
-                if (guarded) impl_field.push_back("if constexpr (IDX == " + std::to_string(forward.req_port_index) + ") {\n");
-                const auto &target = findChildTemplateByName(mod, forward.serv_instance);
-                string slot;
-                if (target.services.at(forward.serv_name).is_arrayed)
-                    slot = "<" + (forward.serv_port_index >= 0 ? std::to_string(forward.serv_port_index) : (is_arrayed ? "IDX" : "0")) + ">";
-                impl_field.push_back((rettype == "void" ? "" : "return ") + childPtrFieldName(mod, forward.serv_instance) + "->" + forward.serv_name + slot + "(" + argnames + ");\n");
-                if (guarded) impl_field.push_back("}\n");
-            }
-            if (!found) throw VulException("Missing forwarding service: " + serv_entry.first);
-            if (rettype != "void") impl_field.push_back("throw std::out_of_range(\"Service index out of range\");\n");
+            guard.emitCheck(impl_field);
+            emitForwardService(ctx, serv);
             impl_field.push_back("}\n");
         }
         decl_public_field.push_back("\n");

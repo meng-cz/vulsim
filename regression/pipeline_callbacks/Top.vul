@@ -1,0 +1,48 @@
+#pragma once
+#include "header.uh"
+REQUEST(echo, ARG(uint32_t) x, RESP(uint32_t) y);
+REQUEST(source, RESP(uint32_t) x);
+REQUEST(adjust, ARG(uint32_t) x, RESP(uint32_t) y);
+REQUEST(sink, ARG(uint32_t) y);
+REQUEST(take, handshake=true, RESP(uint32_t) x);
+QUERY(result, uint32_t);
+
+REQUEST(permit, handshake=true);
+REQUEST(route, handshake=true, ARG(bool) accepted, RESP(uint32_t) value);
+REQUEST(report, ARG(uint32_t) value);
+
+CHILD_INSTANCE(Worker, worker);
+CONNECT_CR_S(worker, fetch, local_read);
+CONNECT_CR_R(worker, emit, sink);
+
+SERVICE(ping, ARG(uint32_t) x, RESP(uint32_t) y) { echo(x, y); }
+
+SERVICE(local_read, RESP(uint32_t) x) {
+    uint32_t raw = 0;
+    source(raw);
+    adjust(raw, x);
+}
+
+PIPELINE(consume, latency=CALL_STAGE, REQUEST(take, CALL_STAGE), OREG(out, uint32_t)) {
+    uint32_t x = 0;
+    if (!take(x)) {
+        out = 99U;
+        return;
+    }
+    auto normalize = [&]() {
+        if (x != 0) return;
+        x = 17U;
+    };
+    normalize();
+    out = x;
+}
+QUERY(result, uint32_t) { return out; }
+
+// The arguments must finish before their caller is issued. The outer
+// request crosses another stage with a temporary ARG and a live RESP.
+PIPELINE(nested, REQUEST(report, 4), REQUEST(route, 2), REQUEST(permit, 2)) {
+    uint32_t value = 0;
+    constexpr bool bypass = CALL_STAGE == 0;
+    if constexpr (bypass) report(0U);
+    else report(route(permit(), value) ? value + 7U : 3U);
+}

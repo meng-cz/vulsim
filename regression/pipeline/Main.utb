@@ -99,7 +99,8 @@ SIMULATION() {
         for (uint32_t i=0;i<2*LATENCY+9;++i) step(tag++,false); // Empty the entire valid chain.
         for (uint32_t i=0;i<88;++i) step(tag++,i%11==0); // Isolated transactions.
         uint32_t random=0x9e3779b9u+pass;
-        for (uint32_t i=0;i<192;++i) {
+        // Two independent 15,000-cycle streams per latency, plus directed traffic.
+        for (uint32_t i=0;i<15000;++i) {
             random=random*1664525u+1013904223u;
             step(tag++,bool(random&0x80000000u));
         }

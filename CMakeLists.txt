@@ -111,6 +111,7 @@ endif()
 file (GLOB_RECURSE LIB_CXX_SRC CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
 list(REMOVE_ITEM LIB_CXX_SRC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/rtlzz_bridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline_config.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/rtlgen_rtlzz.cpp"
 )
 
@@ -125,20 +126,26 @@ add_subdirectory(rtlzz EXCLUDE_FROM_ALL)
 set(CURSES_NEED_NCURSES TRUE)
 set(CURSES_NEED_WIDE TRUE)
 find_package(Curses REQUIRED)
+find_package(LibXml2 REQUIRED)
 
 file(GLOB TOOL_SOURCES tools/*.cpp)
 
 foreach(tool ${TOOL_SOURCES})
     get_filename_component(tool_name ${tool} NAME_WE)
 
+    if (tool_name STREQUAL "vul-signal-tracer")
+        add_executable(${tool_name} ${tool})
+        continue()
+    endif()
     add_executable(${tool_name} ${tool}  $<TARGET_OBJECTS:vulcore>)
     if (tool_name STREQUAL "vulrtlgen")
         target_sources(${tool_name} PRIVATE
             src/rtlzz_bridge.cpp
+            src/pipeline_config.cpp
             src/rtlgen_rtlzz.cpp
         )
         target_include_directories(${tool_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rtlzz/src)
-        target_link_libraries(${tool_name} predicate-expand-objects)
+        target_link_libraries(${tool_name} predicate-expand-objects LibXml2::LibXml2)
     endif()
     if (tool_name STREQUAL "vul-comp-creater")
         target_include_directories(${tool_name} PRIVATE ${CURSES_INCLUDE_DIRS})
@@ -148,6 +155,15 @@ foreach(tool ${TOOL_SOURCES})
         target_link_libraries(${tool_name} ${LIBCLANG_LIBRARY})
     endif()
 endforeach()
+
+# Keep the profile beside the tools even for a single-target build.
+add_custom_target(copy_config
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/config" "${CMAKE_CURRENT_BINARY_DIR}/config"
+    COMMENT "Copying generator configuration"
+)
+add_dependencies(vulrtlgen copy_config)
+add_dependencies(vulsimgen copy_config)
 
 # Copy project runtime directories to the build directory on each build:
 # - vullib: only top-level files (non-recursive)
@@ -179,6 +195,8 @@ add_custom_target(copy_project_dirs ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/doc/userguide"
             "${CMAKE_CURRENT_BINARY_DIR}/userguide"
+    COMMAND ${CMAKE_COMMAND} "-DGUIDE_DIR=${CMAKE_CURRENT_BINARY_DIR}/userguide"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/relocate_guide_links.cmake"
     ${VULLIB_COPY_COMMANDS}
     COMMENT "Copying runtime files, examples, and userguide into build directory"
 )
@@ -186,11 +204,17 @@ add_custom_target(copy_project_dirs ALL
 add_custom_target(copy_install_dir ALL
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/install"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/install"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_BINARY_DIR}/config"
+            "${CMAKE_CURRENT_BINARY_DIR}/install/config"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:vulsimgen>"
             "${CMAKE_CURRENT_BINARY_DIR}/install/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:vulrtlgen>"
+            "${CMAKE_CURRENT_BINARY_DIR}/install/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:vul-signal-tracer>"
             "${CMAKE_CURRENT_BINARY_DIR}/install/"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:vul-comp-creater>"
@@ -207,6 +231,6 @@ add_custom_target(copy_install_dir ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_BINARY_DIR}/userguide"
             "${CMAKE_CURRENT_BINARY_DIR}/install/userguide"
-    DEPENDS vulsimgen vulrtlgen vul-comp-creater copy_project_dirs
+    DEPENDS vulsimgen vulrtlgen vul-signal-tracer vul-comp-creater copy_project_dirs
     COMMENT "Copying build artifacts into install directory"
 )

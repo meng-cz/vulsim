@@ -1,0 +1,216 @@
+#include <run.hpp>
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
+#include "header.uh"
+
+TOP("Router.vul");
+PROJECT(".");
+REQUEST(push, ARG(uint32_t) id, ARG(uint32_t) word, ARG(uint32_t) flags, ARG(bool) valid);
+QUERY(done, bool);
+QUERY(retired, uint32_t);
+QUERY(path, uint32_t);
+QUERY(result, uint32_t);
+
+GLOBAL() {
+    enum Port { Decode, Probe, Reserve, Mix, Verify, Audit, Publish, Shortcut, Ports };
+    const unsigned stage[Ports] = {DECODE_STAGE, ROUTE_STAGE, ROUTE_STAGE, ROUTE_STAGE,
+                                   CHECK_STAGE, CHECK_STAGE, PUBLISH_STAGE, CHECK_STAGE};
+    const char *names[Ports] = {"decode", "probe", "reserve", "mix", "verify", "audit", "publish", "shortcut"};
+    struct Order {
+        uint32_t id = 0, value = 0, calls = 0, seen = 0;
+        uint32_t args[Ports] = {};
+        bool both_requested = false;
+    };
+    std::array<Order, DEPTH + 1> history{};
+    uint32_t seed = 0, tick = 0, observed = 0;
+    bool resetting = false;
+
+    void check(const char *what, uint32_t got, uint32_t expected, const char *port = "") {
+        if (got == expected) return;
+        std::fprintf(stderr, "depth=%d seed=%08x cycle=%u %s%s%s got=%08x expected=%08x\n",
+                     int(DEPTH), seed, tick, port, *port ? " " : "", what, got, expected);
+        std::exit(1);
+    }
+
+    // A pure service contract. Ready and reply both change with clock and input.
+    uint32_t response(unsigned p, uint32_t id, uint32_t arg, uint32_t when) {
+        uint32_t x = seed ^ (id * 0x9e3779b9U) ^ (when * 0x85ebca6bU) ^ (p * 0x27d4eb2dU);
+        x += arg * 0x7feb352dU;
+        return x ^ (x >> 16);
+    }
+    bool accepts(unsigned p, uint32_t id, uint32_t arg, uint32_t when) {
+        return (response(p, id, arg, when) & 0x300U) != 0;
+    }
+
+    Order &due(unsigned delay) { return history[(tick + history.size() - delay) % history.size()]; }
+    uint32_t receive(unsigned p, uint32_t id, uint32_t arg) {
+        check("during reset", resetting, false, names[p]);
+        Order &o = due(stage[p]);
+        uint32_t bit = 1U << p;
+        check("unexpected or duplicate call", (o.calls & ~observed) & bit, bit, names[p]);
+        check("order", o.seen, o.calls & (bit - 1U), names[p]);
+        check("tag", id, o.id, names[p]);
+        check("argument", arg, o.args[p], names[p]);
+        observed |= bit;
+        o.seen |= bit;
+        return response(p, id, arg, tick);
+    }
+}
+
+// Intentionally reversed. Within a stage, later callbacks need fresh replies.
+SERVICE(shortcut, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply) {
+    reply = receive(Shortcut, id, arg);
+}
+SERVICE(publish, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply) {
+    reply = receive(Publish, id, arg);
+}
+SERVICE(audit, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply) {
+    reply = receive(Audit, id, arg);
+}
+SERVICE(verify, ready=accepts(Verify, id, arg, tick), ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply) {
+    reply = receive(Verify, id, arg);
+}
+SERVICE(mix, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply) {
+    reply = receive(Mix, id, arg);
+}
+SERVICE(reserve, ready=accepts(Reserve, id, arg, tick), ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply) {
+    reply = receive(Reserve, id, arg);
+}
+SERVICE(probe, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply) {
+    reply = receive(Probe, id, arg);
+}
+SERVICE(decode, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply) {
+    reply = receive(Decode, id, arg);
+}
+
+SIMULATION() {
+    const char *level = std::getenv("VUL_REGRESSION_LEVEL");
+    bool full = !level || !std::strcmp(level, "full");
+    uint32_t serial = 0, completed = 0, cancelled = 0;
+    uint32_t route_masks = 0, outcomes = 0, neighbors = 0;
+    bool last_valid = false, all_called = false, none_called = false;
+    bool bypassed = false, overlap = false;
+    Order held{};
+    auto reset = [&]() {
+        for (unsigned age = 1; age <= DEPTH; ++age) cancelled += due(age).id != 0;
+        resetting = true;
+        sim_reset();
+        resetting = false;
+        history.fill(Order{});
+        held = {};
+        last_valid = false;
+        check("reset valid", done(), 0);
+        check("reset id", retired(), 0);
+        check("reset path", path(), 0);
+        check("reset data", result(), 0);
+    };
+
+    // Predict the entire transaction at launch. No DUT output or callback
+    // determines a later expectation, even when a request is rejected.
+    auto predict = [&](uint32_t id, uint32_t word, uint32_t flags) {
+        Order o{};
+        o.id = id;
+        auto call = [&](unsigned p, uint32_t arg) {
+            o.calls |= 1U << p;
+            o.args[p] = arg;
+            return response(p, id, arg, tick + stage[p]);
+        };
+        if ((flags & 256U) && (word & 1U)) {
+            o.value = call(Shortcut, word + id);
+            return o;
+        }
+        uint32_t base = flags & 1 ? call(Decode, word) : word ^ id;
+        uint32_t key = flags & 2 ? call(Probe, base + id) : base;
+        bool try_reserve = (flags & 4) && ((flags & 8) || !(key & 1));
+        bool reserved = try_reserve && accepts(Reserve, id, key, tick + ROUTE_STAGE);
+        uint32_t selected = reserved ? call(Reserve, key) : key;
+        bool mixed = (flags & 16) || (reserved && (selected & 2));
+        uint32_t routed = mixed ? call(Mix, selected ^ base) : selected;
+        bool try_verify = (flags & 32) && (mixed || (routed & 4));
+        bool verified = try_verify && accepts(Verify, id, routed + key, tick + CHECK_STAGE);
+        uint32_t data = verified ? call(Verify, routed + key) : routed;
+        bool audited = verified || ((flags & 64) && ((base ^ routed) & 8));
+        if (audited) data = call(Audit, data ^ id);
+        if ((flags & 128) && (audited || !reserved)) data = call(Publish, data + o.calls);
+        o.value = data ^ word;
+        o.both_requested = try_reserve && try_verify;
+        return o;
+    };
+
+    auto step = [&](bool valid, uint32_t word, uint32_t flags) {
+        uint32_t id = valid ? ++serial : 0;
+        due(0) = valid ? predict(id, word, flags) : Order{};
+        observed = 0;
+        push(id, word, flags, valid);
+        check("early callback", observed, 0);
+        sim_nextcycle();
+        for (unsigned p = 0; p < Ports; ++p) {
+            uint32_t bit = 1U << p;
+            check("callback", observed & bit, due(stage[p]).calls & bit, names[p]);
+        }
+        if ((observed & (1U << Shortcut)) && (observed & (1U << Decode))) overlap = true;
+        const Order &out = due(DEPTH);
+        check("valid", done(), out.id != 0);
+        if (out.id) {
+            ++completed;
+            check("retired calls", out.seen, out.calls);
+            // Count only paths that actually retired. Each handshake outcome
+            // must occur with every combination of adjacent valid/empty slots.
+            route_masks |= 1U << ((out.seen >> Probe) & 7U);
+            all_called |= out.seen == (1U << Shortcut) - 1;
+            bypassed |= out.seen == (1U << Shortcut);
+            none_called |= out.seen == 0;
+            if (out.both_requested) {
+                unsigned accepted = ((out.seen >> Reserve) & 1U) + 2U * ((out.seen >> Verify) & 1U);
+                unsigned adjacent = 2U * last_valid + (due(DEPTH - 1).id != 0);
+                outcomes |= 1U << accepted;
+                neighbors |= 1U << (4U * adjacent + accepted);
+            }
+            held = out;
+        }
+        last_valid = out.id != 0;
+        // Invalid writeback must hold every output register.
+        check("retired tag", retired(), held.id);
+        check("path", path(), held.calls);
+        check("result", result(), held.value);
+        ++tick;
+    };
+    const uint32_t seeds[] = {0x51c04U, 0xbabb1eU, 0x715eedU, 0xc001d00dU};
+    for (unsigned pass = 0; pass < (full ? 4U : 1U); ++pass) {
+        seed = seeds[pass];
+        tick = 0;
+        reset();
+        std::mt19937 rng(seed);
+        // Isolated orders, alternating bubbles, then a complete flush.
+        for (unsigned i = 0; i < 2 * DEPTH + 1; ++i)
+            step((i & 1) == 0, rng(), i == 0 ? 0U : 255U);
+        for (unsigned i = 0; i < DEPTH + 2; ++i) step(false, rng(), 255U);
+        // Sweep the predicates, then reset a full pipe before any drain.
+        for (unsigned flags = 0; flags < 256; ++flags) step(true, rng(), flags);
+        reset();
+        uint32_t burst = 0;
+        for (unsigned i = 0; i < (full ? 10000U : 256U); ++i) {
+            if (full && (rng() % 257U) == 0) reset();
+            if (pass == 3 && !burst && rng() % 29U == 0) burst = 1U + rng() % (3U * DEPTH);
+            unsigned rate = pass == 1 ? 12 : pass == 2 ? 95 : 65;
+            bool valid = !burst && rng() % 100U < rate;
+            if (burst) --burst;
+            uint32_t word = rng();
+            step(valid, word, rng() & 511U);
+        }
+        for (unsigned i = 0; i < DEPTH + 2; ++i) step(false, rng(), 255U);
+    }
+    check("accepted, completed or flushed", serial, completed + cancelled);
+    check("no calls", none_called, true);
+    check("all seven main-path calls", all_called, true);
+    check("early return", bypassed, true);
+    if (CHECK_STAGE != DECODE_STAGE) check("overlapping exclusive paths", overlap, true);
+    check("probe/reserve/mix combinations", route_masks, 255);
+    check("both handshake outcomes", outcomes, 15);
+    if (full) check("neighbor occupancy x both handshakes", neighbors, 0xffff);
+    std::printf("PIPELINE BUBBLES PASS depth=%d issued=%u completed=%u flushed=%u\n",
+                int(DEPTH), serial, completed, cancelled);
+}

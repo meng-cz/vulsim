@@ -1,0 +1,48 @@
+#include <run.hpp>
+#include <cstdio>
+#include <cstdlib>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(push, ARG(uint32_t) word, ARG(bool) valid);
+QUERY(checksum, uint32_t);
+QUERY(counts, uint32_t);
+GLOBAL() { unsigned beats = 0; }
+SERVICE(heartbeat) { ++beats; }
+
+SIMULATION() {
+    uint32_t seed = 42;
+    for (int length : {3, 7, 30000}) {
+        beats = 0;
+        sim_reset();
+        if (beats || counts() || checksum()) std::abort();
+        uint32_t issued = 0, sent = 0, acc = 0, previous = 0;
+        bool active = false;
+        uint32_t delayed[FINAL_STAGE] = {};
+        bool valid[FINAL_STAGE] = {};
+        // Reset the first two sequences with work still in flight.
+        for (int i = 0; i < length + (length > 7 ? FINAL_STAGE + 2 : 0); ++i) {
+            seed = seed * 1664525U + 1013904223U;
+            bool next = i < length && (length <= 7 || (seed >> 30) != 0);
+            push(seed, next);
+            if (beats != unsigned(i)) std::abort();
+            sim_nextcycle();
+            int slot = i % FINAL_STAGE;
+            if (active && (previous & 3U)) delayed[slot] = (previous + issued++) * 7U;
+            else delayed[slot] = 0;
+            delayed[slot] ^= previous;
+            valid[slot] = active && !(previous & 4U);
+            int last = (i + 1) % FINAL_STAGE;
+            if (valid[last]) { ++sent; acc += delayed[last]; }
+            if (checksum() != acc || counts() != issued * 65536U + sent || beats != unsigned(i+1)) {
+                std::fprintf(stderr, "cycle %d checksum %u/%u counts %u/%u heartbeat %u\n",
+                    i, checksum(), acc, counts(), issued * 65536U + sent, beats);
+                std::exit(1);
+            }
+            previous = seed;
+            active = next;
+        }
+    }
+    std::puts("PIPELINE REQUEST PASS");
+}
