@@ -85,25 +85,6 @@ string flatFieldValueExpr(const string &root, const string &flat_name) {
     return flat_name;
 }
 
-string reqservFieldValueExpr(
-    const string &root,
-    const string &decl_name,
-    const string &flat_name
-) {
-    if (flat_name == decl_name) {
-        return root;
-    }
-    const string member_prefix = decl_name + ".";
-    if (flat_name.rfind(member_prefix, 0) == 0) {
-        return root + "." + flat_name.substr(member_prefix.size());
-    }
-    const string index_prefix = decl_name + "[";
-    if (flat_name.rfind(index_prefix, 0) == 0) {
-        return root + flat_name.substr(decl_name.size());
-    }
-    return flatFieldValueExpr(root, flat_name);
-}
-
 string reqservArraySuffix(uint32_t idx) {
     return "__IDX" + std::to_string(idx);
 }

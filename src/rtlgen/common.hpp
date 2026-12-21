@@ -40,7 +40,6 @@ string uintExtractExpr(const string &var, uint32_t high, uint32_t low);
 string typedExtractExpr(const FlatField &field, const string &var);
 string packFlatFieldExpr(const FlatField &field, const string &value_expr);
 string flatFieldValueExpr(const string &root, const string &flat_name);
-string reqservFieldValueExpr(const string &root, const string &decl_name, const string &flat_name);
 string reqservArraySuffix(uint32_t idx);
 ArgPort procArg(const VulStaticArg &arg, const VulStaticBundleLib &bundlelib);
 string reqservValueArgList(const VulStaticReqServ &reqserv);

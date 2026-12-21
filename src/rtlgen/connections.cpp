@@ -189,52 +189,8 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
             auto alias_port = serv;
             alias_port.name = alias_name; alias_port.port_dims = ctx.module.child_service_shapes.at(alias_name);
             alias_port.is_arrayed = is_alias_arrayed; alias_port.array_size = group.size();
-            if (!is_alias_arrayed && serv.returnType() == "void") {
-                const string signal_base = childServiceSignalBase(group.front().instance_name, group.front().service_name);
-                vector<string> arg_macro_names;
-                vector<string> ret_macro_names;
-                string macro_arg_list;
-                arg_macro_names.resize(arg_ports.size());
-                ret_macro_names.resize(ret_ports.size());
-                for (const auto &param : serv.param_order) {
-                    const bool is_arg = param.kind == VulReqServParamKind::Arg;
-                    const string macro_name = is_arg
-                        ? "__vul_child_arg_" + std::to_string(param.index)
-                        : "__vul_child_ret_" + std::to_string(param.index);
-                    if (!macro_arg_list.empty()) macro_arg_list += ", ";
-                    macro_arg_list += macro_name;
-                    if (is_arg) {
-                        arg_macro_names.at(param.index) = "(" + macro_name + ")";
-                    } else {
-                        ret_macro_names.at(param.index) = "(" + macro_name + ")";
-                    }
-                }
-                ctx.hls_header.push_back("#define " + alias_name + "(" + macro_arg_list + ") { \\\n");
-                ctx.hls_header.push_back("  " + reqservVldPort(signal_base) + " = true; \\\n");
-                for (size_t i = 0; i < arg_ports.size(); ++i) {
-                    const auto &arg = arg_ports[i];
-                    const string arg_port_name = reqservArgPort(signal_base, arg.name);
-                    for (const auto &field : arg.flat_fields) {
-                        const string value_expr = reqservFieldValueExpr(arg_macro_names[i], arg.name, field.name);
-                        ctx.hls_header.push_back("  " + uintExtractExpr(arg_port_name, field.offset + field.width - 1, field.offset) + " = " + packFlatFieldExpr(field, value_expr) + "; \\\n");
-                    }
-                }
-                for (size_t i = 0; i < ret_ports.size(); ++i) {
-                    const auto &ret = ret_ports[i];
-                    const string ret_port_name = reqservArgPort(signal_base, ret.name);
-                    for (const auto &field : ret.flat_fields) {
-                        const string lvalue_expr = reqservFieldValueExpr(ret_macro_names[i], ret.name, field.name);
-                        const string value_expr = apiinline::unpackFlatFieldValueExpr(
-                            lvalue_expr,
-                            uintExtractExpr(ret_port_name, field.offset + field.width - 1, field.offset),
-                            field);
-                        ctx.hls_header.push_back("  " + lvalue_expr + " = " + value_expr + "; \\\n");
-                    }
-                }
-                ctx.hls_header.push_back("}\n");
-                ctx.hls_final.push_back("#undef " + alias_name + "\n");
-                continue;
-            }
+            // Use C++ call syntax so commas inside aggregate and template arguments
+            // are parsed as part of the expression.
             const string v2_arglists = reqservValueArgList(serv);
             if (is_alias_arrayed) {
                 ctx.hls_helpers.push_back("auto " + portFlatName(alias_name) + " = [&]<uint32_t IDX>(" + v2_arglists + ") -> " + serv.returnType() + " {\n");

@@ -1,0 +1,14 @@
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(store, ARG(Pair) value, RESP(Int<8>) previous, ARG(Int<8>) addend);
+    QUERY(result, Int<8>);
+}
+REGISTER(total, Int<8>);
+
+SERVICE(store, ARG(Pair) value, RESP(Int<8>) previous, ARG(Int<8>) addend) {
+    previous = total.get();
+    total.setnext(value.low + value.high + addend);
+}
+
+QUERY(result, Int<8>) { return total.get(); }
