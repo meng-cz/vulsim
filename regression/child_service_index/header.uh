@@ -1,0 +1,3 @@
+CONFIG(IDX, 5);
+CONFIG(IDX_0, 7);
+ALIAS(Pair, Int<IDX>, dims=[2]);

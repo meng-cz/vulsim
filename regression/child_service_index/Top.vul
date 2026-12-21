@@ -1,0 +1,11 @@
+#include "header.uh"
+INTERFACE() {
+    SERVICE(drive, ARG(Pair) values);
+    QUERY(result, Pair);
+}
+CHILD_INSTANCE(Child, cells, dims=[2]);
+USE_CHILD_SERVICE(cells[*], put, send);
+USE_CHILD_QUERY(cells[*], peek, read_cells, Int<IDX>);
+
+SERVICE(drive, ARG(Pair) values) { send(values); }
+QUERY(result, Pair) { return read_cells(); }

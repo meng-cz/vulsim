@@ -1,0 +1,7 @@
+INTERFACE() {
+    SERVICE(put, ARG(Int<5>) value);
+    QUERY(peek, Int<5>);
+}
+REGISTER(saved, Int<5>);
+SERVICE(put, ARG(Int<5>) value) { saved.setnext(value); }
+QUERY(peek, Int<5>) { return saved.get(); }

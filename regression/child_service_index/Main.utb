@@ -1,0 +1,21 @@
+#include "header.uh"
+#include <cstdio>
+#include <cstdlib>
+TOP("./Top.vul");
+PROJECT(".");
+REQUEST(drive, ARG(Pair) values);
+QUERY(result, Pair);
+
+SIMULATION() {
+    sim_reset();
+    for (unsigned i=0; i<32; ++i) {
+        Pair x{};
+        x[0] = Int<IDX>(i);
+        x[1] = Int<IDX>(31-i);
+        drive(x);
+        sim_nextcycle();
+        const auto y = result();
+        if (y[0] != x[0] || y[1] != x[1]) std::exit(1);
+    }
+    std::puts("ALIAS_INDEX=PASS cases=32 cells=2");
+}

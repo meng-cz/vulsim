@@ -236,9 +236,15 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
                 continue;
             }
             const string v2_arglists = reqservValueArgList(serv);
+            // This lambda is private to the alias. Its template argument must
+            // not be captured by a configuration macro or shadow a formal.
+            string flat_index = "IDX";
             if (is_alias_arrayed) {
-                ctx.hls_helpers.push_back("auto " + portFlatName(alias_name) + " = [&]<uint32_t IDX>(" + v2_arglists + ") -> " + serv.returnType() + " {\n");
-                ctx.hls_helpers.push_back("  static_assert(IDX < " + std::to_string(group.size()) + ", \"Implicit request index out of range\");\n");
+                for (unsigned n = 0; ctx.local_configlib.contains(flat_index) ||
+                                     v2_arglists.find(flat_index) != string::npos; ++n)
+                    flat_index = "IDX_" + std::to_string(n);
+                ctx.hls_helpers.push_back("auto " + portFlatName(alias_name) + " = [&]<uint32_t " + flat_index + ">(" + v2_arglists + ") -> " + serv.returnType() + " {\n");
+                ctx.hls_helpers.push_back("  static_assert(" + flat_index + " < " + std::to_string(group.size()) + ", \"Implicit request index out of range\");\n");
             } else {
                 ctx.hls_helpers.push_back("auto " + alias_name + " = [&](" + v2_arglists + ") -> " + serv.returnType() + " {\n");
             }
@@ -248,7 +254,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
                 string indent = "  ";
                 if (is_alias_arrayed) {
                     string branch = (i == 0 ? "if constexpr" : "else if constexpr");
-                    ctx.hls_helpers.push_back("  " + branch + " (IDX == " + std::to_string(group[i].alias_index) + ") {\n");
+                    ctx.hls_helpers.push_back("  " + branch + " (" + flat_index + " == " + std::to_string(group[i].alias_index) + ") {\n");
                     indent = "    ";
                 }
                 ctx.hls_helpers.push_back(indent + reqservVldPort(signal_base) + selected + " = true;\n");
