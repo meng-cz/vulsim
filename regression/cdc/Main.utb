@@ -1,0 +1,37 @@
+#include <run.hpp>
+#include <cstdio>
+#include <cstdlib>
+TOP("Top.vul");
+PROJECT(".");
+QUERY(accepted, uint32_t);
+QUERY(delivered, uint32_t);
+QUERY(pending, uint8_t);
+
+SIMULATION() {
+    for (unsigned limit : {3u, 17u, 4000u}) {
+        sim_reset();
+        unsigned bus = 0, root = 0, sent = 0, echoed = 0, received = 0;
+        unsigned visible_at = 0, reusable_at = 0;
+        for (unsigned i = 0; i < limit; ++i) {
+            bool w = i % 7 != 4;
+            bool r = i > 8 && i % 3 != 1;
+            bus += w;
+            root += r;
+            bool push = w && sent - echoed < 2;
+            bool echo = w && bus%2 == 0 && sent > echoed && received == echoed && bus/2 > reusable_at;
+            bool pop = r && echoed > received && root > visible_at;
+            sent += push;
+            if (echo) { ++echoed; visible_at = root + 2; }
+            if (pop) { ++received; reusable_at = bus/2 + 2; }
+            if (w && r) sim_nextcycle();
+            else sim_nextcycle((w ? CLK_bus : 0) | (r ? CLK_root : 0));
+            bool readable = echoed > received && root >= visible_at;
+            if (accepted() != sent || delivered() != received || pending() != readable) {
+                std::printf("slot %u got %u %u %u expected %u %u %u\n",
+                    i,accepted(),delivered(),pending(),sent,received,unsigned(readable));
+                std::exit(1);
+            }
+        }
+    }
+    std::puts("forwarded clocks passed");
+}

@@ -37,12 +37,11 @@ public:
     }
 
     bool deqvalid() const {
-        return deq_buf_valid_;
+        return size_ != 0;
     }
 
     void enqnext(const T &value) {
-        assert(!enq_called_);
-        enq_called_ = true;
+        assert(!enq_pending_);
         assert(enqready_());
         enq_buf_ = value;
         enq_pending_ = true;
@@ -53,19 +52,19 @@ public:
     }
 
     void deqnext() {
-        assert(!deq_called_);
+        assert(!deq_pending_);
         assert(deqvalid());
-        deq_called_ = true;
         deq_pending_ = true;
     }
 
     void clrnext() {
-        assert(!clr_called_);
-        clr_called_ = true;
+        assert(!clr_pending_);
         clr_pending_ = true;
     }
 
     void apply_next_tick() {
+        if (!clr_pending_ && !deq_pending_ && !enq_pending_) return;
+        const bool refresh = deq_pending_ || size_ == 0;
         const bool clr_this_tick = clr_pending_;
         if (clr_pending_) {
             head_ = 0;
@@ -87,16 +86,7 @@ public:
 
         deq_pending_ = false;
         enq_pending_ = false;
-        deq_called_ = false;
-        enq_called_ = false;
-        clr_called_ = false;
-
-        if (size_ > 0) {
-            deq_buf_ = data_[head_];
-            deq_buf_valid_ = true;
-        } else {
-            deq_buf_valid_ = false;
-        }
+        if (refresh && size_) deq_buf_ = data_[head_];
     }
 
 private:
@@ -113,13 +103,9 @@ private:
     bool enq_pending_ = false;
 
     T deq_buf_{};
-    bool deq_buf_valid_ = false;
     bool deq_pending_ = false;
 
     bool clr_pending_ = false;
-    bool enq_called_ = false;
-    bool deq_called_ = false;
-    bool clr_called_ = false;
 };
 
 template<typename T, uint32_t Depth, uint32_t EnqWidth, uint32_t DeqWidth>
@@ -172,6 +158,11 @@ public:
     }
 
     void apply_next_tick() {
+        // A zero-lane call still consumes the port in assertion builds.
+        if (!clr_pending_ && !deq_pending_num_ && !enq_pending_num_) {
+            deq_called_ = enq_called_ = false;
+            return;
+        }
         const bool clr_this_tick = clr_pending_;
         if (clr_pending_) {
             head_ = 0;

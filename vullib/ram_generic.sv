@@ -131,7 +131,8 @@ module VulROM #(
     parameter DataWidth = 32,
     parameter AddrWidth = 10,
     parameter ReadPorts = 2,
-    parameter string ReadMemHPath = ""
+    parameter string ReadMemHPath = "",
+    parameter logic [DataWidth-1:0] InitData [0:(1 << AddrWidth)-1] = '{default:'0}
 ) (
     input wire clk,
     input wire rstn,
@@ -155,6 +156,8 @@ assign s2_readdata = read_data_q;
 initial begin
     if (ReadMemHPath != "") begin
         $readmemh(ReadMemHPath, memory);
+    end else begin
+        memory = InitData;
     end
 end
 

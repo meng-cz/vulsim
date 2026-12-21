@@ -18,6 +18,7 @@
 #include "test_parser.hpp"
 #include "source_files.hpp"
 #include "../configexpr.hpp"
+#include "../instance_graph.h"
 #include "../cppparse.hpp"
 #include "../stringop.hpp"
 #include "../toposort.hpp"
@@ -89,14 +90,21 @@ static vector<string> scanHeaderIncludes(const std::filesystem::path &header_fil
     return out;
 }
 
-static vector<std::filesystem::path> collectHeaderParseOrder(const std::filesystem::path &header_dir) {
+static vector<std::filesystem::path> collectHeaderParseOrder(
+    const std::filesystem::path &header_dir, const vulcomponent::Imports &imports
+) {
     using namespace std::filesystem;
 
     path header_dir_canon = canonical(header_dir);
     unordered_set<string> all_items;
     unordered_map<string, path> item_to_path;
 
-    for (const auto &entry : recursive_directory_iterator(header_dir_canon)) {
+    for (auto it = recursive_directory_iterator(header_dir_canon); it != recursive_directory_iterator(); ++it) {
+        const auto &entry = *it;
+        if (imports.directories.contains(entry.path())) {
+            it.disable_recursion_pending();
+            continue;
+        }
         if (entry.is_regular_file() && vulsource::isLegacyHeader(entry.path())) {
             vulsource::requireExtension(entry.path(), vulsource::HeaderExtension, "Global header");
         }
@@ -215,11 +223,12 @@ void importGlobalHeaderModule(
         header_module.helper_codes.begin(),
         header_module.helper_codes.end()
     );
+    project.global_helper_debug.insert(project.global_helper_debug.end(),
+        header_module.helper_codes_debug.begin(), header_module.helper_codes_debug.end());
 }
 
-static bool parseProjectHeaders(
-    VulStaticProject &project,
-    const std::filesystem::path &proj_dir
+static vector<std::filesystem::path> projectHeaderFiles(
+    const std::filesystem::path &proj_dir, const vulcomponent::Imports &imports
 ) {
     using namespace std::filesystem;
 
@@ -237,19 +246,12 @@ static bool parseProjectHeaders(
     if (has_header_dir && has_header_uh) {
         throw VulException("Both header directory and single-header file exist in project root; keep only one header system");
     }
-    if (!has_header_dir && !has_header_uh) {
-        return false;
-    }
+    if (has_header_dir) return collectHeaderParseOrder(header_dir, imports);
+    if (has_header_uh) return {header_uh};
+    return {};
+}
 
-    vector<path> header_files;
-    if (has_header_dir) {
-        header_files = collectHeaderParseOrder(header_dir);
-    } else {
-        header_files.push_back(header_uh);
-    }
-
-    if (header_files.empty()) return false;
-
+static void parseProjectHeaders(VulStaticProject &project, const vector<std::filesystem::path> &header_files) {
     unordered_map<string, string> project_header_names;
     for (const auto &header_path : header_files) {
         VulErrorContextGuard _err{"parsing global header file " + header_path.string()};
@@ -274,9 +276,7 @@ static bool parseProjectHeaders(
         }
         importGlobalHeaderModule(project, fake_module);
     }
-    return true;
 }
-
 
 VulStaticProject parseVcppStaticProjectImpl(
     const string &project_dir,
@@ -347,44 +347,25 @@ VulStaticProject parseVcppStaticProjectImpl(
     }
     project_candidates.push_back(top_path.has_parent_path() ? top_path.parent_path() : path("."));
 
-    project.components = vulcomponent::load(imports, project.component_extractions);
-    for (const auto &[name, package] : project.components) {
-        VulErrorContextGuard guard{"importing header of component " + package->origin.string()};
-        auto header = parseTempModule(name, (package->root / "header.uh").string(), &project.global_names, true);
-        VulStaticProject header_scope;
-        importGlobalHeaderModule(header_scope, header);
-        project.global_configlib.insert(header_scope.global_configlib.begin(), header_scope.global_configlib.end());
-        for (const auto &bundle : header_scope.global_bundlelib) project.global_bundlelib.push_back(bundle);
-        project.global_helper_codes.insert(project.global_helper_codes.end(),
-            header_scope.global_helper_codes.begin(), header_scope.global_helper_codes.end());
-    }
-
     path proj_dir;
-    bool found_headers = false;
+    vector<path> header_files;
     for (const auto &candidate : project_candidates) {
         std::error_code ec;
         if (!is_directory(candidate, ec)) continue;
         // Retain the highest-priority existing directory if no headers are found.
         if (proj_dir.empty()) proj_dir = candidate;
-        if (parseProjectHeaders(project, candidate)) {
+        header_files = projectHeaderFiles(candidate, imports);
+        if (!header_files.empty()) {
             proj_dir = candidate;
-            found_headers = true;
             break;
         }
     }
-    if (!found_headers) {
+    if (header_files.empty()) {
         std::cerr << "Warning: No project header found; skipping header parsing. Searched:";
         for (const auto &candidate : project_candidates) std::cerr << "\n  " << candidate.string();
         std::cerr << std::endl;
     }
     project.project_dir_path = proj_dir.lexically_normal().string();
-
-    if (!main_file_path.empty()) {
-        {
-            VulErrorContextGuard _err{"reading test harness module from " + main_path.string()};
-            project.test_harness = parseTestModule(main_path.string(), project.global_configlib, project.global_bundlelib);
-        }
-    }
 
     unordered_map<ModuleName, path> module_file_path_cache;
     module_file_path_cache[top_path.stem().string()] = top_path;
@@ -396,29 +377,21 @@ VulStaticProject parseVcppStaticProjectImpl(
         for (auto it = recursive_directory_iterator(canonical_project); it != recursive_directory_iterator(); ++it) {
             const auto &entry = *it;
             if (entry.is_directory()) {
-                if (std::any_of(project.components.begin(), project.components.end(), [&](const auto &item) {
-                    return entry.path() == item.second->root;
-                })) it.disable_recursion_pending();
+                if (imports.directories.contains(entry.path())) it.disable_recursion_pending();
             } else if (entry.is_regular_file()) {
                 sources.push_back(proj_dir / entry.path().lexically_relative(canonical_project));
             }
         }
         return sources;
     };
-    if (!project.components.empty()) {
+    if (!imports.candidates.empty()) {
         auto rejectCollision = [&](const path &source) {
-            const auto match = project.components.find(source.stem().string());
-            if (match != project.components.end())
+            const auto match = imports.candidates.find(source.stem().string());
+            if (match != imports.candidates.end())
                 throw VulException("Component module " + match->first + " conflicts with project module: " +
-                    source.string() + " and " + match->second->origin.string());
+                    source.string() + " and " + match->second.front().string());
         };
-        const auto canonical_top = canonical(top_path);
-        for (const auto &[name, component] : project.components) {
-            const auto source_root = (component->root / component->simulation_source).parent_path();
-            const auto relative = canonical_top.lexically_relative(source_root);
-            if (!relative.empty() && *relative.begin() != "..")
-                throw VulException("Component simulation source cannot be used as the project top: " + top_path.string());
-        }
+        imports.validateTop(top_path);
         rejectCollision(top_path);
         for (const auto &source : projectSources())
             if (source.extension() == vulsource::ModuleExtension) rejectCollision(source);
@@ -459,6 +432,44 @@ VulStaticProject parseVcppStaticProjectImpl(
         return std::nullopt;
     };
 
+    // Headers can refer to types and constants exported by a child package.
+    // Follow the active project declarations before evaluating any headers;
+    // private component hierarchies stay within their own selected package.
+    if (!imports.candidates.empty()) {
+        std::deque<path> pending{top_path};
+        unordered_set<ModuleName> visited{top_path.stem().string()};
+        while (!pending.empty()) {
+            auto source = pending.front();
+            pending.pop_front();
+            for (const auto &name : scanChildModuleNames(source.string())) {
+                if (!visited.insert(name).second) continue;
+                if (imports.candidates.contains(name)) {
+                    project.components.emplace(name, imports.load(name, project.component_extractions));
+                } else if (auto child = find_module_file(name)) {
+                    pending.push_back(*child);
+                }
+            }
+        }
+    }
+    for (const auto &[name, package] : project.components) {
+        VulErrorContextGuard guard{"importing header of component " + package->origin.string()};
+        auto header = parseTempModule(name, (package->root / "header.uh").string(), &project.global_names, true);
+        VulStaticProject header_scope;
+        importGlobalHeaderModule(header_scope, header);
+        project.global_configlib.insert(header_scope.global_configlib.begin(), header_scope.global_configlib.end());
+        for (const auto &bundle : header_scope.global_bundlelib) project.global_bundlelib.push_back(bundle);
+        project.global_helper_codes.insert(project.global_helper_codes.end(),
+            header_scope.global_helper_codes.begin(), header_scope.global_helper_codes.end());
+        project.global_helper_debug.insert(project.global_helper_debug.end(),
+            header_scope.global_helper_debug.begin(), header_scope.global_helper_debug.end());
+    }
+
+    parseProjectHeaders(project, header_files);
+    if (!main_file_path.empty()) {
+        VulErrorContextGuard _err{"reading test harness module from " + main_path.string()};
+        project.test_harness = parseTestModule(main_path.string(), project.global_configlib, project.global_bundlelib);
+    }
+
     struct InstanceToProcess {
         shared_ptr<VulStaticModuleInstance> ptr;
         VulStaticConfigLib config_overrides;
@@ -478,16 +489,31 @@ VulStaticProject parseVcppStaticProjectImpl(
     uint32_t instance_count = 0;
     VulTempModuleCache temp_module_cache;
     struct ComponentModules {
-        VulTempModule interface;
+        shared_ptr<const vulcomponent::Selection> selection;
         unordered_map<ModuleName, path> sources;
         VulTempModuleCache parsed;
     };
-    unordered_map<ModuleName, ComponentModules> component_modules;
+    VulTempModuleCache interfaces;
+    using Implementation = vulcomponent::Implementation;
+    unordered_map<const Implementation *, ComponentModules> component_modules;
+    std::map<string, std::set<const Implementation *>> used;
+    const bool simulation = component_backend == VulComponentBackend::Simulation;
     for (const auto &[name, package] : project.components) {
         VulErrorContextGuard guard{"parsing interface of component " + package->origin.string()};
         const auto interface_file = package->root / "interface.vul";
-        auto &modules = component_modules[name];
-        modules.interface = parseTempModule(name, interface_file.string(), &project.global_names, false, true);
+        auto &interface = interfaces[name];
+        interface = parseTempModule(name, interface_file.string(), &project.global_names, false, true);
+        std::unordered_set<string> parameters;
+        for (const auto &param : interface.params) parameters.insert(param.name);
+        for (const auto *backend : {&package->simulation, &package->rtl}) {
+            for (const auto &impl : *backend) {
+                for (const auto &condition : impl.when) {
+                    if (!parameters.contains(condition.parameter))
+                        throw VulException("Unknown component PARAMETER " + condition.parameter +
+                            " in condition for " + impl.source.string());
+                }
+            }
+        }
     }
 
     while (!todo_queue.empty()) {
@@ -497,37 +523,43 @@ VulStaticProject parseVcppStaticProjectImpl(
         VulErrorContextGuard _err{"parsing instance " + instance_ptr->concatInstancePath("::", true) + " of module " + instance_ptr->module_name};
         const ModuleName& mod_name = instance_ptr->module_name;
         const VulTempModule *temp_mod_ptr = nullptr;
-        if (instance_ptr->parent) instance_ptr->simulation_package = instance_ptr->parent->simulation_package;
-        if (!instance_ptr->simulation_package) {
-            if (auto component = project.components.find(mod_name); component != project.components.end()) {
-                instance_ptr->component = component->second;
-                project.used_components.emplace(*component);
-                if (component_backend == VulComponentBackend::Simulation)
-                    instance_ptr->simulation_package = component->second;
-                else
-                    temp_mod_ptr = &component_modules.at(mod_name).interface;
+        if (instance_ptr->parent && instance_ptr->parent->component) {
+            instance_ptr->component = instance_ptr->parent->component;
+        } else if (auto component = project.components.find(mod_name); component != project.components.end()) {
+            const auto &package = component->second;
+            const auto &interface = interfaces.at(mod_name);
+            auto scope = project.global_configlib;
+            auto parameters = resolveModuleParameters(interface, config_overrides, scope);
+            for (const auto &[name, value] : config_overrides)
+                if (!parameters.contains(name)) throw VulException("Unknown child PARAMETER: " + name);
+            const auto &impl = package->select(simulation, parameters, instance_ptr->concatInstancePath("::"));
+            config_overrides = std::move(parameters);
+            auto &selection = component_modules[&impl].selection;
+            if (!selection) {
+                selection = std::make_shared<vulcomponent::Selection>(package, impl);
+                used[mod_name].insert(&impl);
             }
+            instance_ptr->component = selection;
+            if (!simulation) temp_mod_ptr = &interface;
         }
 
-        if (const auto &package = instance_ptr->simulation_package) {
+        if (simulation && instance_ptr->component) {
+            const auto &selection = instance_ptr->component;
+            const auto &package = selection->package;
+            const auto &impl = selection->implementation;
             VulErrorContextGuard guard{"loading simulation module from component " + package->origin.string()};
-            for (auto parent = instance_ptr->parent; parent && parent->simulation_package == package; parent = parent->parent)
+            for (auto parent = instance_ptr->parent; parent && parent->component == selection; parent = parent->parent)
                 if (parent->module_name == mod_name)
                     throw VulException("Recursive component simulation instantiation of " + mod_name);
 
-            auto &modules = component_modules.at(package->module);
+            auto &modules = component_modules.at(&impl);
             if (modules.sources.empty()) {
-                const path entry_source = package->root / package->simulation_source;
-                const path source_root = entry_source.parent_path();
-                modules.sources.emplace(package->module, entry_source);
-                for (const auto &entry : recursive_directory_iterator(source_root)) {
-                    if (entry.path().extension() != vulsource::ModuleExtension || !entry.is_regular_file() ||
-                        entry.path() == entry_source || entry.path() == package->root / "interface.vul") continue;
-                    if (entry.path().stem() == package->module) continue;
-                    const auto [previous, inserted] = modules.sources.emplace(entry.path().stem().string(), entry.path());
+                modules.sources.emplace(package->module, package->root / impl.source);
+                for (const auto &file : impl.private_modules) {
+                    const auto [previous, inserted] = modules.sources.emplace(file.stem().string(), package->root / file);
                     if (!inserted)
                         throw VulException("Duplicate component simulation module: " + previous->second.string() +
-                            " and " + entry.path().string());
+                            " and " + file.string());
                 }
             }
             const auto source = modules.sources.find(mod_name);
@@ -535,10 +567,10 @@ VulStaticProject parseVcppStaticProjectImpl(
                 throw VulException("Component simulation module not found in package: " + mod_name);
             auto parsed = modules.parsed.find(mod_name);
             if (parsed == modules.parsed.end()) {
-                const auto interface_path = instance_ptr->component ? (package->root / "interface.vul").string() : "";
+                const auto interface_path = mod_name == package->module ? (package->root / "interface.vul").string() : "";
                 parsed = modules.parsed.emplace(mod_name,
                     parseTempModule(mod_name, source->second.string(), &project.global_names,
-                        false, false, interface_path, package.get())).first;
+                        false, false, interface_path, selection.get())).first;
             }
             temp_mod_ptr = &parsed->second;
         } else if (!temp_mod_ptr) {
@@ -562,11 +594,14 @@ VulStaticProject parseVcppStaticProjectImpl(
             if (!instance_ptr->local_parameters.contains(name))
                 throw VulException("Unknown child PARAMETER: " + name);
         }
-        if (instance_ptr->simulation_package) {
-            for (const auto &rom : instance_ptr->roms)
-                instance_ptr->simulation_package->simulationResourcePath(rom.init_path);
+        if (simulation && instance_ptr->component) {
+            const auto &model = *instance_ptr->component;
+            for (auto &rom : instance_ptr->roms) {
+                if (!model.implementation.auto_discover)
+                    rom.init_path = model.resolveSimulationFile(instance_ptr->filepath, rom.init_path).generic_string();
+                model.package->simulationResourcePath(rom.init_path);
+            }
         }
-        detectRequestCallInLogicBlocks(*instance_ptr);
 
         instance_ptr->instance_id = instance_count++;
 
@@ -585,13 +620,15 @@ VulStaticProject parseVcppStaticProjectImpl(
                 child->instance_path = instance_ptr->instance_path;
                 child->instance_path.push_back(concreteInstanceName(child_name, coords));
                 child->instance_decl_name = child_name;
+                child->clock_div = decl.clock_div;
+                child->clock_phase = decl.clock_phase;
+                child->clock_domain = decl.clock_domain;
                 child->instance_array_indices = coords;
                 child->module_name = decl.module_name;
                 child->parent = instance_ptr;
                 auto overrides = decl.parameter_overrides;
                 for (const auto &[axis, name] : decl.coordinate_bindings) {
                     overrides[name] = coords.at(axis);
-                    child->parameter_coordinate_indices[name] = instance_ptr->coordinateContext().size() + axis;
                 }
                 instance_ptr->children.push_back(child);
                 todo_queue.push_back({child, overrides});
@@ -599,28 +636,28 @@ VulStaticProject parseVcppStaticProjectImpl(
             expand(0);
         }
     }
+    for (const auto &[name, implementations] : used)
+        project.used_components.emplace(name, project.components.at(name)->selectedFiles(implementations));
     project.top_module_instance = top_instance;
 
     materializeConcreteConnections(project.top_module_instance);
+    bindAsyncQueues(*project.top_module_instance);
+    planClocks(*project.top_module_instance);
     validateStaticProject(project);
 
     printf("Successfully parsed project. Summary:\n");
-    size_t component_count = project.used_components.size();
-    if (component_backend == VulComponentBackend::Simulation) {
-        component_count = 0;
-        for (const auto &[name, modules] : component_modules) component_count += modules.parsed.size();
-    }
+    size_t component_count = 0;
+    for (const auto &[impl, modules] : component_modules) component_count += simulation ? modules.parsed.size() : 1;
     printf("Parse %zu modules:\n", module_file_path_cache.size() + component_count);
     for (const auto& [mod_name, mod_path] : module_file_path_cache) {
         printf("  [%s]: %s\n", mod_name.c_str(), mod_path.string().c_str());
     }
-    for (const auto &[name, package] : project.used_components)
-        printf("  [%s]: component %s\n", name.c_str(), package->origin.string().c_str());
-    if (component_backend == VulComponentBackend::Simulation) {
-        for (const auto &[name, modules] : component_modules) {
-            for (const auto &[module, parsed] : modules.parsed)
-                if (module != name) printf("  [%s::%s]: %s\n", name.c_str(), module.c_str(), parsed.filepath.c_str());
-        }
+    for (const auto &[impl, modules] : component_modules) {
+        const auto &package = modules.selection->package;
+        printf("  [%s]: component %s (%s)\n", package->module.c_str(), package->origin.string().c_str(), impl->source.string().c_str());
+        for (const auto &[module, parsed] : modules.parsed)
+            if (module != package->module)
+                printf("  [%s::%s]: %s\n", package->module.c_str(), module.c_str(), parsed.filepath.c_str());
     }
     printf("Instance hierarchy:\n");
     vector<pair<shared_ptr<VulStaticModuleInstance>, size_t>> dfs_stack;
@@ -678,15 +715,9 @@ VulStaticProject parseVcppStaticProjectImpl(
     for (const auto &serv_entry: project.top_module_instance->services) {
         // CR-S services already have a hardware caller inside the top module.
         // Do not invent a second TestMain caller for these internal transactions.
-        const auto &connections = project.top_module_instance->req_connections;
-        if (std::any_of(connections.begin(), connections.end(), [&](const auto &conn) {
-                return !conn.req_instance.empty() && conn.serv_instance.empty() && conn.serv_name == serv_entry.first;
-            })) continue;
+        if (project.top_module_instance->child_driven_ports.contains(serv_entry.first)) continue;
         fake_main->requests[serv_entry.first] = serv_entry.second;
-        LogicBlockCall call;
-        call.instance = "";
-        call.port = serv_entry.first;
-        fake_main->tick_blocks[0].call_requests.push_back(call);
+        fake_main->tick_blocks[0].external_requests.push_back(serv_entry.first);
         VulReqServConnection conn;
         conn.req_instance = "main";
         conn.req_name = serv_entry.first;
@@ -710,8 +741,15 @@ VulStaticProject parseVcppStaticProjectImpl(
     fake_main->parent = sim_top;
     project.top_module_instance->parent = sim_top;
 
-    materializeConcreteConnections(sim_top);
-    setupUpdateSequence(sim_top);
+    // The project subtree was expanded before validation. Only the harness is new.
+    materializeLocalConnections(*sim_top);
+    auto &callbacks = project.test_harness.callback_order;
+    for (const auto &name : project.test_harness.service_order) {
+        auto it = fake_main->services.find(name);
+        if (it == fake_main->services.end()) continue; // Diagnosed during harness binding.
+        for (uint32_t idx = 0; idx < it->second.array_size; ++idx) callbacks.push_back({{name, idx}});
+    }
+    setupUpdateSequence(sim_top, callbacks);
 
     printf("Setup complete.\n");
 

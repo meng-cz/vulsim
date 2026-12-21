@@ -1,0 +1,31 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(push, ARG(uint32_t) id, ARG(uint32_t) quantity, ARG(bool) valid);
+    REQUEST(price, handshake=true, ARG(uint32_t) sku, RESP(uint32_t) unit_price);
+    REQUEST(post, ARG(uint32_t) id, ARG(uint32_t) amount, RESP(uint32_t) receipt);
+    QUERY(done, bool);
+    QUERY(result, uint32_t);
+}
+
+PIPELINE(checkout, latency=TOTAL_LATENCY,
+    IREG(item, uint32_t), IREG(count, uint32_t), IVALID(issue),
+    REQUEST(price, stage=PRICE_STAGE), REQUEST(post, stage=POST_STAGE),
+    OREG(ticket, uint32_t), OVALID(complete)) {
+    uint32_t cost = 0;
+    uint32_t number = 0;
+    if (count != 0 && price(item + 100U, cost)) {
+        uint32_t total = count * cost;
+        post(item, total, number);
+    }
+    ticket = number + item;
+}
+
+SERVICE(push, ARG(uint32_t) id, ARG(uint32_t) quantity, ARG(bool) valid) {
+    item.setnext(id);
+    count.setnext(quantity);
+    issue.setnext(valid);
+}
+QUERY(done, bool) { return complete; }
+QUERY(result, uint32_t) { return ticket; }

@@ -38,7 +38,8 @@ const std::map<string, Spec> specs = {
     {"STRUCT", {{"name"}, 1, {"name"}}},
     {"ENUM", {{"name"}, 1, {"name"}}},
     {"ALIAS", {{"name", "type", "dims"}, 2, {"name", "type"}}},
-    {"PIPELINE_ATTR", {{"name", "latency"}, 2, {"name", "latency"}}},
+    {"PIPELINE_ATTR", {{"name", "latency", "decomp"}, 2, {"name"}}},
+    {"PIPELINE_REQUEST", {{"name", "stage"}, 2, {"name", "stage"}}},
     {"IREG", {{"name", "type", "ports"}, 2, {"name", "type"}}},
     {"OREG", {{"name", "type"}, 2, {"name", "type"}}},
     {"IVALID", {{"name", "ports"}, 1, {"name"}}},
@@ -47,12 +48,27 @@ const std::map<string, Spec> specs = {
     {"WIRE", {{"name", "type"}, 2, {"name", "type"}}},
     {"REQUEST", {{"name", "handshake", "dims"}, 1, {"name"}, true}},
     {"SERVICE", {{"name", "handshake", "dims", "priority", "ready"}, 1, {"name"}, true}},
-    {"QUERY", {{"name", "type"}, 2, {"name", "type"}}},
-    {"CHILD_INSTANCE", {{"module", "name", "dims"}, 2, {"module", "name"}, false, true}},
+    {"QUERY", {{"name", "type", "debug"}, 3, {"name", "type"}}},
+    {"ASYNCENQ", {{"name", "type", "width"}, 1, {"name"}}},
+    {"ASYNCDEQ", {{"name", "type", "width"}, 1, {"name"}}},
+    {"ASYNCQUEUE", {{"name", "type", "depth", "enq_width", "deq_width", "enq", "deq", "enq_alias", "deq_alias"}, 3, {"name", "type", "depth"}}},
+    {"CHILD_INSTANCE", {{"module", "name", "dims", "clock_div", "clock_domain", "clock_phase"}, 2, {"module", "name"}, false, true}},
     {"USE_CHILD_SERVICE", {{"instance", "service", "alias", "dims"}, 3, {"instance", "service", "alias"}, true}},
     {"USE_CHILD_QUERY", {{"instance", "query", "alias", "type", "dims"}, 4, {"instance", "query", "alias", "type"}}},
     {"BRAM", {{"name", "type", "size", "read_ports", "write_ports", "mode"}, 3, {"name", "type", "size"}}},
     {"ROM", {{"name", "data_width", "size", "read_ports", "init"}, 3, {"name", "data_width", "size", "init"}}},
+    {"PRIORITYQUEUE", {{"name", "key", "depth", "read_ports", "write_ports", "priority_bits",
+                       "order", "mode", "hash"}, 3, {"name", "key", "depth"}}},
+    {"PRIORITYMAP", {{"name", "key", "value", "depth", "read_ports", "write_ports", "priority_bits",
+                     "order", "mode", "hash"}, 4, {"name", "key", "value", "depth"}}},
+    {"IDPOOL", {{"name", "size", "alloc_ports", "free_ports", "policy", "mode"}, 2, {"name", "size"}}},
+    {"LINKEDLIST", {{"name", "type", "depth", "read_ports", "write_ports", "mode",
+                     "head_read_ports", "head_write_ports", "tail_read_ports", "tail_write_ports",
+                     "head_mode", "tail_mode", "end_priority"}, 3, {"name", "type", "depth"}}},
+    {"SET", {{"name", "key", "ways", "sets", "policy", "hash", "read_ports", "write_ports"}, 2, {"name", "key"}}},
+    {"MAP", {{"name", "key", "value", "ways", "sets", "policy", "hash", "read_ports", "write_ports"}, 3, {"name", "key", "value"}}},
+    {"SYNCSET", {{"name", "key", "ways", "sets", "policy", "hash", "mode", "read_ports", "write_ports"}, 2, {"name", "key"}}},
+    {"SYNCMAP", {{"name", "key", "value", "ways", "sets", "policy", "hash", "mode", "read_ports", "write_ports"}, 3, {"name", "key", "value"}}},
     {"QUEUE", {{"name", "type", "depth", "enq_width", "deq_width"}, 3, {"name", "type", "depth"}}},
     {"CONNECT_CR_CS", {{"srcchild", "srcreq", "dstchild", "dstserv"}, 4, {"srcchild", "srcreq", "dstchild", "dstserv"}}},
     {"CONNECT_CR_S", {{"srcchild", "srcreq", "dstserv"}, 3, {"srcchild", "srcreq", "dstserv"}}},
@@ -96,13 +112,33 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
             auto a = trim(entry.args[count]);
             const auto open = a.find('(');
             const string kind = trim(a.substr(0, open));
-            if (kind == "IREG" || kind == "OREG" || kind == "IVALID" || kind == "OVALID") break;
+            if (kind == "IREG" || kind == "OREG" || kind == "IVALID" || kind == "OVALID" || kind == "REQUEST") break;
             ++count;
         }
         // Normalize fixed attributes independently of the nested declaration tail.
         attributes.args.resize(count);
         attributes.name = "PIPELINE_ATTR";
         auto normalized = normalizeDeclaration(attributes, location);
+        // Keep the latency slot distinct when a request-only pipeline
+        // supplies decomp but infers latency from its last REQUEST.
+        string decomp = "0";
+        if (normalized.args.back().starts_with("decomp=")) {
+            decomp = normalized.args.back().substr(7);
+            normalized.args.pop_back();
+        }
+        if (normalized.args.size() == 1) {
+            bool request = false, output = false;
+            for (size_t i = count; i < entry.args.size(); ++i) {
+                const auto kind = trim(entry.args[i].substr(0, entry.args[i].find('(')));
+                request |= kind == "REQUEST";
+                output |= kind == "OREG" || kind == "OVALID";
+            }
+            if (!request || output)
+                throw VulException("PIPELINE requires parameter 'latency' at " + (location.empty() ?
+                    "line " + std::to_string(entry.pos.line + 1) : location));
+            normalized.args.emplace_back(); // Infer from the last request after parameter specialization.
+        }
+        normalized.args.push_back(decomp);
         normalized.name = "PIPELINE";
         normalized.arg_pos.assign(normalized.args.size(), entry.pos);
         for (size_t i = count; i < entry.args.size(); ++i) {
@@ -137,6 +173,15 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
             continue;
         }
         if (business) fail("attributes must precede ARG/RESP parameters");
+        // At the hash slot, keep KeyHash positional so mode and port counts
+        // can follow it. Elsewhere it is shorthand for the named hash attribute.
+        if (arg.starts_with("KeyHash(") &&
+            std::find(spec.keys.begin(), spec.keys.end(), "hash") != spec.keys.end() &&
+            (named || positional >= spec.keys.size() || spec.keys[positional] != "hash")) {
+            if (!values.emplace("hash", arg).second) fail("duplicate KeyHash");
+            named = true;
+            continue;
+        }
         auto attr = parseKeyValueArg(arg);
         string key, value;
         if (attr) {

@@ -21,6 +21,57 @@
 
 namespace apiinline {
 
+namespace {
+
+InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const VulStaticBundleLib &lib, InlineCode code) {
+    if (module.maps.empty() && module.linked_lists.empty() &&
+        module.priority_queues.empty() && module.id_pools.empty() && module.async_ports.empty()) return code;
+    const string source = joinLines(code.lines);
+    const auto start = findLogicSubmoduleFunctionStart(source);
+    if (start == string::npos) return code;
+    const auto tokens = tokenizeWithLibclang(source);
+    vector<Replacement> edits;
+    auto rewrite = [&](const string &name, const string &prefix) {
+        for (size_t i = 0; i + 3 < tokens.size(); ++i) {
+            if (tokens[i].start < start || tokens[i].spelling != name ||
+                tokens[i+1].spelling != ".") continue;
+            if (i && (tokens[i-1].spelling == "." || tokens[i-1].spelling == "->")) continue;
+            size_t method = i + 2;
+            if (tokens[method].spelling == "template") ++method;
+            if (method + 1 >= tokens.size() ||
+                (tokens[method+1].spelling != "(" && tokens[method+1].spelling != "<")) continue;
+            // Preserve the arguments, including any nested resource calls.
+            edits.push_back({tokens[i].start, tokens[method].end,
+                             prefix + tokens[method].spelling});
+        }
+    };
+    for (const auto &[name, port] : module.async_ports)
+        if (!port.forwarded) rewrite(name, "__vul_async_" + name + "_");
+    for (const auto &q : module.priority_queues) {
+        const string prefix = "__vul_pq_" + q.name + "_";
+        edits.push_back({uint32_t(start), uint32_t(start), priorityQueueHelpers(q, lib, prefix), module.declaration(q.name)});
+        rewrite(q.name, prefix);
+    }
+    for (const auto &pool : module.id_pools) {
+        const string prefix = "__vul_pool_" + pool.name + "_";
+        edits.push_back({uint32_t(start), uint32_t(start), idPoolHelpers(pool, prefix), module.declaration(pool.name)});
+        rewrite(pool.name, prefix);
+    }
+    for (const auto &m : module.maps) {
+        const string prefix = "__vul_map_" + m.name + "_";
+        edits.push_back({uint32_t(start), uint32_t(start), mapHelpers(m, lib, prefix), module.declaration(m.name)});
+        rewrite(m.name, prefix);
+    }
+    for (const auto &l : module.linked_lists) {
+        const string prefix = "__vul_list_" + l.name + "_";
+        edits.push_back({uint32_t(start), uint32_t(start), linkedListHelpers(l, lib, prefix), module.declaration(l.name)});
+        rewrite(l.name, prefix);
+    }
+    return applyReplacementsWithDebug(code.lines, code.debug, std::move(edits));
+}
+
+} // namespace
+
 vector<string> inlineAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,
@@ -36,6 +87,7 @@ InlineCode inlineAPIs(
     const VulDebugLocs &logic_hls_debug
 ) {
     InlineCode codes = inlineRegisterAPIs(module, bundlelib, logic_hls_codes, logic_hls_debug);
+    codes = inlineCollectionAPIs(module, bundlelib, std::move(codes));
     codes = inlineQueueAPIs(module, bundlelib, codes.lines, codes.debug);
     codes = inlineMemoryAPIs(module, bundlelib, codes.lines, codes.debug);
     codes = inlineRequestAPIs(module, bundlelib, codes.lines, codes.debug);

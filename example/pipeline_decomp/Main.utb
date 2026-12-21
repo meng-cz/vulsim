@@ -1,0 +1,50 @@
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(push, ARG(Int<97>) a, ARG(Int<73>) b, ARG(Int<170>) c, ARG(bool) v);
+QUERY(result, Int<170>);
+QUERY(valid, bool);
+
+SIMULATION() {
+    std::mt19937_64 rng(97);
+    const char *level = std::getenv("VUL_REGRESSION_LEVEL");
+    const int count = level && std::string(level) == "full" ? 10000 : 128;
+    for (int pass = 0; pass < 2; ++pass) {
+        sim_reset();
+        if (valid() || result() != ~Int<170>(4)) std::exit(1); // -1 * 7 + 2
+        Int<170> expected[LATENCY]{};
+        bool occupied[LATENCY]{};
+        // Reset the first stream with work still in flight. Drain the second.
+        for (int i = 0; i < count + (pass ? LATENCY : 0); ++i) {
+            Int<97> a = Cat(Int<33>(rng()), Int<64>(rng()));
+            Int<73> b = Cat(Int<9>(rng()), Int<64>(rng()));
+            Int<170> c = Cat(Int<42>(rng()), Int<64>(rng()), Int<64>(rng()));
+            if (i == 0) { a = ~Int<97>(0); b = ~Int<73>(0); c = 0; }
+            if (i == 1) { a = Int<97>(1) << 96u; b = 1; c = 0; }
+            if (i == 2) { a = 1; b = 1; c = ~Int<170>(0); }
+            bool send = i < count && (i < 8 || i >= count-4 || (rng() & 3));
+            push(a, b, c, send);
+            sim_nextcycle();
+            int slot = i % LATENCY;
+            if (valid() != occupied[slot] || (valid() && result() != expected[slot])) {
+                std::printf("MAC mismatch pass=%d cycle=%d\n", pass, i);
+                std::exit(2);
+            }
+            // Independent shift/add reference. The sign bit has negative weight.
+            Int<170> term = b;
+            expected[slot] = c;
+            for (unsigned j = 0; j < 97; ++j) {
+                if (a.pick(j)) expected[slot] = j == 96 ? expected[slot] - term : expected[slot] + term;
+                term = term << 1u;
+            }
+            occupied[slot] = send;
+        }
+    }
+    std::printf("PASS mixed MAC latency=%d\n", int(LATENCY));
+}

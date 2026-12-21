@@ -98,12 +98,30 @@ inline constexpr int64_t clog2(int64_t value) {
 #define VUL_IDE_SERVICE_1(name, handshake, ...) VUL_IDE_SERVICE_0(name, __VA_ARGS__)
 #define SERVICE(name, ...) \
     VUL_IDE_CAT(VUL_IDE_SERVICE_, VUL_IDE_IS_HS(VUL_IDE_FIRST(__VA_ARGS__)))(name __VA_OPT__(,) __VA_ARGS__)
-#define QUERY(name, type) type name()
+#define QUERY(name, type, ...) type name()
 #define TICK_IMPL() void tick()
 
 // Child aliases are supplied with their declared business signature for editor
 // completion. Their actual handshake/type compatibility is checked by vul.
-#define CHILD_INSTANCE(module, name) void* name = nullptr;
+// The generator infers endpoint types from the binding, including across
+// forwarding layers. Give the editor the methods even for an inferred type.
+struct VulIDEAsyncEnq {
+    uint8_t ready() const;
+    template<class T, class Count = uint8_t> void enq(const T &, Count = 1);
+};
+struct VulIDEAsyncDeq {
+    uint8_t valid() const;
+    struct Value {
+        template<class T> operator T() const;
+        Value operator[](size_t) const;
+    };
+    Value deq();
+};
+#define ASYNCQUEUE(...)
+#define ASYNCENQ(name, ...) VulIDEAsyncEnq name
+#define ASYNCDEQ(name, ...) VulIDEAsyncDeq name
+#define CONNECT_ASYNCQUEUE(...)
+#define CHILD_INSTANCE(module, name, ...) void* name = nullptr;
 #define USE_CHILD_SERVICE(instance, service, alias, ...) template<uint32_t... IDX> bool alias(__VA_ARGS__);
 #define USE_CHILD_QUERY(instance, query, alias, type) type alias();
 #define CONNECT_CR_CS(srcchild, srcreq, dstchild, dstserv)
@@ -121,6 +139,72 @@ inline constexpr int64_t clog2(int64_t value) {
 #define BRAM(...) \
     VUL_IDE_BRAM_SELECT(__VA_ARGS__, VUL_IDE_BRAM_6, VUL_IDE_BRAM_5, VUL_IDE_BRAM_4, VUL_IDE_BRAM_3)(__VA_ARGS__)
 #define ROM(name, data_width, size, read_ports, init) VulROM<data_width, size, read_ports> name(init);
+template<class K, class V, bool HasValue>
+struct VulIDEPriorityQueue {
+    uint32_t size() const;
+    bool empty() const;
+    bool full() const;
+    void clrnext();
+    template<unsigned P = 0> void peeknext();
+    template<unsigned P = 0> void popnext();
+    template<unsigned P = 0> bool valid() const;
+    template<unsigned P = 0> K key() const;
+    template<unsigned P = 0> V value() const requires HasValue;
+    template<unsigned P = 0> void pushnext(const K &) requires (!HasValue);
+    template<unsigned P = 0> void pushnext(const K &, const V &) requires HasValue;
+    template<unsigned P = 0> bool accepted() const;
+};
+#define PRIORITYQUEUE(name, key, depth, ...) VulIDEPriorityQueue<key, bool, false> name;
+#define PRIORITYMAP(name, key, value, depth, ...) VulIDEPriorityQueue<key, value, true> name;
+
+struct VulIDEIDPool {
+    uint32_t available() const;
+    void clrnext();
+    template<unsigned P = 0> void allocnext();
+    template<unsigned P = 0> bool allocated() const;
+    template<unsigned P = 0> uint32_t id() const;
+    template<unsigned P = 0> void freenext(uint32_t);
+    template<unsigned P = 0> bool freed() const;
+};
+#define IDPOOL(name, size, ...) VulIDEIDPool name;
+
+template<class T>
+struct VulIDELinkedList {
+    uint32_t size() const;
+    bool empty() const;
+    bool full() const;
+    void clrnext();
+    template<unsigned P = 0> void peek_head_next();
+    template<unsigned P = 0> void pop_head_next();
+    template<unsigned P = 0> bool head_valid() const;
+    template<unsigned P = 0> T head_value() const;
+    template<unsigned P = 0> void push_head_next(const T &);
+    template<unsigned P = 0> bool head_accepted() const;
+    template<unsigned P = 0> void peek_tail_next();
+    template<unsigned P = 0> void pop_tail_next();
+    template<unsigned P = 0> bool tail_valid() const;
+    template<unsigned P = 0> T tail_value() const;
+    template<unsigned P = 0> void push_tail_next(const T &);
+    template<unsigned P = 0> bool tail_accepted() const;
+};
+#define LINKEDLIST(name, type, depth, ...) VulIDELinkedList<type> name;
+
+template<class K, class V, bool Sync, bool HasValue>
+struct VulIDEMap {
+    template<unsigned P = 0> bool read(const K &) requires (!Sync);
+    template<unsigned P = 0> void readnext(const K &) requires Sync;
+    template<unsigned P = 0> bool hit() const requires Sync;
+    template<unsigned P = 0> V value() const requires HasValue;
+    template<unsigned P = 0> void writenext(const K &) requires (!HasValue);
+    template<unsigned P = 0> void writenext(const K &, const V &) requires HasValue;
+    template<unsigned P = 0> void erasenext(const K &);
+    template<unsigned P = 0> void clrnext();
+};
+#define SET(name, key, ...) VulIDEMap<key, bool, false, false> name;
+#define MAP(name, key, value, ...) VulIDEMap<key, value, false, true> name;
+#define SYNCSET(name, key, ...) VulIDEMap<key, bool, true, false> name;
+#define SYNCMAP(name, key, value, ...) VulIDEMap<key, value, true, true> name;
+
 #define VUL_IDE_QUEUE_SELECT(_1, _2, _3, _4, _5, macro, ...) macro
 #define VUL_IDE_QUEUE_3(name, type, depth) VulQueue<type, depth> name;
 #define VUL_IDE_QUEUE_4(name, type, depth, enq_width) VUL_IDE_QUEUE_5(name, type, depth, enq_width, 1)

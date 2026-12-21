@@ -56,9 +56,12 @@ bool isValidIdentifier(const string &s);
  */
 string identifierReplace(const string &s, const string &old_name, const string &new_name);
 
+// Native C++ integer spelling, or zero for a non-native type.
+uint32_t nativeIntegerWidth(const string &type);
+
 /**
  * @brief Check if the given type is a valid VulSim Basic Data Type.
- * List of valid basic types:
+ * Native integer types and the following fixed-width names:
  * uint8, uint16, uint32, uint64, uint128, int8, int16, int32, int64, int128, bool
  * @param type The type string to check.
  * @return true if the type is a valid basic type, false otherwise.

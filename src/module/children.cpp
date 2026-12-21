@@ -26,6 +26,19 @@ void staticalizeChildren(InstantiationContext &ctx) {
         VulStaticInstanceDecl static_inst;
         static_inst.name = inst.name;
         static_inst.module_name = inst.module_name;
+        static_inst.clock_domain = inst.clock_domain;
+        if (!inst.clock_div.empty()) {
+            auto div = calculateConstexprValue(inst.clock_div, local_config_lib);
+            if (div < 1 || div > UINT32_MAX)
+                throw VulException("clock_div must be a positive 32-bit integer");
+            static_inst.clock_div = static_cast<uint32_t>(div);
+        }
+        if (!inst.clock_phase.empty()) {
+            const auto phase = calculateConstexprValue(inst.clock_phase, local_config_lib);
+            if (phase < 0 || phase >= static_inst.clock_div)
+                throw VulException("clock_phase must satisfy 0 <= clock_phase < clock_div");
+            static_inst.clock_phase = static_cast<uint32_t>(phase);
+        }
         for (const auto &dim_expr : inst.array_dims) {
             ConfigRealValue dim_value = calculateConstexprValue(dim_expr, local_config_lib);
             if (dim_value <= 0) {

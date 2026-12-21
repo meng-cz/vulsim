@@ -20,6 +20,12 @@
 
 namespace apiinline {
 
+string keyHashHelper(const VulStaticKeyed &table, const string &fn);
+string mapHelpers(const VulStaticMap &m, const VulStaticBundleLib &lib, const string &fn);
+string priorityQueueHelpers(const VulStaticPriorityQueue &q, const VulStaticBundleLib &lib, const string &fn);
+string idPoolHelpers(const VulStaticIDPool &pool, const string &fn);
+string linkedListHelpers(const VulStaticLinkedList &list, const VulStaticBundleLib &lib, const string &fn);
+
 vector<string> inlineAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,

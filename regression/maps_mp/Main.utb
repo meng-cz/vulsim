@@ -1,0 +1,95 @@
+#include <cstdio>
+#include <cstdlib>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Ports.vul");
+PROJECT(".");
+REQUEST(step, ARG(uint8_t) a, ARG(uint8_t) b, ARG(uint8_t) c,
+        ARG(uint8_t) op0, ARG(uint8_t) k0, ARG(uint8_t) v0,
+        ARG(uint8_t) op1, ARG(uint8_t) k1, ARG(uint8_t) v1,
+        RESP(uint32_t) out0, RESP(uint32_t) out1, RESP(uint32_t) out2);
+
+SIMULATION() {
+    // Timestamp model indexed by full key. Zero timestamp means absent.
+    struct Item { unsigned data, stamp, next_stamp; };
+    Item table[24] = {};
+    uint32_t delayed[3] = {};
+    uint32_t seed = 123;
+    auto random = [&]() { seed = seed * 1664525U + 1013904223U; return seed >> 8; };
+    // Pin down both orders of clear/write and erase/write, independently of the seed.
+    const unsigned conflicts[][2] = {{1, 1}, {2, 1}, {1, 2}, {3, 1}, {1, 3}};
+    for (unsigned cycle = 0; cycle <= 30000; ++cycle) {
+        if (cycle == 15000) {
+            sim_reset();
+            for (auto &item : table) item = {};
+            for (auto &result : delayed) result = 0;
+        }
+        unsigned keys[2], data[2], ops[2], reads[3];
+        for (unsigned p = 0; p < 2; ++p) {
+            keys[p] = random() % 24;
+            data[p] = random() % 256;
+            unsigned action = random() % 100;
+            ops[p] = action < 65 ? 1 : action < 85 ? 2 : action == 99 ? 3 : 0;
+        }
+        if (cycle % 4 == 0) keys[1] = keys[0];
+        reads[0] = cycle % 2 ? random() % 24 : keys[0];
+        reads[1] = cycle % 3 ? keys[1] : random() % 24;
+        reads[2] = random() % 24;
+        for (auto &r : reads) if (random() % 8 == 0) r = 255;
+
+        if (cycle < sizeof(conflicts) / sizeof(conflicts[0])) {
+            keys[0] = keys[1] = reads[0] = reads[1] = reads[2] = 5;
+            ops[0] = conflicts[cycle][0];
+            ops[1] = conflicts[cycle][1];
+            data[0] = 7;
+            data[1] = 0;
+        }
+        if (cycle == 30000) {
+            for (auto &r : reads) r = 255;
+            ops[0] = ops[1] = 0;
+        }
+        uint32_t out[3] = {};
+        step(reads[0], reads[1], reads[2], ops[0], keys[0], data[0],
+             ops[1], keys[1], data[1], out[0], out[1], out[2]);
+        unsigned time = cycle * 5 + 1;
+        for (unsigned p = 0; p < 3; ++p) {
+            unsigned k = reads[p];
+            bool hit = k != 255 && table[k].stamp;
+            unsigned expected = delayed[p] | (hit ? 3U | (table[k].data << 8) : 0U);
+            if (out[p] != expected) {
+                std::printf("cycle %u port %u got %x expected %x\n", cycle, p, out[p], expected);
+                std::exit(1);
+            }
+            delayed[p] = hit ? 4 : 0;
+            if (hit) table[k].next_stamp = time + p;
+        }
+        for (unsigned p = 0; p < 2; ++p) {
+            unsigned k = keys[p];
+            if (ops[p] == 3) {
+                for (auto &item : table) item = {};
+            } else if (ops[p] == 2) {
+                table[k] = {};
+            } else if (ops[p] == 1) {
+                if (!table[k].stamp) {
+                    unsigned count = 0, oldest = 24;
+                    for (unsigned i = k % 3; i < 24; i += 3) {
+                        if (!table[i].stamp) continue;
+                        ++count;
+                        if (oldest == 24 || table[i].stamp < table[oldest].stamp) oldest = i;
+                    }
+                    if (count == 3) table[oldest] = {};
+                }
+                table[k] = {data[p], time + 3 + p, time + 3 + p};
+            }
+        }
+        for (auto &item : table) item.stamp = item.next_stamp;
+        for (unsigned p = 0; p < 3; ++p) {
+            unsigned k = reads[p];
+            if (k != 255 && table[k].stamp) delayed[p] |= 8U | (table[k].data << 16);
+        }
+        sim_nextcycle();
+    }
+    std::printf("multiport maps passed 30000 cycles plus drain\n");
+}

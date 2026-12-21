@@ -134,7 +134,10 @@ vector<string> genVerilatorTestMainCpp(
     }
     const auto &top_module = *project.top_module_instance;
     const auto &test = project.test_harness;
+    const auto &clocks = *top_module.clock_plan;
+    const bool multi = clocks.sources.size() > 1;
     validateTestMainBindings(test, top_module, project.global_configlib);
+    const bool staged = top_module.maxRequestPipelineLatency() > 0;
 
     VulStaticBundleLib bundlelib = project.global_bundlelib;
     for (const auto &local_bundle : top_module.local_bundles) {
@@ -258,6 +261,8 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("  VulTestMain() {\n");
     out.push_back("    top = new " + top_class_name + ";\n");
     out.push_back("    top->clk = 0;\n");
+    for (const auto &[name,id] : clocks.sources)
+        if (id) out.push_back("    top->clk_" + name + " = 0;\n");
     out.push_back("    top->rstn = 0;\n");
     for (const auto &[name, top_serv] : top_module.services) {
         if (test.requests.find(name) != test.requests.end()) {
@@ -272,7 +277,8 @@ vector<string> genVerilatorTestMainCpp(
     }
     out.push_back("    for (int i = 0; i < 4; ++i) sim_commit_raw();\n");
     out.push_back("    top->rstn = 1;\n");
-    out.push_back("    eval_and_process_services();\n");
+    // Settle outputs without consuming first-cycle pipeline requests during reset.
+    out.push_back(staged ? "    top->eval();\n" : "    eval_and_process_services();\n");
     out.push_back("  }\n");
     out.push_back("\n");
     out.push_back("  ~VulTestMain() {\n");
@@ -374,6 +380,7 @@ vector<string> genVerilatorTestMainCpp(
     }
 
     out.push_back("  void sim_reset() {\n");
+    if (multi) out.push_back("    __vul_edges = ~0ULL;\n");
     out.push_back("    top->rstn = 0;\n");
     for (const auto &[name, top_serv] : top_module.services) {
         if (test.requests.find(name) == test.requests.end()) continue;
@@ -393,22 +400,35 @@ vector<string> genVerilatorTestMainCpp(
     }
     out.push_back("    for (int i = 0; i < 4; ++i) sim_commit_raw();\n");
     out.push_back("    top->rstn = 1;\n");
-    out.push_back("    eval_and_process_services();\n");
+    // Settle outputs without consuming first-cycle pipeline requests during reset.
+    out.push_back(staged ? "    top->eval();\n" : "    eval_and_process_services();\n");
     out.push_back("  }\n");
     out.push_back("\n");
 
-    out.push_back("  void sim_execute() {\n");
-    out.push_back("    eval_and_process_services();\n");
+    if (multi) {
+        for (const auto &line : clocks.testConstants()) out.push_back(line);
+        out.push_back("  uint64_t __vul_edges = ~0ULL;\n");
+    }
+    auto drive = [&](bool rising, bool reset) {
+        for (const auto &[name,id] : clocks.sources) {
+            const string pin = id ? "clk_" + name : "clk";
+            const string value = !rising ? "0" : reset || !multi ? "1" : "(__vul_edges & CLK_" + name + ") != 0";
+            out.push_back("    top->" + pin + " = " + value + ";\n");
+        }
+        out.push_back("    top->eval();\n");
+    };
+    const string args = multi ? "uint64_t edges = ~0ULL" : "";
+    out.push_back("  void sim_execute(" + args + ") {\n");
+    if (multi) out.push_back("    __vul_edges = edges;\n    if (!(edges & CLK_root)) { top->eval(); return; }\n");
+    out.push_back("    eval_and_process_services(true);\n");
     out.push_back("  }\n");
-    out.push_back("\n");
-    out.push_back("  void sim_nextcycle() {\n");
-    out.push_back("    sim_execute();\n");
+    out.push_back("  void sim_nextcycle(" + args + ") {\n");
+    out.push_back(multi ? "    sim_execute(edges);\n" : "    sim_execute();\n");
     out.push_back("    sim_commit();\n");
     out.push_back("  }\n");
-    out.push_back("\n");
     out.push_back("  void sim_commit() {\n");
-    out.push_back("    top->clk = !top->clk;\n");
-    out.push_back("    top->eval();\n");
+    drive(true,false);
+    if (multi) out.push_back("    if (__vul_edges & CLK_root) {\n");
     for (const auto &[name, top_serv] : top_module.services) {
         if (test.requests.find(name) != test.requests.end()) {
             if (top_serv.is_arrayed) {
@@ -422,8 +442,9 @@ vector<string> genVerilatorTestMainCpp(
             }
         }
     }
-    out.push_back("    top->clk = !top->clk;\n");
-    out.push_back("    top->eval();\n");
+    if (multi) out.push_back("    }\n");
+    drive(false,false);
+    if (multi) out.push_back("    if (!(__vul_edges & CLK_root)) return;\n");
     for (const auto &[name, temp_serv] : test.services) {
         const auto &top_req = top_module.requests.at(name);
         if (top_req.is_arrayed) {
@@ -435,25 +456,22 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("  }\n");
     out.push_back("\n");
     out.push_back("  void sim_commit_raw() {\n");
-    out.push_back("    top->clk = !top->clk;\n");
-    out.push_back("    top->eval();\n");
-    out.push_back("    top->clk = !top->clk;\n");
-    out.push_back("    top->eval();\n");
+    drive(true,true);
+    drive(false,true);
     out.push_back("  }\n");
     out.push_back("\n");
-    out.push_back("  void eval_and_process_services() {\n");
+    // A TestMain request must settle its own responses immediately, but
+    // pipeline callbacks belong to sim_execute(), just like coroutine wakeups.
+    out.push_back("  void eval_and_process_services(bool execute_pipelines = false) {\n");
     out.push_back("    top->eval();\n");
-    out.push_back("    process_services();\n");
-    out.push_back("  }\n");
-    out.push_back("\n");
-    out.push_back("  void process_services() {\n");
     out.push_back("    if (__processing_services) return;\n");
     out.push_back("    __processing_services = true;\n");
     out.push_back("    bool again = true;\n");
     out.push_back("    while (again) {\n");
     out.push_back("      again = false;\n");
 
-    for (const auto &name : test.service_order) {
+    for (const auto &callback : test.callback_order) {
+        const auto &[name, idx] = callback.endpoint;
         const auto &temp_serv = test.services.at(name);
         const auto &top_req = top_module.requests.at(name);
         VulStaticReqServ serv = staticalizeReqServ(temp_serv, project.global_configlib);
@@ -462,36 +480,39 @@ vector<string> genVerilatorTestMainCpp(
         for (const auto &arg : top_req.args) arg_ports.push_back(procArg(arg, bundlelib));
         for (const auto &ret : top_req.rets) ret_ports.push_back(procArg(ret, bundlelib));
         const bool is_arrayed = top_req.is_arrayed;
-        const uint32_t array_size = static_cast<uint32_t>(top_req.array_size);
-        const uint32_t emit_count = is_arrayed ? array_size : 1;
-        for (uint32_t idx = 0; idx < emit_count; ++idx) {
-            const string handled = is_arrayed ? ("__handled_" + name + "[" + std::to_string(idx) + "]") : ("__handled_" + name);
-            const string valid = verilatorIndexedTopExpr(reqservVldPort(name), is_arrayed, idx);
-            out.push_back("      {\n");
-            for (const auto &arg : arg_ports) {
-                emitVerilatorUnpack(out, arg, verilatorIndexedTopExpr(reqservArgPort(name, arg.name), is_arrayed, idx), "        ");
-            }
-            for (const auto &ret : ret_ports) {
-                out.push_back("        " + ret.type.toString() + " " + ret.name + " = {};\n");
-            }
-            const string call_names = top_req.signatureArgNameList();
-            if (serv.has_handshake) {
-                out.push_back("        bool ready = __cond_" + name + (is_arrayed ? "<" + std::to_string(idx) + ">" : "") + "(" + call_names + ");\n");
-                out.push_back("        " + verilatorIndexedTopExpr(reqservRdyPort(name), is_arrayed, idx) + " = ready;\n");
-                out.push_back("        if (" + valid + " && ready && !" + handled + ") {\n");
-            } else {
-                out.push_back("        if (" + valid + " && !" + handled + ") {\n");
-            }
-            out.push_back("          __impl_" + name + (is_arrayed ? "<" + std::to_string(idx) + ">" : "") + "(" + call_names + ");\n");
-            for (const auto &ret : ret_ports) {
-                emitVerilatorPack(out, ret, verilatorIndexedTopExpr(reqservArgPort(name, ret.name), is_arrayed, idx), ret.name, "          ");
-            }
-            out.push_back("          " + handled + " = true;\n");
-            out.push_back("          top->eval();\n");
-            out.push_back("          again = true;\n");
-            out.push_back("        }\n");
-            out.push_back("      }\n");
+        const string handled = is_arrayed ? ("__handled_" + name + "[" + std::to_string(idx) + "]") : ("__handled_" + name);
+        const string valid = verilatorIndexedTopExpr(reqservVldPort(name), is_arrayed, idx);
+        // Once the service has run, keep both ready and response stable
+        // until commit. Its side effects may have changed the next ready.
+        const string guard = callback.from_pipeline ? "execute_pipelines && " : "";
+        out.push_back("      if (" + guard + "!" + handled + ") {\n");
+        for (const auto &arg : arg_ports) {
+            emitVerilatorUnpack(out, arg, verilatorIndexedTopExpr(reqservArgPort(name, arg.name), is_arrayed, idx), "        ");
         }
+        for (const auto &ret : ret_ports) {
+            out.push_back("        " + ret.type.toString() + " " + ret.name + " = {};\n");
+        }
+        const string call_names = top_req.signatureArgNameList();
+        if (serv.has_handshake) {
+            out.push_back("        bool ready = __cond_" + name + (is_arrayed ? "<" + std::to_string(idx) + ">" : "") + "(" + call_names + ");\n");
+            out.push_back("        " + verilatorIndexedTopExpr(reqservRdyPort(name), is_arrayed, idx) + " = ready;\n");
+            if (callback.from_pipeline) {
+                out.push_back("        top->eval();\n");
+                out.push_back("        if (" + valid + " && !ready) " + handled + " = true;\n");
+            }
+            out.push_back("        if (" + valid + " && ready) {\n");
+        } else {
+            out.push_back("        if (" + valid + ") {\n");
+        }
+        out.push_back("          __impl_" + name + (is_arrayed ? "<" + std::to_string(idx) + ">" : "") + "(" + call_names + ");\n");
+        for (const auto &ret : ret_ports) {
+            emitVerilatorPack(out, ret, verilatorIndexedTopExpr(reqservArgPort(name, ret.name), is_arrayed, idx), ret.name, "          ");
+        }
+        out.push_back("          " + handled + " = true;\n");
+        out.push_back("          top->eval();\n");
+        out.push_back("          again = true;\n");
+        out.push_back("        }\n");
+        out.push_back("      }\n");
     }
     out.push_back("    }\n");
     out.push_back("    __processing_services = false;\n");

@@ -1,0 +1,14 @@
+#pragma once
+#include <defhelper.hpp>
+
+INTERFACE() {
+    ASYNCDEQ(rx);
+    ASYNCENQ(outbox, type=uint32_t);
+    QUERY(total, uint32_t);
+}
+
+CHILD_INSTANCE(Receiver, sink, clock_div=3);
+CONNECT_ASYNCQUEUE(sink.rx, rx);
+CONNECT_ASYNCQUEUE(sink.outbox, outbox);
+USE_CHILD_QUERY(sink, total, sum, uint32_t);
+QUERY(total, uint32_t) { return sum(); }

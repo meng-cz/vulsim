@@ -23,17 +23,9 @@ namespace rtlgen {
 namespace detail {
 void _procRequests(RTLGenContext &ctx) {
 
-    auto request_driven_by_child_connection = [&](const string &req_name) {
-        for (const auto &conn : ctx.module.req_connections) {
-            if (!conn.req_instance.empty() && conn.serv_instance.empty() && conn.serv_name == req_name) {
-                return true;
-            }
-        }
-        return false;
-    };
-
     for (const auto &req_entry : ctx.module.requests) {
         const string &req_name = req_entry.first;
+        EmissionScope origin(ctx, ctx.declaration(req_name));
         const VulStaticReqServ &req = req_entry.second;
 
         VulErrorContextGuard req_guard("processing request " + req_name);
@@ -53,7 +45,9 @@ void _procRequests(RTLGenContext &ctx) {
         bool has_rdy = req.has_handshake;
         const bool is_arrayed = req.is_arrayed;
         const uint32_t array_size = static_cast<uint32_t>(req.array_size);
-        const bool connected_from_child_request = request_driven_by_child_connection(req_name);
+        const bool external_driver = ctx.module.child_driven_ports.contains(req_name) ||
+            std::any_of(ctx.module.pipelines.begin(), ctx.module.pipelines.end(),
+                        [&](const auto &pipe) { return pipe.requests.contains(req_name); });
 
         auto arrayed_port_decl = [&](const string &base_name) -> string {
             if (is_arrayed) {
@@ -66,7 +60,7 @@ void _procRequests(RTLGenContext &ctx) {
         // hls function ports
         string vld_port_name = reqservVldPort(req_name);
         string rdy_port_name = reqservRdyPort(req_name);
-        if (!connected_from_child_request) {
+        if (!external_driver) {
             ctx.hls_arguments.push_back(arrayed_port_decl("bool") + " &" + vld_port_name);
             if (has_rdy) {
                 ctx.hls_arguments.push_back("const " + arrayed_port_decl("bool") + " " + rdy_port_name);
@@ -102,26 +96,26 @@ void _procRequests(RTLGenContext &ctx) {
         // generate RTL ports
         string sv_array_str = is_arrayed ? ("[" + std::to_string(array_size) + "]") : "";
         ctx.rtl_ports.push_back("output " + vld_port_name + sv_array_str);
-        if (!connected_from_child_request) {
+        if (!external_driver) {
             ctx.rtl_logicports.push_back("." + vld_port_name + "(" + vld_port_name + ")");
         }
         if (has_rdy) {
             ctx.rtl_ports.push_back("input " + rdy_port_name + sv_array_str);
-            if (!connected_from_child_request) {
+            if (!external_driver) {
                 ctx.rtl_logicports.push_back("." + rdy_port_name + "(" + rdy_port_name + ")");
             }
         }
         for (const auto &arg : arg_ports) {
             string arg_port_name = reqservArgPort(req_name, arg.name);
             ctx.rtl_ports.push_back("output [" + std::to_string(arg.width - 1) + ":0] " + arg_port_name + sv_array_str);
-            if (!connected_from_child_request) {
+            if (!external_driver) {
                 ctx.rtl_logicports.push_back("." + arg_port_name + "(" + arg_port_name + ")");
             }
         }
         for (const auto &ret : ret_ports) {
             string ret_port_name = reqservArgPort(req_name, ret.name);
             ctx.rtl_ports.push_back("input [" + std::to_string(ret.width - 1) + ":0] " + ret_port_name + sv_array_str);
-            if (!connected_from_child_request) {
+            if (!external_driver) {
                 ctx.rtl_logicports.push_back("." + ret_port_name + "(" + ret_port_name + ")");
             }
         }
@@ -142,6 +136,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         vector<ArgPort> arg_ports;
         vector<ArgPort> ret_ports;
         bool is_tick = false;
+        VulDebugLoc loc;
     };
 
     auto condFuncName = [](const string &serv_name) {
@@ -179,6 +174,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
 
     for (const auto &entry : ctx.module.services) {
         const string &serv_name = entry.first;
+        EmissionScope origin(ctx, ctx.declaration(serv_name));
         const VulStaticReqServ &serv = entry.second;
 
         VulErrorContextGuard serv_guard("processing service " + serv_name);
@@ -213,10 +209,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
 
         // A service driven by a local child's request is an internal transaction,
         // not an additional module input. Keep the logic ABI but declare local wires.
-        const bool internal = std::any_of(ctx.module.req_connections.begin(), ctx.module.req_connections.end(),
-            [&](const auto &conn) {
-                return !conn.req_instance.empty() && conn.serv_instance.empty() && conn.serv_name == serv_name;
-            });
+        const bool internal = ctx.module.child_driven_ports.contains(serv_name);
         auto emit_service_port = [&](const string &direction, const string &signal) {
             if (internal) ctx.rtl_decl.push_back("wire " + signal + ";\n");
             else ctx.rtl_ports.push_back(direction + " " + signal);
@@ -291,6 +284,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         // cache service info for tick generation
         ServiceCache cache;
         cache.name = serv_name;
+        cache.loc = ctx.declaration(serv_name);
         cache.rettype = rettype;
         cache.argtypes = argtypes;
         cache.argnames = argnames;
@@ -306,6 +300,8 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
     // ticks
     uint32_t tick_count = 0;
     for (const auto &tb : ctx.module.tick_blocks) {
+        const auto &loc = tb.declaration_loc;
+        EmissionScope origin(ctx, loc);
         string name = "tick" + std::to_string(tick_count++) + "__";
         ctx.hls_blocks.push_back("auto " + name + " = [&]() {\n");
         vulDebugAppendLines(ctx.hls_blocks, ctx.hls_blocks_debug, tb.codelines, tb.codelines_debug);
@@ -320,6 +316,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         cache.arglists = "";
         cache.has_rdy = false;
         cache.is_tick = true;
+        cache.loc = loc;
         service_cache[0].push_back(cache);
     }
     // generate cycle logic
@@ -328,6 +325,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         int32_t key = it->first;
         const std::vector<ServiceCache>& vec = it->second;
         for (const ServiceCache& cache : vec) {
+            EmissionScope origin(ctx, cache.loc);
             if (cache.has_rdy) {
                 if (cache.is_arrayed) {
                     for (uint32_t idx = 0; idx < cache.array_size; ++idx) {
@@ -426,7 +424,9 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
 void _procQueries(RTLGenContext &ctx) {
     for (const auto &entry : ctx.module.queries) {
         const string &query_name = entry.first;
+        EmissionScope origin(ctx, ctx.declaration(query_name));
         const auto &query = entry.second;
+        if (!ctx.emitsQuery(query)) continue;
 
         auto iter = ctx.module.query_logic_blocks.find(query_name);
         if (iter == ctx.module.query_logic_blocks.end()) {

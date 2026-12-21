@@ -17,6 +17,7 @@
 #include "simgen.h"
 #include "debugmap.hpp"
 #include "argparse.hpp"
+#include "config_dir.hpp"
 #include "breakpoint.hpp"
 #include "trace.hpp"
 #include "vullib.hpp"
@@ -80,6 +81,7 @@ struct SimGenArgs {
     uint64_t break_cycles = 1024;
     bool force = false;
     vulcomponent::Imports imports;
+    std::filesystem::path config_dir; // Reserved for simulation configuration.
 };
 
 int simgenStatic(const SimGenArgs &args) {
@@ -105,7 +107,7 @@ int simgenStatic(const SimGenArgs &args) {
     const std::filesystem::path proj_path(project.project_dir_path);
 
     std::filesystem::path out_path(out_dir);
-    vulcomponent::validateOutputPath(project.components, out_path);
+    args.imports.validateOutputPath(out_path);
     if (!prepareOutputDirectory(out_path, out_dir, args.force)) {
         return 1;
     }
@@ -178,22 +180,15 @@ int simgenStatic(const SimGenArgs &args) {
     }
 
     // gen module
-    std::deque<shared_ptr<VulStaticModuleInstance>> bfs_queue;
     std::map<std::string, simgen::StaticModuleCodeHpp> grouped_codes;
     std::map<std::string, std::string> grouped_impl_paths;
     std::unordered_set<std::string> copied_resources;
-    bfs_queue.push_back(project.top_module_instance);
-    while (!bfs_queue.empty()) {
-        auto mod_instance = bfs_queue.front();
-        bfs_queue.pop_front();
-        for (const auto &child : mod_instance->children) {
-            bfs_queue.push_back(child);
-        }
-
+    for (const auto &definition : groupModuleDefinitions(project.top_module_instance)) {
+        const auto &mod_instance = definition.instances.front();
         const std::string decl_path = mod_instance->simDeclPath();
-        VulErrorContextGuard _err("generating code for module instance: " + mod_instance->simClassName());
+        VulErrorContextGuard _err("generating code for module instance: " + mod_instance->simConcreteClassName());
 
-        auto codes = simgen::genStaticModuleCodeHpp(*mod_instance, trace_table[mod_instance->instance_id]);
+        auto codes = simgen::genStaticModuleCodeHpp(definition, trace_table);
         auto &group = grouped_codes[decl_path];
         group.decl.insert(group.decl.end(), codes.decl.begin(), codes.decl.end());
         group.decl_debug.insert(group.decl_debug.end(), codes.decl_debug.begin(), codes.decl_debug.end());
@@ -201,7 +196,7 @@ int simgenStatic(const SimGenArgs &args) {
         group.impl_debug.insert(group.impl_debug.end(), codes.impl_debug.begin(), codes.impl_debug.end());
         grouped_impl_paths[decl_path] = mod_instance->simImplPath();
         for (const auto &res_file : codes.resource_files) {
-            const auto &package = mod_instance->simulation_package;
+            const auto package = mod_instance->component ? mod_instance->component->package : nullptr;
             const auto output_resource = package ? package->simulationResourcePath(res_file) : std::filesystem::path(res_file);
             if (!copied_resources.insert(output_resource.generic_string()).second) continue;
             const std::filesystem::path src_file = vulresource::findShallowestProjectResource(
@@ -261,9 +256,10 @@ int simgenStatic(const SimGenArgs &args) {
     }
 
     string source_args = "main.cpp";
-    for (const auto &[name, package] : project.used_components) {
-        package->copyFiles(package->simulation_cpp, out_path);
-        for (const auto &file : package->simulation_cpp.sources)
+    for (const auto &[name, files] : project.used_components) {
+        const auto &package = project.components.at(name);
+        package->copyFiles(files, out_path);
+        for (const auto &file : files.sources)
             source_args += " " + shellSingleQuote((package->outputPath() / file).generic_string());
     }
 
@@ -371,8 +367,9 @@ static int runVulSimGen(int argc, char * argv[]) {
     parser.add_argument("-l", "--lib")
         .help("sets the directory for runtime library files (default: ./vullib)")
         .default_value(std::string("./vullib"));
+    addConfigDirectoryOption(parser);
     parser.add_argument("-c", "--component").append().help("import a component directory or .vulcomp");
-    parser.add_argument("-C", "--component-lib").append().help("import packages from a component library directory");
+    parser.add_argument("-C", "--component-lib").append().help("search a component library recursively (repeatable, first match wins)");
     parser.add_argument("-f", "--force")
         .help("overwrite a non-empty output directory without prompting")
         .default_value(false)
@@ -417,7 +414,8 @@ static int runVulSimGen(int argc, char * argv[]) {
     uint64_t break_cycles = parser.get<uint64_t>("--breakcycles");
     bool force = parser.get<bool>("--force");
     SimGenArgs args{top_file, main_file, proj_dir, out_dir, lib_dir, trace_file, trace_line, break_file, break_line, break_cycles, force,
-        {parser.get<vector<string>>("--component"), parser.get<vector<string>>("--component-lib")}};
+        {parser.get<vector<string>>("--component"), parser.get<vector<string>>("--component-lib")},
+        configDirectory(parser, argv[0], out_dir)};
 
     return simgenStatic(args);
 }

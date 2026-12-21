@@ -1,0 +1,10 @@
+PARAMETER(INCREMENT, 1);
+REGISTER(current, uint32_t);
+
+TICK_IMPL() {
+    current.setnext(current.get() + static_cast<uint32_t>(INCREMENT));
+}
+
+QUERY(value, uint32_t) {
+    return current.get();
+}

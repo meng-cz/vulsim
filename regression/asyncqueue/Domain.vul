@@ -1,0 +1,26 @@
+#pragma once
+#include <defhelper.hpp>
+#include "header.uh"
+
+INTERFACE() {
+    ASYNCDEQ(inbox, type=Packet);
+    QUERY(checksum, uint32_t);
+    QUERY(delayed, uint32_t);
+}
+
+CHILD_INSTANCE(Timed, sender);
+CHILD_INSTANCE(Capture, receiver);
+CONNECT_CR_CS(sender, notify, receiver, notify);
+USE_CHILD_QUERY(receiver, observed, sampled, uint32_t);
+REGISTER(hash, uint32_t);
+TICK_IMPL() {
+    uint8_t n = inbox.valid();
+    if (n != 0) {
+        auto batch = inbox.deq();
+        uint32_t v = hash.get() * 7u + batch[0].seq + batch[0].tag.to<uint32_t>();
+        if (n == 2) v = v * 7u + batch[1].seq + batch[1].tag.to<uint32_t>();
+        hash.setnext(v);
+    }
+}
+QUERY(checksum, uint32_t) { return hash.get(); }
+QUERY(delayed, uint32_t) { return sampled(); }

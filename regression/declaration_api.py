@@ -33,6 +33,24 @@ void rejected(const std::string &source, const std::string &message) {
 int main() {
     equivalent("CONFIG(width, (4 < 5 ? 8 : 16));", "CONFIG(value=(4 < 5 ? 8 : 16), name=width);");
     equivalent("CONFIG(width, 2<3);", "CONFIG(name=width, value=2<3);");
+    equivalent("PARAMETER(N, 2);", "PARAMETER(value=2, name=N);");
+    equivalent("STRUCT(Tag) { bool flag; };", "STRUCT(name=Tag) { bool flag; };");
+    equivalent("ENUM(State) { Idle, Busy };", "ENUM(name=State) { Idle, Busy };");
+    equivalent("WIRE(w, Word) {}", "WIRE(type=Word, name=w) {}");
+    equivalent("QUERY(status, Word);", "QUERY(type=Word, name=status);");
+    equivalent("QUERY(status, Word, true);", "QUERY(debug=true, type=Word, name=status);");
+    equivalent("PIPELINE(p, 2, IREG(x, Word), OREG(y, Word)) { y=x; }",
+               "PIPELINE(latency=2, name=p, IREG(x, Word), OREG(y, Word)) { y=x; }");
+    equivalent("PIPELINE(p, 2, 1, IREG(x, Word), OREG(y, Word)) { y=x; }",
+               "PIPELINE(decomp=1, name=p, latency=2, IREG(x, Word), OREG(y, Word)) { y=x; }");
+    equivalent("PIPELINE(p, REQUEST(r, 3)) { r(); }",
+               "PIPELINE(p, decomp=0, REQUEST(r, 3)) { r(); }");
+    rejected("PIPELINE(p, 2, decomp=0, decomp=1, REQUEST(r, 1)) {}", "more than once");
+    rejected("PIPELINE(p, decomp=1, IREG(x, Word), OREG(y, Word)) {}", "requires parameter 'latency'");
+    equivalent("IREG(x, Word, 2);", "IREG(type=Word, ports=2, name=x);");
+    equivalent("OREG(y, Word);", "OREG(type=Word, name=y);");
+    equivalent("IVALID(v, 2);", "IVALID(ports=2, name=v);");
+    equivalent("OVALID(v);", "OVALID(name=v);");
     equivalent("ALIAS(M, uint32_t, [2,clog2(9)]);", "ALIAS(type=uint32_t, dims=[2,clog2(9)], name=M);");
     equivalent("REGISTER(r, uint32_t, 2, [4]);", "REGISTER(name=r, dims=[4], type=uint32_t, ports=2);");
     equivalent("REQUEST(send, true, [2,3], ARG(uint32_t) x, RESP(bool) y);",
@@ -40,6 +58,24 @@ int main() {
     equivalent("SERVICE(s, true, [], -1, (1 < 2 && 3 >= 2), ARG(uint32_t) x) {}",
                "SERVICE(name=s, priority=-1, ready=(1 < 2 && 3 >= 2), dims=[], handshake=true, ARG(uint32_t) x) {}");
     equivalent("ROM(r, 32, 8, 2, \"a=b.hex\");", "ROM(init=\"a=b.hex\", size=8, name=r, read_ports=2, data_width=32);");
+    equivalent("SET(t, Tag, 2, 3, mru, KeyHash(uint8_t, key.id), 2, 1);",
+               "SET(key=Tag, name=t, sets=3, ways=2, policy=mru, read_ports=2, write_ports=1, hash=KeyHash(uint8_t, key.id));");
+    equivalent("MAP(t, Word, Word, ways=2, sets=3, KeyHash(uint32_t, key >> 1));",
+               "MAP(name=t, value=Word, key=Word, sets=3, ways=2, hash=KeyHash(uint32_t, key >> 1));");
+    equivalent("SYNCMAP(t, Word, Word, 2, 3, lru, KeyHash(uint32_t, key), write_first, 1, 2);",
+               "SYNCMAP(t, Word, Word, ways=2, sets=3, policy=lru, hash=KeyHash(uint32_t, key), "
+               "mode=write_first, read_ports=1, write_ports=2);");
+    equivalent("SYNCSET(t, Word, read_ports=3, write_ports=2);",
+               "SYNCSET(write_ports=2, name=t, read_ports=3, key=Word);");
+    equivalent("PRIORITYQUEUE(q, Word, 5, 2, 3, 4, min_first, write_first);",
+               "PRIORITYQUEUE(key=Word, name=q, read_ports=2, write_ports=3, depth=5, "
+               "mode=write_first, order=min_first, priority_bits=4);");
+    equivalent("PRIORITYMAP(q, Tag, Word, 3, KeyHash(Int<9>, key.id), order=min_first);",
+               "PRIORITYMAP(key=Tag, value=Word, depth=3, name=q, order=min_first, hash=KeyHash(Int<9>, key.id));");
+    equivalent("IDPOOL(t, 7, 2, 3, round_robin, alloc_first);",
+               "IDPOOL(mode=alloc_first, size=7, name=t, policy=round_robin, free_ports=3, alloc_ports=2);");
+    equivalent("LINKEDLIST(l, Word, 5, 2, 1, write_first, head_mode=read_first);",
+               "LINKEDLIST(name=l, head_mode=read_first, depth=5, type=Word, read_ports=2, mode=write_first, write_ports=1);");
     equivalent("QUEUE(q, uint8_t, 8, 2, 3);", "QUEUE(type=uint8_t, name=q, deq_width=3, depth=8, enq_width=2);");
     equivalent("BRAM(r, uint32_t, 8, 1, 1, 1rw);", "BRAM(name=r, type=uint32_t, size=8, mode=1rw, read_ports=1, write_ports=1);");
     equivalent("CHILD_INSTANCE(Node, n, [2], PARAM(W)=8, PARAM(ROW)=COORD(0));",
@@ -99,7 +135,15 @@ int main() {
     rejected("CHILD_INSTANCE(N, n, PARAM(ROW)=COORD(0)+1);", "without trailing expressions");
     rejected("CHILD_INSTANCE(N, n, PARAM(ROW)=COORD(0,1));", "exactly one dimension expression");
     rejected("SERVICE(s, ARG(uint32_t) x, ready=true) {}", "attributes must precede");
-    rejected("HELPER(1) {}", "too many positional");
+    for (const auto &macro : {"HELPER", "INTERFACE", "TICK_IMPL", "GLOBAL", "SIMULATION"}) {
+        check(parse(std::string(macro) + "() {}").args.empty(), "unexpected arguments");
+        rejected(std::string(macro) + "(1) {}", "too many positional");
+    }
+    rejected("QUERY(result, Word, dims=[1]);", "unknown attribute");
+    rejected("PIPELINE(p, IREG(x, Word), OREG(y, Word)) {}", "requires parameter 'latency'");
+    rejected("OREG(y, Word, ports=1);", "unknown attribute");
+    rejected("IVALID(v, dims=[]);", "unknown attribute");
+    rejected("PRIORITYMAP(q, Word, Word, 3, KeyHash(int, key), KeyHash(int, key));", "duplicate KeyHash");
     rejected("REGISTER(r,);", "empty argument");
 }
 '''
@@ -122,6 +166,7 @@ REQUEST(ping);
 REQUEST(plain, false, RESP(Word) value);
 SERVICE(receive, ARG(Word) value) { count.setnext(value); }
 QUERY(status, Word) { return count.get(); }
+QUERY(snapshot, Word, debug=true) { return count.get(); }
 CHILD_INSTANCE(Node, node);
 USE_CHILD_SERVICE(node, receive, child_receive, ARG(Word) value);
 USE_CHILD_QUERY(node, status, child_status, Word);
@@ -129,6 +174,29 @@ CONNECT_CR_CS(a, out, b, in);
 CONNECT_CR_S(a, out, in);
 CONNECT_CR_R(a, out, exposed);
 CONNECT_S_CS(in, b, in);
+SET(keys, Word, ways=2);
+MAP(table, Word, Word, sets=3, KeyHash(uint32_t, key >> 1));
+SYNCSET(pending, Word, mode=write_first);
+SYNCMAP(cache, Word, Word, policy=lru, read_ports=3, write_ports=2);
+static_assert(std::is_same_v<decltype(cache.readnext<2>(0)), void>);
+static_assert(std::is_same_v<decltype(cache.hit<2>()), bool>);
+static_assert(std::is_same_v<decltype(cache.value<2>()), Word>);
+static_assert(std::is_same_v<decltype(cache.writenext<1>(0, 0)), void>);
+PRIORITYQUEUE(ready, Word, N, priority_bits=4, read_ports=2);
+static_assert(std::is_same_v<decltype(ready.pushnext(1)), void>);
+static_assert(std::is_same_v<decltype(ready.key<1>()), Word>);
+PRIORITYMAP(tasks, uint8_t, Word, N, KeyHash(uint8_t, key));
+static_assert(std::is_same_v<decltype(tasks.pushnext(1, 2)), void>);
+static_assert(std::is_same_v<decltype(tasks.key()), uint8_t>);
+static_assert(std::is_same_v<decltype(tasks.value()), Word>);
+IDPOOL(tags, N, alloc_ports=2);
+static_assert(std::is_same_v<decltype(tags.id<1>()), uint32_t>);
+static_assert(std::is_same_v<decltype(tags.freed()), bool>);
+LINKEDLIST(work, Word, N, head_read_ports=2, tail_write_ports=3);
+static_assert(std::is_same_v<decltype(work.pop_head_next<1>()), void>);
+static_assert(std::is_same_v<decltype(work.head_value<1>()), Word>);
+static_assert(std::is_same_v<decltype(work.push_tail_next<2>(0)), void>);
+static_assert(std::is_same_v<decltype(work.tail_accepted<2>()), bool>);
 QUEUE(q, Word, N);
 QUEUE(mp, Word, N, 2, 3);
 BRAM(ram, Word, N);

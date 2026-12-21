@@ -8,6 +8,10 @@
 #include <iostream>
 
 void sim_nextcycle();
+void sim_nextcycle(uint64_t edges);
+void sim_execute();
+void sim_execute(uint64_t edges);
+void sim_commit();
 
 void sim_reset();
 

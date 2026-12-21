@@ -1,0 +1,88 @@
+#pragma once
+#include "header.uh"
+
+SERVICE(push, ARG(uint32_t) id, ARG(uint32_t) word, ARG(uint32_t) flags, ARG(bool) valid);
+REQUEST(decode, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply);
+REQUEST(probe, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply);
+REQUEST(reserve, handshake=true, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply);
+REQUEST(mix, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply);
+REQUEST(verify, handshake=true, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply);
+REQUEST(audit, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply);
+REQUEST(publish, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply);
+REQUEST(shortcut, ARG(uint32_t) id, ARG(uint32_t) arg, RESP(uint32_t) reply);
+QUERY(done, bool);
+QUERY(retired, uint32_t);
+QUERY(path, uint32_t);
+QUERY(result, uint32_t);
+
+// Declaration order, execution order and TestMain callback order differ.
+PIPELINE(route, latency=DEPTH,
+    IREG(tag, uint32_t), IREG(payload, uint32_t), IREG(mode, uint32_t), IVALID(issue),
+    REQUEST(publish, PUBLISH_STAGE), REQUEST(reserve, ROUTE_STAGE), REQUEST(audit, CHECK_STAGE),
+    REQUEST(decode, DECODE_STAGE), REQUEST(mix, ROUTE_STAGE), REQUEST(verify, CHECK_STAGE),
+    REQUEST(probe, ROUTE_STAGE), REQUEST(shortcut, CHECK_STAGE),
+    OREG(output_tag, uint32_t), OREG(route_bits, uint32_t), OREG(value, uint32_t), OVALID(complete)) {
+    // A late call precedes the early calls in source, but the paths are
+    // exclusive. Different orders can still take both paths in one cycle.
+    if ((mode & 256U) && (payload & 1U)) {
+        uint32_t quick = 0;
+        shortcut(tag, payload + tag, quick);
+        output_tag = tag;
+        route_bits = 128U;
+        value = quick;
+        return;
+    }
+    uint32_t bits = 0;
+    uint32_t base = payload ^ tag;
+    if (mode & 1U) {
+        decode(tag, payload, base);
+        bits |= 1U;
+    }
+
+    // Three calls in one stage. Rejection can still lead to mix.
+    uint32_t key = base;
+    if (mode & 2U) {
+        probe(tag, base + tag, key);
+        bits |= 2U;
+    }
+    uint32_t token = 0;
+    uint32_t routed = key;
+    if ((mode & 4U) && ((key & 1U) == 0 || (mode & 8U)) && reserve(tag, key, token)) {
+        routed = token;
+        bits |= 4U;
+    }
+    if ((mode & 16U) || ((bits & 4U) && (token & 2U))) {
+        mix(tag, routed ^ base, routed);
+        bits |= 8U;
+    }
+
+    // A second handshake selects the success or fallback path at this stage.
+    uint32_t checked = 0;
+    uint32_t final_data = routed;
+    if ((mode & 32U) && ((bits & 8U) || (routed & 4U)) && verify(tag, routed + key, checked)) {
+        final_data = checked;
+        bits |= 16U;
+    }
+    if ((bits & 16U) || ((mode & 64U) && ((base ^ routed) & 8U))) {
+        audit(tag, final_data ^ tag, final_data);
+        bits |= 32U;
+    }
+    if ((mode & 128U) && ((bits & 32U) || !(bits & 4U))) {
+        publish(tag, final_data + bits, final_data);
+        bits |= 64U;
+    }
+    output_tag = tag;
+    route_bits = bits;
+    value = final_data ^ payload;
+}
+
+SERVICE(push, ARG(uint32_t) id, ARG(uint32_t) word, ARG(uint32_t) flags, ARG(bool) valid) {
+    tag.setnext(id);
+    payload.setnext(word);
+    mode.setnext(flags);
+    issue.setnext(valid);
+}
+QUERY(done, bool) { return complete; }
+QUERY(retired, uint32_t) { return output_tag; }
+QUERY(path, uint32_t) { return route_bits; }
+QUERY(result, uint32_t) { return value; }

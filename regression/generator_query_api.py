@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""QUERY interface declarations and wildcard array snapshots on both backends."""
+"""QUERY interfaces, wildcard snapshots and release-only debug port removal."""
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -22,7 +23,7 @@ LEAF = '''INTERFACE() {
     PARAMETER(COL, 0);
     QUERY(scalar, Int<WIDTH>);
     QUERY(packet, Packet);
-    QUERY(pair, Pair);
+    QUERY(pair, Pair, debug=true);
 }
 REGISTER(cycle, Int<WIDTH>);
 TICK_IMPL() { cycle.setnext(cycle.get()+Int<WIDTH>(1)); }
@@ -38,11 +39,11 @@ QUERY(packet, Packet) {
 }
 '''
 TOP = '''INTERFACE() {
-    QUERY(grid, ScalarGrid);
+    QUERY(grid, ScalarGrid, debug=false);
     QUERY(packets, PacketGrid);
     QUERY(row, PacketRow);
     QUERY(column, PacketColumn);
-    QUERY(pairs, PairGrid);
+    QUERY(debug=1, name=pairs, type=PairGrid);
     QUERY(cell, Packet);
     QUERY(single, SingleScalar);
 }
@@ -64,7 +65,7 @@ VERSION(selected) {
     QUERY(column, PacketColumn) { return column_snapshot(); }
     QUERY(pairs, PairGrid) { return pair_snapshot(); }
     QUERY(cell, Packet) { return cell_snapshot(); }
-    QUERY(single, SingleScalar) { return one_snapshot(); }
+    QUERY(single, SingleScalar, true) { return one_snapshot(); }
 }
 '''
 MAIN = '''#include <cstdlib>
@@ -72,7 +73,7 @@ MAIN = '''#include <cstdlib>
 TOP("Top.vul"); PROJECT(".");
 QUERY(grid, ScalarGrid); QUERY(packets, PacketGrid);
 QUERY(row, PacketRow); QUERY(column, PacketColumn);
-QUERY(pairs, PairGrid); QUERY(cell, Packet); QUERY(single, SingleScalar);
+QUERY(pairs, PairGrid, debug=true); QUERY(cell, Packet); QUERY(single, SingleScalar);
 SIMULATION() {
     auto check=[&](uint32_t cycle) {
         auto g=grid(); auto p=packets(); auto r=row(); auto c=column(); auto pair=pairs();
@@ -97,8 +98,8 @@ SIMULATION() {
 }
 '''
 
-def invoke(tool, path, output):
-    return subprocess.run([str(ROOT / 'build' / tool), '-m', str(path / 'Main.utb'), '-f', '-o', str(output)],
+def invoke(tool, path, output, *flags):
+    return subprocess.run([str(ROOT / 'build' / tool), '-m', str(path / 'Main.utb'), '-f', '-o', str(output), *flags],
                           text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=ROOT)
 
 with tempfile.TemporaryDirectory(prefix='query-api-') as directory:
@@ -112,6 +113,32 @@ with tempfile.TemporaryDirectory(prefix='query-api-') as directory:
         result=subprocess.run([str(out / 'run.sh')], cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if result.returncode: raise RuntimeError(result.stdout)
         print(f'QUERY check PASS: {tool}, multiaxis snapshots, partial wildcards, nested returns, enum, Int<80>, reset')
+    backends = [('native', [])]
+    if os.environ.get('VUL_REGRESSION_CIRCT', '1') != '0':
+        backends.append(('circt', ['--circt']))
+    for backend, flags in backends:
+        out = path / ('release-' + backend)
+        result = invoke('vulrtlgen', path, out, '--release', *flags)
+        if result.returncode: raise RuntimeError(result.stdout)
+        unexpected = [file for file in out.rglob('*') if file.is_file() and file.suffix != '.sv']
+        if unexpected: raise RuntimeError(f'{backend} release contains non-RTL files: {unexpected}')
+        sources = sorted((out / 'sim').rglob('*.sv'))
+        rtl = '\n'.join(source.read_text() for source in sources)
+        for name in ('pairs', 'pair', 'single'):
+            if name + '__query__' in rtl:
+                raise RuntimeError(f'{backend} release retained debug QUERY {name}')
+        for name in ('grid', 'scalar', 'packet', 'cell'):
+            if name + '__query__' not in rtl:
+                raise RuntimeError(f'{backend} release dropped ordinary QUERY {name}')
+        subprocess.run(['verilator', '--lint-only', '--top-module', 'Top_sim_top', *sources], check=True)
+        print(f'QUERY check PASS: {backend} release omits debug outputs and child array connections')
+    # A module with only a debug query needs neither a logic submodule nor a
+    # translation of its simulation-only body.
+    (path / 'Top.vul').write_text('QUERY(trace, uint32_t, debug=1) { return simulation_only(); }')
+    out = path / 'release-only'
+    subprocess.run([ROOT / 'build/vulrtlgen', '-t', path / 'Top.vul', '-r', '-o', out], cwd=ROOT, check=True)
+    if 'trace__query__' in (out / 'top.sv').read_text():
+        raise RuntimeError('debug-only QUERY still present in standalone release RTL')
     (path / 'Main.utb').write_text('''#include <run.hpp>
 TOP("Top.vul"); PROJECT("."); QUERY(result, uint32_t);
 SIMULATION() { sim_nextcycle(); }
@@ -126,6 +153,9 @@ SIMULATION() { sim_nextcycle(); }
         ('QUERY(result, uint32_t) { return 0; } QUERY(result, uint32_t);', 'must appear before its implementation'),
         ('INTERFACE() { QUERY(result, uint32_t); } QUERY(result, uint32_t);', 'must provide an implementation block'),
         ('QUERY(result, uint32_t, dims=[2]) { return 0; }', "unknown attribute 'dims'"),
+        ('QUERY(result, uint32_t, debug=yes) { return 0; }', "attribute 'debug' expects"),
+        ('QUERY(result, uint32_t, debug=true, debug=1) { return 0; }', "attribute 'debug' is specified more than once"),
+        ('QUERY(result, uint32_t, debug=0); QUERY(result, uint32_t, debug=true) { return 0; }', 'debug differs'),
         ('CHILD_INSTANCE(Leaf, mesh, dims=[2,3]); USE_CHILD_QUERY(mesh[*][*], scalar, q, Int<WIDTH>, dims=[3,2]); QUERY(result, uint32_t) { return 0; }', 'do not match wildcard shape'),
         ('CHILD_INSTANCE(Leaf, mesh, dims=[2,3]); USE_CHILD_QUERY(mesh[*][9], scalar, q, Int<WIDTH>); QUERY(result, uint32_t) { return 0; }', 'out of range'),
         ('CHILD_INSTANCE(Leaf, mesh, dims=[2,3]); USE_CHILD_QUERY(mesh[*][*], scalar, q, uint32_t); QUERY(result, uint32_t) { return 0; }', 'return type mismatch'),

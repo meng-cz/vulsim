@@ -1,0 +1,6 @@
+CHILD_INSTANCE(Accumulator, counter, PARAM(INCREMENT)=DELTA);
+USE_CHILD_QUERY(counter, value, counter_value, uint32_t);
+
+QUERY(count, uint32_t) {
+    return counter_value();
+}

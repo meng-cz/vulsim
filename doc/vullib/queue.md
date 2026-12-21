@@ -45,7 +45,7 @@ public:
 - `data_`：实际存储。
 - `head_ / tail_ / size_`：当前已提交队列状态。
 - `enq_buf_ / enq_pending_`：本 tick 的待入队请求。
-- `deq_buf_ / deq_buf_valid_`：当前对外暴露的“已准备好被读取的头元素缓存”。
+- `deq_buf_` 保存当前队头元素的副本。
 - `deq_pending_`：本 tick 的待出队请求。
 - `clr_pending_`：本 tick 的待清空请求。
 
@@ -57,7 +57,7 @@ public:
 
 ### 2.4 `deqvalid()`
 
-- 返回 `deq_buf_valid_`。
+- 返回 `size_ != 0`。
 - 它表示当前 `deq_buf_` 是否有效。
 - 该值只会在 `apply_next_tick()` 末尾更新。
 
@@ -97,9 +97,9 @@ public:
 
 1. 若 `clr_pending_ == true`，先把 `head_ / tail_ / size_` 清零。
 2. 若 `deq_pending_ == true && size_ > 0`，执行一次出队。
-3. 若 `enq_pending_ == true && size_ < Depth`，执行一次入队。
+3. 若本拍没有清空，且 `enq_pending_ == true && size_ < Depth`，执行一次入队。
 4. 清掉 `deq_pending_` 与 `enq_pending_`。
-5. 根据新的 `size_` 重新生成 `deq_buf_` 与 `deq_buf_valid_`。
+5. 若本拍从空队列入队或队头出队，且提交后队列非空，则刷新 `deq_buf_`。空闲周期跳过整个提交。
 
 ### 2.10 由实现直接得到的行为
 
@@ -192,6 +192,8 @@ public:
 - release 构建下重复调用的行为未定义。
 
 ### 3.8 `apply_next_tick()` 提交顺序
+
+若没有清空请求且入队、出队数量均为零，只复位端口调用标记。数量为零的调用仍占用该端口的本拍调用机会。
 
 顺序固定如下：
 

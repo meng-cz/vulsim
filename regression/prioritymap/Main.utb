@@ -1,0 +1,90 @@
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <random>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Wide.vul");
+PROJECT(".");
+REQUEST(step, ARG(uint8_t) cmd, ARG(uint8_t) id, ARG(uint8_t) probe, ARG(uint64_t) x, ARG(uint64_t) y,
+        RESP(uint32_t) status, RESP(uint64_t) owner, RESP(uint64_t) hi, RESP(uint64_t) lo,
+        RESP(uint64_t) recent_hi, RESP(uint64_t) recent_lo, RESP(uint64_t) old_hi, RESP(uint64_t) old_lo);
+
+SIMULATION() {
+    struct Record {
+        unsigned id = 0;
+        uint64_t hi = 0, lo = 0;
+        bool valid = false;
+    };
+    std::deque<Record> bands[4];
+    Record table[8] = {}, top{}, recent{};
+    unsigned used = 0;
+    bool accepted = false;
+    std::mt19937_64 random(873);
+    // Equal hashes, repeated identical keys, full queue and same-cycle reuse.
+    const unsigned directed[][3] = {
+        {1, 0, 0}, {1, 4, 0}, {1, 3, 4}, {1, 3, 3}, {1, 2, 3}, {1, 7, 7},
+        {5, 7, 3}, {3, 7, 7}, {2, 0, 4}, {2, 0, 3}, {2, 0, 0}, {2, 0, 7}, {2, 0, 0},
+        // Tags 0 and 4 collide. Erase 0 twice, check 4 survived, reinsert and clear.
+        {16, 0, 0}, {16, 0, 4}, {0, 0, 0}, {1, 0, 0}, {8, 0, 4}, {0, 0, 4}
+    };
+    for (unsigned cycle = 0; cycle <= 30000; ++cycle) {
+        if (cycle == 15000) {
+            sim_reset();
+            for (auto &q : bands) q.clear();
+            for (auto &r : table) r = {};
+            used = 0;
+            accepted = false;
+            top = recent = {};
+        }
+        unsigned cmd = random() & 0x17U, id = random() % 8, probe = random() % 8;
+        if (cycle % 197 == 196) cmd |= 8;
+        if (cycle < sizeof(directed) / sizeof(directed[0])) {
+            cmd = directed[cycle][0];
+            id = directed[cycle][1];
+            probe = directed[cycle][2];
+        }
+        if (cycle == 30000) cmd = 0;
+        uint64_t x = cycle ? random() : 0, y = cycle ? random() : 0;
+        uint32_t status = 0;
+        uint64_t owner = 0, hi = 0, lo = 0, a = 0, b = 0, c = 0, d = 0;
+        step(cmd, id, probe, x, y, status, owner, hi, lo, a, b, c, d);
+        const auto old = table[probe];
+        unsigned expected = used | (top.valid ? 8U : 0U) | (accepted ? 16U : 0U)
+                          | ((top.id & 3U) << 16) | (old.valid ? 384U : 0U) | (recent.valid ? 1536U : 0U);
+        if (status != expected || owner != (uint64_t(top.id) << 56) || hi != top.hi || lo != top.lo ||
+            a != recent.hi || b != recent.lo || c != old.hi || d != old.lo) {
+            std::printf("cycle %u status %x/%x owner %llu/%u probe %u\n", cycle, status, expected,
+                        (unsigned long long)(owner >> 56), top.id, probe);
+            std::exit(1);
+        }
+        top = {};
+        accepted = false;
+        Record input{id, x, y, true};
+        if (cmd & 8) {
+            for (auto &q : bands) q.clear();
+            for (auto &r : table) r = {};
+            used = 0;
+        } else {
+            if ((cmd & 6) && used) {
+                int rank = 3;
+                while (bands[rank].empty()) --rank;
+                top = bands[rank].front();
+                if (cmd & 2) { bands[rank].pop_front(); --used; }
+            }
+            if ((cmd & 1) && used < 5) {
+                bands[id & 3].push_back(input);
+                ++used;
+                accepted = true;
+            }
+            // Table updates are independent of the queue's capacity.
+            if (cmd & 1) table[id] = input;
+            else if (cmd & 16) table[id] = {};
+        }
+        recent = table[probe];
+        sim_nextcycle();
+    }
+    std::printf("Wide keys and payloads passed 30000 cycles plus drain\n");
+}

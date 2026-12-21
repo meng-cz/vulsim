@@ -1,0 +1,37 @@
+#pragma once
+#include "header.uh"
+#include <defhelper.hpp>
+
+INTERFACE() {
+    SERVICE(prefetch, ARG(uint32_t) addr);
+    SERVICE(access_word, ARG(uint32_t) addr, ARG(bool) store, ARG(uint32_t) data,
+            RESP(bool) hit, RESP(uint32_t) result);
+}
+
+// 32 words of backing storage, 4 sets x 2 ways, one word per line.
+REGISTER(memory, uint32_t, dims=[32]);
+MAP(cache, uint32_t, uint32_t, ways=2, sets=4, policy=lru,
+    read_ports=2, write_ports=2, KeyHash(uint32_t, key >> 2));
+
+// Reserve port 0 for prefetch. Demand stores on port 1 win a same-word race.
+SERVICE(prefetch, ARG(uint32_t) addr) {
+    uint32_t word = (addr >> 2) & 31U;
+    uint32_t base = word << 2;
+    if (!cache.read<0>(base)) cache.writenext<0>(base, memory[word]);
+}
+
+SERVICE(access_word, ARG(uint32_t) addr, ARG(bool) store, ARG(uint32_t) data,
+        RESP(bool) hit, RESP(uint32_t) result) {
+    uint32_t word = (addr >> 2) & 31U;
+    uint32_t base = word << 2;
+    bool present = cache.read<1>(base);
+    hit = present;
+    uint32_t value = present ? cache.value<1>() : memory[word];
+    if (store) {
+        value = data;
+        memory.setnext<0>(word, data);
+    }
+    // Write through on stores, allocate on both load and store misses.
+    if (store || !present) cache.writenext<1>(base, value);
+    result = value;
+}

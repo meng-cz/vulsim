@@ -181,6 +181,8 @@ const char *portLabel(CreatorPortKind kind) {
     case CreatorPortKind::Request: return "REQUEST";
     case CreatorPortKind::Service: return "SERVICE";
     case CreatorPortKind::Query: return "QUERY";
+    case CreatorPortKind::AsyncEnq: return "ASYNCENQ";
+    case CreatorPortKind::AsyncDeq: return "ASYNCDEQ";
     }
     return "";
 }
@@ -229,11 +231,15 @@ bool editPort(CreatorPort &port) {
     auto draft = port;
     const bool query = draft.kind == CreatorPortKind::Query;
     const bool service = draft.kind == CreatorPortKind::Service;
+    const bool transaction = !query && !draft.isAsync();
     const int first_arg = service ? 4 : 3;
     int selected = 0;
     for (;;) {
         vector<string> rows{"Name: " + draft.name};
-        if (query) {
+        if (draft.isAsync()) {
+            rows.push_back("Element type: " + draft.type);
+            rows.push_back("Width: " + draft.width);
+        } else if (query) {
             rows.push_back("Return type: " + draft.type);
         } else {
             rows.push_back(string("Handshake: ") + (draft.handshake ? "yes" : "no"));
@@ -243,24 +249,26 @@ bool editPort(CreatorPort &port) {
                 rows.push_back(string(argument.response ? "RESP " : "ARG ") + argument.type + " " + argument.name);
         }
         const auto key = selectRow(portLabel(draft.kind), rows, selected,
-            query ? "Enter: Edit   F2: Accept   Esc: Cancel"
+            !transaction ? "Enter: Edit   F2: Accept   Esc: Cancel"
                   : "Enter: Edit/toggle   A: Add arg   D: Delete arg   F2: Accept   Esc: Cancel");
         if (key == Escape) return false;
         if (key == KEY_F(2)) {
             port = std::move(draft);
             return true;
         }
-        if (!query && key == 'a') {
+        if (transaction && key == 'a') {
             CreatorArgument arg{false, "", "uint32_t"};
             if (editArgument(arg)) {
                 draft.arguments.push_back(std::move(arg));
                 selected = first_arg + static_cast<int>(draft.arguments.size()) - 1;
             }
-        } else if (!query && key == 'd' && selected >= first_arg) {
+        } else if (transaction && key == 'd' && selected >= first_arg) {
             draft.arguments.erase(draft.arguments.begin() + selected - first_arg);
         } else if (entered(key)) {
             if (selected == 0) editValue("Port name", draft.name);
             else if (query) editValue("Query return type", draft.type);
+            else if (draft.isAsync() && selected == 1) editValue("Element type", draft.type);
+            else if (draft.isAsync()) editValue("Elements per call", draft.width);
             else if (selected == 1) draft.handshake = !draft.handshake;
             else if (selected == 2) editValue("Dimensions, comma separated (blank for scalar)", draft.dimensions);
             else if (selected < first_arg) editValue("Service priority (blank for default)", draft.priority);
@@ -300,7 +308,7 @@ std::optional<fs::path> wizard() {
         for (const auto &port : draft.ports) rows.push_back(string(portLabel(port.kind)) + " " + port.name);
 
         const auto key = selectRow("VUL component creator", rows, selected,
-            "Enter: Edit   P: Parameter   R: Request   S: Service   Q: Query\nD: Delete   F2: Preview   Esc: Quit", status);
+            "Enter: Edit   P: Parameter   R: Request   S: Service   Q: Query\nE: ASYNCENQ   X: ASYNCDEQ   D: Delete   F2: Preview   Esc: Quit", status);
         status.clear();
         if (key == Escape) return std::nullopt;
         if (key == KEY_F(2)) {
@@ -317,10 +325,17 @@ std::optional<fs::path> wizard() {
         } else if (key == 'p') {
             CreatorParameter parameter{"", "0"};
             if (editParameter(parameter)) draft.parameters.push_back(std::move(parameter));
-        } else if (key == 'r' || key == 's' || key == 'q') {
+        } else if (key == 'r' || key == 's' || key == 'q' || key == 'e' || key == 'x') {
             CreatorPort port;
-            port.kind = key == 'r' ? CreatorPortKind::Request : key == 's' ? CreatorPortKind::Service : CreatorPortKind::Query;
-            if (port.kind == CreatorPortKind::Query) port.type = "uint32_t";
+            switch (key) {
+            case 's': port.kind = CreatorPortKind::Service; break;
+            case 'q': port.kind = CreatorPortKind::Query; break;
+            case 'e': port.kind = CreatorPortKind::AsyncEnq; break;
+            case 'x': port.kind = CreatorPortKind::AsyncDeq; break;
+            default: port.kind = CreatorPortKind::Request;
+            }
+            if (port.kind == CreatorPortKind::Query || port.isAsync()) port.type = "uint32_t";
+            if (port.isAsync()) port.width = "1";
             if (editPort(port)) draft.ports.push_back(std::move(port));
         } else if (key == 'd' && selected >= first_parameter) {
             if (selected < first_port) draft.parameters.erase(draft.parameters.begin() + selected - first_parameter);

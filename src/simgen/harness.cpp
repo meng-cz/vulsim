@@ -50,12 +50,15 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     vector<string> member_field;
     VulDebugLocs member_field_debug;
     vector<string> public_member_field;
+    vector<string> clear_service_guards;
     vector<string> simulation_field;
     VulDebugLocs simulation_field_debug;
     vector<string> const_field;
 
     string child_instptr_name = "__instptr_top";
     string child_class_name = top_module.simClassName();
+    const int max_latency = top_module.maxRequestPipelineLatency();
+    const bool scheduled = max_latency > 0;
 
     member_field.push_back("std::unique_ptr<" + child_class_name + "> " + child_instptr_name + ";\n");
     init_field.push_back(CodeTab + child_instptr_name + " = std::make_unique<" + child_class_name + ">(this);\n");
@@ -109,10 +112,14 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
         const auto &resolved = top_module.requests.at(serv_name);
         const bool is_arrayed = resolved.is_arrayed;
 
+        const ServiceCallGuard guard("Main", resolved);
+        guard.emitDeclaration(member_field);
+        guard.emitClear(clear_service_guards);
         if (is_arrayed) {
             public_member_field.push_back("template <uint32_t IDX = 0>\n");
         }
         public_member_field.push_back(rettype + " __wrapper_" + top_module.instance_path.back() + "_" + serve.first + "(" + arglists + ") {\n");
+        guard.emitCheck(public_member_field);
         if (serv.has_handshake) {
             if (is_arrayed) {
                 public_member_field.push_back(CodeTab + "bool cond = __cond_" + serve.first + "<IDX>(" + argnames + ");\n");
@@ -151,6 +158,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     simulation_field_debug = test_module.test_codelines_debug;
 
     vector<string> out_lines = genHeaderPrelude();
+    out_lines.push_back("#include <cassert>\n");
     VulDebugLocs out_debug;
     out_lines.push_back("#include \"common.h\"\n");
     out_lines.push_back("#include \"header.hpp\"\n");
@@ -175,6 +183,10 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     vulDebugAppendLines(out_lines, out_debug, test_module.globalCodes, test_module.globalCodes_debug);
 
     out_lines.push_back("public:\n");
+    if (scheduled) {
+        out_lines.push_back("vulpipeline::Scheduler __vul_pipeline_tasks{" + std::to_string(max_latency) + "};\n");
+        out_lines.push_back("vulpipeline::Scheduler &__vul_pipeline_clock() { return __vul_pipeline_tasks; }\n");
+    }
     out_lines.push_back(class_name + "() {\n");
     for (const auto &line : init_field) {
         out_lines.push_back(line);
@@ -209,29 +221,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     out_lines.push_back("protected:\n");
     out_lines.push_back("\n");
 
-    out_lines.push_back("void sim_nextcycle() {\n");
-    out_lines.push_back(CodeTab + "sim_execute();\n");
-    out_lines.push_back(CodeTab + "sim_commit();\n");
-    out_lines.push_back("}\n");
-    out_lines.push_back("\n");
-
-    out_lines.push_back("void sim_execute() {\n");
-    out_lines.push_back(CodeTab + child_instptr_name + "->" + TickFunctionName + "();\n");
-    out_lines.push_back("}\n");
-    out_lines.push_back("\n");
-
-    out_lines.push_back("void sim_commit() {\n");
-    out_lines.push_back(CodeTab + child_instptr_name + "->" + ApplyTickFunctionName + "();\n");
-    if (enable_tracing) {
-        out_lines.push_back(CodeTab + "trace_commit();\n");
-    }
-    out_lines.push_back("}\n");
-    out_lines.push_back("\n");
-
-    out_lines.push_back("void sim_reset() {\n");
-    out_lines.push_back(CodeTab + child_instptr_name + "->reset();\n");
-    out_lines.push_back("}\n");
-    out_lines.push_back("\n");
+    emitClockSchedule(top_module, out_lines, clear_service_guards, scheduled, enable_tracing);
 
     vulDebugAppendLines(out_lines, out_debug, member_field, member_field_debug);
 

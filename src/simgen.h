@@ -22,7 +22,7 @@
 #include "bundlelib.h"
 #include "breakpoint.hpp"
 #include "configlib.h"
-#include "module.h"
+#include "instance_graph.h"
 #include "project.h"
 #include "trace.hpp"
 
@@ -54,7 +54,7 @@ struct StaticModuleCodeHpp {
     vector<string> resource_files;
 };
 
-StaticModuleCodeHpp genStaticModuleCodeHpp(const VulStaticModuleInstance &module_instance, const vector<VulTracedSignal> &traced_signals);
+StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, const VulTraceTable &trace_table);
 
 vector<string> genStaticTestHarnessHpp(
     const VulStaticTestHarnessModule &test_module,

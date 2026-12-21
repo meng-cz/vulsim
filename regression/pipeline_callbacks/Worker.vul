@@ -1,0 +1,10 @@
+#pragma once
+#include "header.uh"
+REQUEST(fetch, RESP(uint32_t) x);
+REQUEST(emit, ARG(uint32_t) y);
+
+PIPELINE(forward, REQUEST(fetch, CALL_STAGE), REQUEST(emit, CALL_STAGE)) {
+    uint32_t value = 0;
+    fetch(value);
+    emit(value + 1U);
+}

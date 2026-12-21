@@ -1,0 +1,30 @@
+#pragma once
+#include <defhelper.hpp>
+
+CONFIG(SIDE, 4);
+CONFIG(STAGES, SIDE * (SIDE - 1) / 2);
+
+ALIAS(Vector8, Int<8>, dims=[SIDE]);
+ALIAS(Matrix32, Int<32>, dims=[SIDE, SIDE]);
+
+STRUCT(Frame) {
+    Vector8 column;
+    Vector8 row;
+    bool first;
+    bool valid;
+};
+
+STRUCT(Lane) {
+    Int<8> a;
+    Int<8> b;
+    bool first;
+    bool valid;
+};
+ALIAS(Delays, Lane, dims=[STAGES]);
+
+STRUCT(Token) {
+    Int<8> data;
+    bool first;
+    bool valid;
+};
+ALIAS(Edge, Token, dims=[SIDE]);

@@ -22,44 +22,12 @@
 
 namespace apiinline {
 
-namespace {
-
-struct ReqArgInfo {
-    string name;
-    string type_str;
-    uint32_t width = 0;
-    vector<FlatField> fields;
-};
-
-struct RequestInfo {
-    const VulStaticReqServ *req = nullptr;
-    vector<ReqArgInfo> args;
-    vector<ReqArgInfo> rets;
-    vector<VulReqServParamRef> param_order;
-    string helper_name;
-};
-
-string vldPort(const string &name) { return name + "__vld__"; }
-string rdyPort(const string &name) { return name + "__rdy__"; }
-string argPort(const string &name, const string &arg) { return name + "_" + arg + "__"; }
-
-string argFieldExpr(const string &root_expr, const string &decl_name, const string &flat_name) {
-    if (flat_name == decl_name) {
-        return root_expr;
-    }
-    const string prefix = decl_name + ".";
-    if (flat_name.rfind(prefix, 0) == 0) {
-        return root_expr + "." + flat_name.substr(prefix.size());
-    }
-    return flatFieldValueExpr(root_expr, flat_name);
-}
-
 bool parseRequestCall(
     const string &code,
     const vector<TokenInfo> &tokens,
     int name_idx,
     string &idx_expr,
-    vector<string> &args,
+    int &open_idx,
     int &close_idx
 ) {
     int cursor = name_idx + 1;
@@ -89,12 +57,49 @@ bool parseRequestCall(
     if (cursor >= static_cast<int>(tokens.size()) || tokens[cursor].spelling != "(") {
         return false;
     }
+    open_idx = cursor;
     close_idx = findMatching(tokens, cursor, "(", ")");
-    if (close_idx < 0) {
-        return false;
-    }
-    args = splitTopLevelArgs(code, tokens, cursor + 1, close_idx - 1);
+    return close_idx >= 0;
+}
+
+namespace {
+bool parseRequestCall(const string &code, const vector<TokenInfo> &tokens, int name_idx,
+                      string &idx_expr, vector<string> &args, int &close_idx) {
+    int open_idx;
+    if (!apiinline::parseRequestCall(code, tokens, name_idx, idx_expr, open_idx, close_idx)) return false;
+    args = splitTopLevelArgs(code, tokens, open_idx + 1, close_idx - 1);
     return true;
+}
+
+
+struct ReqArgInfo {
+    string name;
+    string type_str;
+    uint32_t width = 0;
+    vector<FlatField> fields;
+};
+
+struct RequestInfo {
+    const VulStaticReqServ *req = nullptr;
+    vector<ReqArgInfo> args;
+    vector<ReqArgInfo> rets;
+    vector<VulReqServParamRef> param_order;
+    string helper_name;
+};
+
+string vldPort(const string &name) { return name + "__vld__"; }
+string rdyPort(const string &name) { return name + "__rdy__"; }
+string argPort(const string &name, const string &arg) { return name + "_" + arg + "__"; }
+
+string argFieldExpr(const string &root_expr, const string &decl_name, const string &flat_name) {
+    if (flat_name == decl_name) {
+        return root_expr;
+    }
+    const string prefix = decl_name + ".";
+    if (flat_name.rfind(prefix, 0) == 0) {
+        return root_expr + "." + flat_name.substr(prefix.size());
+    }
+    return flatFieldValueExpr(root_expr, flat_name);
 }
 
 void emitRequestBody(
@@ -149,14 +154,37 @@ void emitRequestBody(
     }
 }
 
-string requestHelperDef(const RequestInfo &info) {
+RequestInfo describeRequest(const VulStaticReqServ &req, const VulStaticBundleLib &bundlelib) {
+    RequestInfo info;
+    info.req = &req;
+    info.param_order = req.param_order;
+    info.helper_name = "__vul_req_call_" + req.name;
+    for (const auto &arg : req.args) {
+        ReqArgInfo out;
+        out.name = arg.name;
+        out.type_str = arg.type.toString();
+        flatten_type_signature(arg.type, bundlelib, arg.name, out.width, out.fields);
+        info.args.push_back(std::move(out));
+    }
+    for (const auto &ret : req.rets) {
+        ReqArgInfo out;
+        out.name = ret.name;
+        out.type_str = ret.type.toString();
+        flatten_type_signature(ret.type, bundlelib, ret.name, out.width, out.fields);
+        info.rets.push_back(std::move(out));
+    }
+    return info;
+}
+
+string requestHelperDef(const RequestInfo &info, int stage = 0) {
     const auto &req = *info.req;
     std::ostringstream os;
     if (req.is_arrayed) {
         os << "template <uint32_t IDX>\n";
     }
     os << (req.has_handshake ? "bool " : "void ") << info.helper_name << "(";
-    bool need_comma = false;
+    if (stage) os << "uint32_t &__vul_pipeline_previous";
+    bool need_comma = stage != 0;
     for (const auto &param : info.param_order) {
         if (need_comma) os << ", ";
         if (param.kind == VulReqServParamKind::Arg) {
@@ -169,6 +197,10 @@ string requestHelperDef(const RequestInfo &info) {
         need_comma = true;
     }
     os << ") {\n";
+    if (stage) {
+        os << "  if (__vul_pipeline_previous > " << stage << "U) __vul_pipeline_order_error = true;\n";
+        os << "  __vul_pipeline_previous = " << stage << "U;\n";
+    }
     vector<string> arg_names;
     for (const auto &param : info.param_order) {
         arg_names.push_back(param.kind == VulReqServParamKind::Arg
@@ -178,8 +210,10 @@ string requestHelperDef(const RequestInfo &info) {
     emitRequestBody(os, info, req.is_arrayed ? "IDX" : "0", arg_names);
     os << "}\n";
     if (req.is_arrayed) {
-        os << portArrayType(req.returnType(), req.port_dims) << " " << info.helper_name << "__bulk(" << portBulkArguments(req) << ") {\n";
-        os << portBulkBody(req, info.helper_name) << "}\n";
+        os << portArrayType(req.returnType(), req.port_dims) << " " << info.helper_name << "__bulk(";
+        if (stage) os << "uint32_t &__vul_pipeline_previous" << (req.param_order.empty() ? "" : ", ");
+        os << portBulkArguments(req) << ") {\n";
+        os << portBulkBody(req, info.helper_name, false, stage ? "__vul_pipeline_previous" : "") << "}\n";
     }
     return os.str();
 }
@@ -219,7 +253,7 @@ string requestReadyPrelude(
     return os.str();
 }
 
-string requestCallExpr(const RequestInfo &info, const string &idx_expr, const vector<string> &call_args) {
+string requestCallPrefix(const RequestInfo &info, const string &idx_expr) {
     const auto &req = *info.req;
     std::ostringstream os;
     os << info.helper_name;
@@ -227,7 +261,12 @@ string requestCallExpr(const RequestInfo &info, const string &idx_expr, const ve
         if (idx_expr.empty()) os << "__bulk";
         else os << "<" << portIndexExpression(idx_expr, req.port_dims) << ">";
     }
-    os << "(";
+    return os.str() + "(";
+}
+
+string requestCallExpr(const RequestInfo &info, const string &idx_expr, const vector<string> &call_args) {
+    std::ostringstream os;
+    os << requestCallPrefix(info, idx_expr);
     bool need_comma = false;
     for (const auto &arg : call_args) {
         if (need_comma) os << ", ";
@@ -240,6 +279,31 @@ string requestCallExpr(const RequestInfo &info, const string &idx_expr, const ve
 
 } // namespace
 
+// The front end already resolved call boundaries, coordinates and source
+// order. Only replace those calls, never tokens in generated helpers.
+InlineCode inlinePipelineRequests(const VulStaticModuleInstance &module, const VulStaticBundleLib &bundlelib,
+                                  const VulStaticPipeline &pipe, bool check_order, vector<string> &helpers, VulDebugLocs &debug) {
+    map<string, RequestInfo> descriptions;
+    vector<Replacement> replacements;
+    for (const auto &call : pipe.calls) {
+        auto [it, inserted] = descriptions.try_emplace(call.name);
+        if (inserted) {
+            it->second = describeRequest(module.requests.at(call.name), bundlelib);
+            auto def = requestHelperDef(it->second, check_order ? pipe.requests.at(call.name) : 0);
+            for (auto &line : splitLinesKeepEnds(def)) helpers.push_back(std::move(line));
+            debug.resize(helpers.size(), call.location);
+        }
+        // Keep argument expressions intact. They can contain their own requests.
+        auto prefix = requestCallPrefix(it->second, call.coordinates);
+        if (check_order) {
+            prefix += "__vul_pipeline_previous";
+            if (!it->second.param_order.empty()) prefix += ", ";
+        }
+        replacements.push_back({call.begin, call.args_begin, std::move(prefix)});
+    }
+    return applyReplacementsWithDebug(pipe.codelines, pipe.codelines_debug, std::move(replacements));
+}
+
 InlineCode inlineRequestAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,
@@ -247,27 +311,8 @@ InlineCode inlineRequestAPIs(
     const VulDebugLocs &logic_hls_debug
 ) {
     unordered_map<string, RequestInfo> requests;
-    for (const auto &[name, req] : module.requests) {
-        RequestInfo info;
-        info.req = &req;
-        info.param_order = req.param_order;
-        info.helper_name = "__vul_req_call_" + req.name;
-        for (const auto &arg : req.args) {
-            ReqArgInfo out;
-            out.name = arg.name;
-            out.type_str = arg.type.toString();
-            flatten_type_signature(arg.type, bundlelib, arg.name, out.width, out.fields);
-            info.args.push_back(std::move(out));
-        }
-        for (const auto &ret : req.rets) {
-            ReqArgInfo out;
-            out.name = ret.name;
-            out.type_str = ret.type.toString();
-            flatten_type_signature(ret.type, bundlelib, ret.name, out.width, out.fields);
-            info.rets.push_back(std::move(out));
-        }
-        requests[name] = std::move(info);
-    }
+    for (const auto &[name, req] : module.requests)
+        requests.emplace(name, describeRequest(req, bundlelib));
     if (requests.empty() && module.child_service_shapes.empty()) {
         return {logic_hls_codes, logic_hls_debug};
     }
@@ -288,7 +333,6 @@ InlineCode inlineRequestAPIs(
             repls.push_back({tokens[i].start, tokens[close].end, target});
         }
     }
-    string helper_defs;
     const size_t logic_func_pos = findLogicSubmoduleFunctionStart(code);
     for (const auto &[name, info] : requests) {
         bool used = false;
@@ -304,20 +348,9 @@ InlineCode inlineRequestAPIs(
                 break;
             }
         }
-        if (used) {
-            helper_defs += requestHelperDef(info);
-            helper_defs += "\n";
-        }
-    }
-    if (!helper_defs.empty()) {
-        size_t helper_pos = findLogicSubmoduleFunctionStart(code);
-        if (helper_pos != string::npos) {
-            repls.push_back(Replacement{
-                static_cast<uint32_t>(helper_pos),
-                static_cast<uint32_t>(helper_pos),
-                helper_defs
-            });
-        }
+        if (used && logic_func_pos != string::npos)
+            repls.push_back({uint32_t(logic_func_pos), uint32_t(logic_func_pos),
+                             requestHelperDef(info) + "\n", module.declaration(name)});
     }
     for (int i = 0; i < static_cast<int>(tokens.size()); ++i) {
         auto it = requests.find(tokens[i].spelling);

@@ -1,0 +1,55 @@
+#include <defhelper.hpp>
+#include <run.hpp>
+#include <deque>
+#include <cstdio>
+#include <cstdlib>
+TOP("Top.vul");
+PROJECT(".");
+QUERY(status, uint32_t);
+QUERY(digest, uint32_t);
+
+SIMULATION() {
+    // Absolute destination-edge deadlines, independent of the FIFO model.
+    for (unsigned length : {13u, 79u, 30000u}) {
+        sim_reset();
+        uint32_t root = 0, io = 0, cpu = 0, sent = 0, got = 0, hash = 0;
+        std::deque<uint32_t> arrivals, credits;
+        uint32_t free = 5, visible = 0;
+        uint32_t rng = 2026;
+        for (unsigned t = 0; t < length; ++t) {
+            rng = rng * 1664525u + 1013904223u;
+            bool a = t < 32 ? t % 3 == 0 : (rng >> 31) && t % 127 < 96;
+            bool b = t < 32 ? t % 2 == 0 : ((rng >> 30) & 1u) && t % 101 < 79;
+            bool base = t >= 64 && (rng & 4u);
+            if (base) ++root;
+            if (a) ++io;
+            if (b) ++cpu;
+            uint64_t edges = (a ? CLK_io : 0) | (b ? CLK_cpu : 0) | (base ? CLK_root : 0);
+            if (a && free) {
+                uint32_t n = free < 3 ? free : 3;
+                if (n >= 2 && !(sent & 1u)) n = 2;
+                free -= n;
+                sent += n;
+                for (unsigned i = 0; i < n; ++i) arrivals.push_back(cpu/2 + 2);
+            }
+            if (b && !(cpu & 1u)) {
+                uint32_t n = visible < 2 ? visible : 2;
+                visible -= n;
+                for (unsigned i = 0; i < n; ++i) {
+                    hash = hash * 31u + (++got);
+                    credits.push_back(io + 2);
+                }
+            }
+            while (!arrivals.empty() && arrivals.front() <= cpu/2) { ++visible; arrivals.pop_front(); }
+            while (!credits.empty() && credits.front() <= io) { ++free; credits.pop_front(); }
+            if (t & 1u) sim_nextcycle(edges);
+            else { sim_execute(edges); sim_commit(); }
+            uint32_t expected = ((root/5) << 16) | ((free < 3 ? free : 3) << 8) | (visible < 2 ? visible : 2);
+            if (status() != expected || digest() != hash) {
+                std::printf("t=%u status=%x/%x hash=%u/%u\n", t,status(),expected,digest(),hash);
+                std::exit(1);
+            }
+        }
+    }
+    std::puts("independent CDC passed");
+}

@@ -23,6 +23,10 @@
 #include <iostream>
 #include <iomanip>
 #include <sstream>
+#include <set>
+#include <tuple>
+#include <cctype>
+#include <unordered_set>
 
 namespace rtlgen {
 
@@ -50,6 +54,130 @@ void appendTextAsLines(vector<string> &lines, const string &text) {
     }
 }
 
+// The VUL framework and RTLzz emit one declaration per line. Only accept
+// declarations here: a use, debug comment or child port is not a new signal.
+string declaredSignal(const string &line) {
+    auto i = line.find_first_not_of(" \t");
+    if (i == string::npos) return {};
+    auto token = [&]() {
+        auto begin = i;
+        while (i < line.size() && (std::isalnum(static_cast<unsigned char>(line[i])) ||
+                                   line[i] == '_' || line[i] == '$')) ++i;
+        auto value = line.substr(begin, i - begin);
+        i = line.find_first_not_of(" \t", i);
+        return value;
+    };
+    const auto kind = token();
+    if (kind != "logic" && kind != "wire" && kind != "reg" && kind != "input" &&
+        kind != "output" && kind != "inout") return {};
+    while (i < line.size()) {
+        if (line[i] == '[') {
+            auto end = line.find(']', i);
+            if (end == string::npos) return {};
+            i = line.find_first_not_of(" \t", end + 1);
+        } else {
+            auto name = token();
+            if (name != "logic" && name != "wire" && name != "reg" &&
+                name != "signed" && name != "unsigned") return name;
+        }
+    }
+    return {};
+}
+
+void indexSignals(RTLGenResult &result, const vector<string> &lines, size_t offset,
+                  const string &scope, const VulDebugLocs &source,
+                  const RTLzzLogicRTLResult *compiled = nullptr,
+                  const VulDebugLoc &pipeline = {}) {
+    auto attach = [&](SignalTrace &trace, const vector<uint32_t> &refs) {
+        std::set<std::tuple<string, uint32_t, uint32_t>> seen;
+        for (const auto &loc : trace.locations) seen.emplace(loc.file, loc.line, loc.column);
+        for (auto ref : refs) {
+            if (!ref || ref > source.size()) continue;
+            const auto &loc = source[ref - 1];
+            if (loc.valid() && seen.emplace(loc.file, loc.line, loc.column).second)
+                trace.locations.push_back(loc);
+        }
+    };
+    std::unordered_set<string> unmapped;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        auto name = declaredSignal(lines[i]);
+        if (name.empty()) continue;
+        auto &trace = result.signal_traces[scope + name];
+        trace.rtl_line = offset + i + 1;
+        if (!compiled) {
+            if (source[i].valid()) trace.locations.insert(trace.locations.begin(), source[i]);
+        } else {
+            auto it = compiled->signal_lines.find(name);
+            if (it != compiled->signal_lines.end()) attach(trace, it->second);
+            if (trace.locations.empty()) unmapped.insert(name);
+        }
+    }
+    // A folded constant array may have no MLIR location. In this case
+    // identify direct reads only, using complete names in this scope. Never
+    // propagate an inferred location through a second level of logic.
+    if (!unmapped.empty()) {
+        const SignalTrace *consumer = nullptr;
+        for (const auto &line : lines) {
+            std::string_view text(line);
+            text = text.substr(0, text.find("//"));
+            if (!consumer) {
+                const auto eq = text.find('=');
+                if (eq == string::npos) continue;
+                auto name = declaredSignal(line);
+                if (name.empty()) {
+                    std::istringstream lhs(line.substr(0, eq));
+                    string keyword;
+                    if (!(lhs >> keyword >> name) || keyword != "assign") continue;
+                    name.resize(std::min(name.size(), name.find('[')));
+                }
+                auto it = result.signal_traces.find(scope + name);
+                if (it == result.signal_traces.end() || unmapped.contains(name)) continue;
+                consumer = &it->second;
+                text.remove_prefix(eq + 1);
+            }
+            for (size_t i = 0; i < text.size();) {
+                auto begin = i;
+                while (i < text.size() && (std::isalnum(static_cast<unsigned char>(text[i])) ||
+                       text[i] == '_' || text[i] == '$')) ++i;
+                if (begin == i) { ++i; continue; }
+                string name(text.substr(begin, i - begin));
+                if (!unmapped.contains(name)) continue;
+                auto &trace = result.signal_traces.at(scope + name);
+                trace.relation = "use";
+                for (const auto &loc : consumer->locations) {
+                    if (std::none_of(trace.locations.begin(), trace.locations.end(), [&](const auto &old) {
+                        return old.file == loc.file && old.line == loc.line && old.column == loc.column;
+                    })) trace.locations.push_back(loc);
+                }
+            }
+            if (text.find(';') != string::npos) consumer = nullptr;
+        }
+        if (pipeline.valid()) {
+            for (const auto &name : unmapped) {
+                auto &trace = result.signal_traces.at(scope + name);
+                if (!trace.locations.empty()) continue;
+                trace.relation = "pipeline";
+                trace.locations.push_back(pipeline);
+            }
+        }
+    }
+    if (compiled) {
+        for (const auto &[name, refs] : compiled->binding_lines) {
+            auto it = result.signal_traces.find(name);
+            if (it != result.signal_traces.end()) attach(it->second, refs);
+        }
+    }
+}
+
+void finalizeDebug(RTLGenResult &result) {
+    std::erase_if(result.signal_traces, [](const auto &entry) { return !entry.second.rtl_line; });
+    for (const auto &[name, trace] : result.signal_traces) {
+        if (!trace.locations.empty())
+            result.rtl_skeleten_debug.at(trace.rtl_line - 1) = trace.locations.front();
+    }
+    result.rtl_skeleten_debug_lines = vulDebugBuildGeneratedMap(result.rtl_skeleten_debug);
+}
+
 } // namespace
 
 LogicRTLResult appendLogicRTL(
@@ -60,34 +188,60 @@ LogicRTLResult appendLogicRTL(
     int unroll_limit,
     bool release,
     bool use_circt,
-    std::function<void(const std::string &)> progress_callback
+    std::function<void(const std::string &)> progress_callback,
+    const PipelineTimingConfig* timing
 ) {
+    const RTLzzCompileConfig defaults{
+        .lib_include_dir = lib_include_dir,
+        .unroll_limit = unroll_limit,
+        .release = release,
+        .use_circt = use_circt,
+        .progress_callback = std::move(progress_callback),
+    };
     vector<string> pipeline_debug;
+    if (!release)
+        indexSignals(result, result.rtl_skeleten_codes, 0, "", result.rtl_skeleten_debug);
     std::map<string, vector<std::uint64_t>> output_reset_values;
     for (const auto &unit : result.pipelines) {
         const string path = logic_hls_filepath + ".pipeline_" + unit.name + ".cpp";
         struct Cleanup { string path; bool enabled; ~Cleanup() { if (enabled) { std::error_code ec; std::filesystem::remove(path, ec); } } } cleanup{path, release};
         { std::ofstream file(path); if (!file) throw VulException("Cannot write pipeline source: " + path); for (const auto &line : unit.source) file << line; }
-        const string reset_path = path + ".reset.cpp";
-        Cleanup reset_cleanup{reset_path, release};
-        { std::ofstream file(reset_path); if (!file) throw VulException("Cannot write reset source: " + reset_path); for (const auto &line : unit.reset_source) file << line; }
-        auto reset_inputs = generateLogicRTLWithRTLzz(reset_path, unit.reset_top, lib_include_dir, {}, unroll_limit, release, false, progress_callback, 0, true, {}, true);
-        if (!reset_inputs.ok) {
-            LogicRTLResult error;
-            error.ok = false;
-            error.error = "Input reset values for pipeline '" + unit.name + "': " + reset_inputs.error;
-            error.error_debug_codelines = std::move(reset_inputs.error_debug_codelines);
-            return error;
+        auto config = defaults;
+        auto &pipeline = config.pipeline;
+        pipeline.register_stages = unit.latency - 1;
+        pipeline.decomp = unit.decomp;
+        pipeline.timing = timing;
+        pipeline.port_stages = unit.port_stages;
+        pipeline.input_valid_name = unit.input_valid_name;
+        pipeline.output_valid_name = unit.output_valid_name;
+        if (unit.kind == PipelineKind::Compute) {
+            const string reset_path = path + ".reset.cpp";
+            Cleanup reset_cleanup{reset_path, release};
+            { std::ofstream file(reset_path); if (!file) throw VulException("Cannot write reset source: " + reset_path); for (const auto &line : unit.reset_source) file << line; }
+            auto probe = defaults;
+            probe.use_circt = false;
+            probe.pipeline.reset_enabled = true;
+            probe.pipeline.reset_probe = true;
+            auto reset_inputs = generateLogicRTLWithRTLzz(reset_path, unit.reset_top, {}, probe);
+            if (!reset_inputs.ok) {
+                LogicRTLResult error;
+                error.ok = false;
+                error.error = "Input reset values for pipeline '" + unit.name + "': " + reset_inputs.error;
+                error.error_debug_codelines = std::move(reset_inputs.error_debug_codelines);
+                return error;
+            }
+            pipeline.reset_enabled = true;
+            pipeline.input_reset_values = std::move(reset_inputs.output_reset_values);
         }
         if (!release) vulDebugWriteMapToFile(vulDebugBuildGeneratedMap(unit.debug), path + ".dbgmap");
         const string step = "pipeline " + unit.name + ": latency=" + std::to_string(unit.latency) + (use_circt ? ", CIRCT" : ", native RTLZZ");
-        if (progress_callback) progress_callback(step);
-        else std::cerr << "[vulrtlgen] module " << module.simClassName() << ": " << step << "\n";
-        auto compiled = generateLogicRTLWithRTLzz(path, unit.top_function, lib_include_dir, unit.bindings, unroll_limit, release, use_circt, progress_callback, unit.latency - 1, true, reset_inputs.output_reset_values, false, unit.input_valid_name, unit.output_valid_name);
+        if (defaults.progress_callback) defaults.progress_callback(step);
+        else std::cerr << "[vulrtlgen] module " << module.rtlConcreteClassName() << ": " << step << "\n";
+        auto compiled = generateLogicRTLWithRTLzz(path, unit.top_function, unit.bindings, config);
         if (!compiled.ok) {
             LogicRTLResult error;
             error.ok = false;
-            error.error = "Pipeline '" + unit.name + "' in " + module.simClassName() + ": " + compiled.error;
+            error.error = "Pipeline '" + unit.name + "' in " + module.rtlConcreteClassName() + ": " + compiled.error;
             error.error += "\nPipeline source: " + unit.declaration_loc.file + ":" + std::to_string(unit.declaration_loc.line);
             error.error_debug_codelines = std::move(compiled.error_debug_codelines);
             error.error_signal_debug_text = std::move(compiled.error_signal_debug_text);
@@ -114,6 +268,9 @@ LogicRTLResult appendLogicRTL(
         vector<string> lines{"if (1) begin : __vul_pipeline_" + unit.name + "\n"};
         appendTextAsLines(lines, compiled.rtl_text);
         lines.push_back("end\n");
+        if (!release)
+            indexSignals(result, lines, offset, "__vul_pipeline_" + unit.name + ".",
+                         unit.debug, &compiled, unit.declaration_loc);
         result.rtl_skeleten_codes.insert(end, lines.begin(), lines.end());
         result.rtl_skeleten_debug.insert(result.rtl_skeleten_debug.begin() + offset, lines.size(), {});
         for (auto &line : compiled.debug_codelines) {
@@ -128,24 +285,14 @@ LogicRTLResult appendLogicRTL(
         pipeline_debug.push_back("pipeline: " + unit.name + " latency=" + std::to_string(unit.latency) + " internal_stages=" + std::to_string(unit.latency - 1) + "\n");
         pipeline_debug.insert(pipeline_debug.end(), compiled.debug_codelines.begin(), compiled.debug_codelines.end());
     }
-    vulDebugNormalize(result.rtl_skeleten_codes, result.rtl_skeleten_debug);
-    result.rtl_skeleten_debug_lines = vulDebugBuildGeneratedMap(result.rtl_skeleten_debug);
     if (!result.has_logic_submodule || result.logic_hls_codes.empty()) {
+        if (!release) finalizeDebug(result);
         LogicRTLResult out; out.debug_codelines = std::move(pipeline_debug); out.output_reset_values = std::move(output_reset_values); return out;
     }
 
-    VulErrorContextGuard rtlzz_err("running RTLzz for logic submodule: " + module.simClassName());
+    VulErrorContextGuard rtlzz_err("running RTLzz for logic submodule: " + module.rtlConcreteClassName());
     const auto logic_module_name = LogicSubModuleName(module.rtlConcreteClassName());
-    RTLzzLogicRTLResult logic_rtl = generateLogicRTLWithRTLzz(
-        logic_hls_filepath,
-        logic_module_name,
-        lib_include_dir,
-        result.logic_port_bindings,
-        unroll_limit,
-        release,
-        use_circt,
-        std::move(progress_callback)
-    );
+    auto logic_rtl = generateLogicRTLWithRTLzz(logic_hls_filepath, logic_module_name, result.logic_port_bindings, defaults);
     if (!logic_rtl.ok) {
         LogicRTLResult out;
         out.ok = false;
@@ -168,11 +315,12 @@ LogicRTLResult appendLogicRTL(
     body_lines.push_back("\n");
     appendTextAsLines(body_lines, logic_rtl.rtl_text);
     const auto offset = static_cast<size_t>(endmodule - result.rtl_skeleten_codes.begin());
+    if (!release)
+        indexSignals(result, body_lines, offset, "", result.logic_hls_debug, &logic_rtl);
     result.rtl_skeleten_codes.insert(endmodule, body_lines.begin(), body_lines.end());
     result.rtl_skeleten_debug.insert(result.rtl_skeleten_debug.begin() + offset,
                                      body_lines.size(), {});
-    vulDebugNormalize(result.rtl_skeleten_codes, result.rtl_skeleten_debug);
-    result.rtl_skeleten_debug_lines = vulDebugBuildGeneratedMap(result.rtl_skeleten_debug);
+    if (!release) finalizeDebug(result);
     const string line_prefix = "  rtl_line: ";
     for (auto &line : logic_rtl.debug_codelines) {
         if (line.rfind(line_prefix, 0) != 0) continue;

@@ -1,0 +1,59 @@
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(push, ARG(Operands) args);
+QUERY(sums, Results);
+QUERY(products_out, Products);
+
+SIMULATION() {
+    using Wide = unsigned __int128;
+    constexpr Wide mask = (Wide(1) << 127) - 1;
+    auto word = [](Wide n) { return Cat(Int<63>(uint64_t(n >> 64)), Int<64>(uint64_t(n))); };
+    auto raw = [](auto v) {
+        auto limbs = v.get_data();
+        return (Wide(limbs[1]) << 64) | limbs[0];
+    };
+    auto sign63 = [](Wide n) {
+        const Wide s = Wide(1) << 62;
+        return ((n & (2*s-1)) ^ s) - s;
+    };
+    std::mt19937_64 rng(73);
+    auto sample = [&]() {
+        Wide hi = rng();
+        return ((hi << 64) | rng()) & mask;
+    };
+    const char *level = std::getenv("VUL_REGRESSION_LEVEL");
+    const int count = level && std::string(level) == "full" ? 30000 : 256;
+    struct Input { Wide a, b; bool carry; };
+    for (int pass = 0; pass < 2; ++pass) {
+        sim_reset();
+        Input pending[DEPTH]{};
+        for (int cycle = 0; cycle < count + DEPTH; ++cycle) {
+            Input next{sample(), sample(), bool(rng() & 1)};
+            if (cycle == 0) next = {mask, mask, true};
+            if (cycle == 1) next = {0, 1, true};
+            if (cycle == 2) next = {Wide(1)<<62, Wide(1)<<62, false};
+            if (cycle == 3) next = {mask, 0, true};
+            push(Operands{word(next.a), word(next.b), next.carry});
+            sim_nextcycle();
+            auto [a,b,carry] = pending[cycle % DEPTH];
+            auto z = sums();
+            auto p = products_out();
+            if (raw(z.sum) != ((a+b) & mask) || raw(z.diff) != ((a-b) & mask) ||
+                raw(z.adc) != a+b+carry ||
+                raw(p.product) != ((sign63(a)*sign63(b)) & ((Wide(1)<<126)-1)) ||
+                raw(p.low) != ((a*b) & ((Wide(1)<<83)-1))) {
+                std::printf("Arithmetic mismatch pass=%d cycle=%d\n", pass, cycle);
+                std::exit(1);
+            }
+            pending[cycle % DEPTH] = next;
+        }
+    }
+    std::printf("PASS wide arithmetic depth=%d split=%d\n", int(DEPTH), int(SPLIT));
+}

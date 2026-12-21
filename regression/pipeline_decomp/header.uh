@@ -1,0 +1,16 @@
+CONFIG(DEPTH, 3);
+CONFIG(SPLIT, 1);
+STRUCT(Operands) {
+    Int<127> a;
+    Int<127> b;
+    bool carry;
+};
+STRUCT(Results) {
+    Int<127> sum;
+    Int<127> diff;
+    Int<128> adc;
+};
+STRUCT(Products) {
+    Int<126> product;
+    Int<83> low;
+};

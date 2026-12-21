@@ -1,0 +1,31 @@
+#pragma once
+#include "header.uh"
+
+INTERFACE() {
+    SERVICE(step, ARG(bool) submit, ARG(uint8_t) rank, ARG(bool) run,
+            RESP(bool) admitted, RESP(bool) valid, RESP(uint32_t) slot, RESP(uint32_t) level);
+}
+
+// Each admitted task owns a slot until it is dispatched.
+IDPOOL(slots, 3, policy=round_robin, mode=free_first);
+PRIORITYMAP(ready, uint8_t, uint32_t, 3, order=max_first);
+REGISTER(saved_rank, uint8_t);
+
+SERVICE(step, ARG(bool) submit, ARG(uint8_t) rank, ARG(bool) run,
+        RESP(bool) admitted, RESP(bool) valid, RESP(uint32_t) slot, RESP(uint32_t) level) {
+    if (submit) {
+        slots.allocnext();
+        saved_rank.setnext(rank);
+    }
+    if (run) ready.popnext();
+    admitted = slots.allocated();
+    valid = ready.valid();
+    slot = ready.value();
+    level = ready.key();
+}
+
+TICK_IMPL() {
+    // Match the previous submission with its grant, even on idle cycles.
+    if (slots.allocated()) ready.pushnext(saved_rank, slots.id());
+    if (ready.valid()) slots.freenext(ready.value());
+}

@@ -1,0 +1,2 @@
+#pragma once
+CONFIG(FINAL_STAGE, 6);

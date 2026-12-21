@@ -4,3 +4,5 @@
 
 CONFIG(HEI, 2);
 CONFIG(WID, 2);
+
+ALIAS(MeshState, uint32_t, dims=[HEI, WID]);

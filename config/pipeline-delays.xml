@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Relative delay units. Each operation replaces the default rule.
+     Omitted coefficients are zero. See userguide/pipeline-delays.md. -->
+<pipeline-delays version="1" timing_relaxation_ratio="0.05">
+  <default base="1"/>
+
+  <!-- Carry propagation and partial-product generation / compression. -->
+  <operation name="Add"      minimum="0.25" base="0.0625" per_bit="0.013671875" per_level="0.03125"/>
+  <operation name="Subtract" minimum="0.25" base="0.125"  per_bit="0.013671875" per_level="0.03125"/>
+  <operation name="AddCarry" minimum="0.25" base="0.0625" per_bit="0.013671875" per_level="0.03125"/>
+  <operation name="Negate"   minimum="0.25" base="0.125"  per_bit="0.013671875" per_level="0.03125"/>
+  <operation name="Multiply" minimum="1" base="0.15" per_root_product="0.075" per_compressor_level="0.125" per_fanout_level="0.025"/>
+  <operation name="Divide"   base="1" per_bit="0.25" per_level="0.25"/>
+  <operation name="Modulo"   base="1" per_bit="0.25" per_level="0.25"/>
+
+  <!-- Parallel gates, reductions and comparisons. -->
+  <operation name="BitAnd"     base="0.2"   per_fanout_level="0.025"/>
+  <operation name="BitOr"      base="0.2"   per_fanout_level="0.025"/>
+  <operation name="BitXor"     base="0.3"   per_fanout_level="0.025"/>
+  <operation name="BitNot"     base="0.125" per_fanout_level="0.025"/>
+  <operation name="LogicalAnd" base="0.2"   per_level="0.15"/>
+  <operation name="LogicalOr"  base="0.2"   per_level="0.15"/>
+  <operation name="LogicalNot" base="0.125" per_level="0.15"/>
+  <operation name="Equal"      base="0.3" per_level="0.15"/>
+  <operation name="NotEqual"   base="0.3" per_level="0.15"/>
+  <operation name="Less"         base="0.25" per_level="0.2"/>
+  <operation name="LessEqual"    base="0.25" per_level="0.2"/>
+  <operation name="Greater"      base="0.25" per_level="0.2"/>
+  <operation name="GreaterEqual" base="0.25" per_level="0.2"/>
+  <operation name="ReduceOr"  per_level="0.15"/>
+  <operation name="ReduceAnd" per_level="0.15"/>
+  <operation name="ReduceXor" per_level="0.25"/>
+
+  <!-- Constant shifts and static wiring have zero selection levels. -->
+  <operation name="ShiftLeft"         per_select_level="0.3"/>
+  <operation name="ShiftRight"        per_select_level="0.3"/>
+  <operation name="Mux"               per_select_level="0.3" per_fanout_level="0.025"/>
+  <operation name="Case"              per_select_level="0.3" per_input="0.08"/>
+  <operation name="Lookup"            per_select_level="0.3"/>
+  <operation name="ArrayAccess"       per_select_level="0.3"/>
+  <operation name="DynamicBitSelect"  per_select_level="0.3"/>
+  <operation name="DynamicSlice"      per_select_level="0.3"/>
+  <operation name="DynamicWriteSlice" per_select_level="0.3" base="0.3"/>
+  <operation name="DynamicWriteBit"   per_select_level="0.3" base="0.3"/>
+
+  <operation name="Assign"/>
+  <operation name="Cast"/>
+  <operation name="ZeroExtend"/>
+  <operation name="SignExtend"/>
+  <operation name="Truncate"/>
+  <operation name="Slice"/>
+  <operation name="BitSelect"/>
+  <operation name="WriteSlice"/>
+  <operation name="WriteBit"/>
+  <operation name="Concat"/>
+  <operation name="Repeat"/>
+  <operation name="Aggregate"/>
+  <operation name="Call" base="1"/>
+</pipeline-delays>

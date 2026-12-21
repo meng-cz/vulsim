@@ -1,0 +1,48 @@
+#pragma once
+#include <defhelper.hpp>
+
+CONFIG(WORDS, 4);
+ALIAS(Pair, uint32_t, dims=[2]);
+STRUCT(Sample) {
+    uint32_t ram0;
+    uint32_t ram1;
+    uint32_t shared;
+    uint32_t rom0;
+    uint32_t rom1;
+    uint32_t reg;
+    bool ready;
+    bool valid;
+    uint32_t front;
+    uint32_t space;
+    uint32_t count;
+    uint32_t first;
+    uint32_t second;
+};
+
+ENUM(Phase) { Open = 2, Closed };
+STRUCT(Issue) {
+    uint32_t accepted;
+    uint32_t valid;
+    uint32_t head;
+    uint32_t tail;
+    uint32_t bypass;
+    uint32_t deadline;
+    uint32_t job;
+    uint32_t rank;
+    uint32_t slot;
+    uint32_t plain;
+};
+
+STRUCT(Arithmetic) {
+    uint32_t sum;
+    uint32_t carry;
+    uint32_t diff;
+    uint32_t neg;
+    uint32_t extended;
+    uint32_t product;
+    uint32_t mixed;
+    uint32_t bits;
+    uint32_t shifts;
+    uint32_t flags;
+    uint32_t packed;
+};

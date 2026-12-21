@@ -1,0 +1,32 @@
+#include <cstdio>
+#include <cstdlib>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Dispatch.vul");
+PROJECT(".");
+REQUEST(step, ARG(bool) submit, ARG(uint8_t) rank, ARG(bool) run,
+        RESP(bool) admitted, RESP(bool) valid, RESP(uint32_t) slot, RESP(uint32_t) level);
+
+SIMULATION() {
+    // -1 denotes no submission or no expected dispatch in this test only.
+    auto cycle = [&](int rank, bool run, bool expect_grant, int expected_slot, unsigned expected_rank) {
+        bool admitted = false, valid = false;
+        uint32_t slot = 0, level = 0;
+        step(rank >= 0, rank >= 0 ? rank : 0, run, admitted, valid, slot, level);
+        std::printf("admitted=%d valid=%d slot=%u priority=%u\n", admitted, valid, slot, level);
+        if (admitted != expect_grant || valid != (expected_slot >= 0) ||
+            slot != unsigned(valid ? expected_slot : 0) || level != expected_rank) std::exit(1);
+        sim_nextcycle();
+    };
+    cycle(2, false, false, -1, 0);
+    cycle(7, false, true,  -1, 0);
+    cycle(7, false, true,  -1, 0);
+    cycle(5, true,  true,  -1, 0); // All slots are occupied.
+    cycle(5, true,  false,  1, 7); // Retry as slot 1 is returned.
+    cycle(-1, true, true,   2, 7); // Older equal-priority task ran first.
+    cycle(-1, true, false,  0, 2); // Read before the retry enters the queue.
+    cycle(-1, true, false,  1, 5);
+    cycle(-1, false, false, -1, 0);
+}

@@ -1,0 +1,13 @@
+REGISTER(total, uint32_t);
+QUERY(processed, uint32_t) { return total.get(); }
+TICK_IMPL() {
+    uint8_t n = rx.valid();
+    if (n && tx.ready() >= n) {
+        auto input = rx.deq();
+        std::array<uint32_t, 3> output = {
+            input[0] + uint32_t(OFFSET), 0, input[1] + uint32_t(OFFSET)
+        };
+        tx.enq(output, Int<3>(n == 2 ? 5 : 1));
+        total.setnext(total.get() + n);
+    }
+}

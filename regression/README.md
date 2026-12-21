@@ -1,0 +1,117 @@
+# 主项目回归测试
+
+**开发中每次修改后运行 `lite`，每个版本提交前运行 `full`。** 在仓库根目录执行 [regression.sh](../regression.sh)。脚本会先用 CMake 配置并构建工具，依赖安装见 [README](../README.md#测试环境依赖)。
+
+| 命令 | 使用时机 | 检查范围 |
+| --- | --- | --- |
+| `bash regression.sh` | 每次修改后 | 默认遍历全部回归工程，检查生成、接口和代表性行为 |
+| `bash regression.sh full` | 每个版本提交前 | 包含 `lite`，并执行全部语法、诊断、集成和长周期测试 |
+| `bash regression.sh --help` | 查询参数 | 显示用法，不构建工程 |
+
+也可显式指定 `lite`、`--lite` 或 `--full`。一次只能选择一个级别。两个级别都自动收集 `regression/*.py` 和 `regression/*/Main.utb`，默认检查 C++ 仿真、原生 RTL 和 CIRCT RTL 三条路径。
+
+本地尚未配置 CIRCT 时，可以使用 `bash regression.sh --no-circt` 或 `bash regression.sh full --no-circt`。该选项同时跳过 Python 专项中的 CIRCT 检查。版本提交前请在配置好全部后端的环境中运行 `bash regression.sh full`。
+
+## 1. lite 开发回归
+
+`lite` 覆盖全部回归工程。修改声明、公共类型或接口后，即使出错的工程与当前开发的功能无关，也能在日常回归中发现生成和编译问题。
+
+| 路径 | lite | full |
+| --- | --- | --- |
+| C++ 仿真 | 编译并运行所有工程。冒烟工程和流水线空泡工程运行短序列，流水线回调工程逐周期检查握手和调用顺序，其他工程用 `-O0` 加快编译，保留原有测试输入 | 所有工程使用生成的 `run.sh`，冒烟工程增加随机和穷举输入 |
+| 原生 RTL、CIRCT RTL | 冒烟、流水线空泡、流水线回调和宽算术拆分工程运行短序列仿真，分频阵列、时钟调度和跨域转接工程执行完整序列。其余工程使用 Verilator 生成模型，按模型头文件编译检查实际 C++ 驱动，检查端口访问和类型是否匹配 | 所有工程编译、链接并运行 Verilator 模型，检查周期行为 |
+| Python 专项 | 运行全部脚本。声明、实例数组、流水线和预制件专项减少重复仿真或配置组合，保留生成、结构和诊断检查 | 运行全部配置、负例和仿真 |
+
+例如，修改数组端口后，`lite` 会检查矩阵阵列、DMA、查询和流水线实例等路径。[子实例数组专项](generator_array_instances.py) 会统计 2×2 示例和 4×4 矩阵阵列生成的类、RTL 模块及实例数量，检查单个坐标的波形，并通过 C++ 和原生 RTL 仿真核对按列绑定参数及嵌套实例的计算结果。`full` 还会验证不同父模块复用同一子模块时的流水线请求回调，并检查二维实例 `arr[0][0]` 和一维实例 `arr__0[0]` 能否独立读出各自的值。其余工程的 RTL 输出和时序由 `full` 逐一验证。
+
+[时钟调度工程](clock_schedule/Main.utb) 在三条路径检查同频错相、嵌套分频、显式根时钟、停钟和中途复位。域内的负优先级服务要求普通子实例先于本地 Tick 计算。[调度专项](generator_scheduling_connectivity.py) 检查两阶段调用只生成一次、分频阵列中的请求流水线只分配本地调度器，以及域内更新环仍会报错。
+
+[分频与异步队列专项](generator_asyncqueue.py) 在三条路径逐周期运行[嵌套分频示例](../example/asyncqueue/Main.utb)，并验证连接诊断和 RTL 发布配置。空读、超额写入和重复操作的断言检查在 `lite` 覆盖 C++ 与原生 RTL，在 `full` 增加 CIRCT。两个级别还在三条路径运行[阵列工程](asyncqueue/Main.utb)，检查分频域中的结构体传输、单比特掩码、容量查询、延迟请求和带在途数据的复位。
+
+该专项还运行[独立时钟示例](../example/cdc/Main.utb)，逐时隙检查根时钟停止、传输中复位、同拍采样和双向同步延迟。`full` 另对两个后端的发布 RTL 运行 Verilator 静态检查。[跨域转接工程](cdc/Main.utb) 在三个后端执行，验证叶节点时钟与中间转接模块无关，并检查单槽 CDC 的容量返回。
+
+[流水线请求专项](generator_pipeline_requests.py) 在 C++ 和原生 RTL 上运行[结算示例](../example/pipeline_requests/README.md)，检查条件请求、握手拒绝、响应传递和写回时机。另检查非法级数、重复绑定、逆序调用、局部 lambda 中的非法请求、RTL 反向依赖及发布目录。对标量重复调用、数组同下标重复调用和批量调用与单端口重叠，分别检查 `-m` 与 `-t --release` 的诊断，并验证 `if constexpr` 依据布尔字面量或局部常量舍弃的调用不占用端口。无写回的[子模块工程](pipeline_requests/Worker.vul) 也参与三个后端的开发回归。
+
+[流水线回调工程](pipeline_callbacks/Main.utb) 在三个后端上各运行 24 个周期。测试台故意逆序声明服务，检查子模块通过父模块服务间接调用时的响应传递。另一个请求在握手成功时消耗最后一个名额，用于检查同周期重复求值时的握手结果和响应。用例还区分了流水线提前返回与局部 lambda 返回。
+
+嵌套调用在第 2 级执行 `permit` 和 `route`，第 4 级用 `report` 发送结果。每周期先调用普通服务 `ping`，检查它立即返回正确的响应，同时确认流水线的服务尚未触发。调用 `sim_nextcycle()` 后，再核对握手结果和跨级传递的数据。
+
+[流水线空泡工程](pipeline_bubbles/Router.vul) 在三个后端上运行 8 级流水线。短序列包含交替空泡、连续发射、满流水线复位、256 种主路径控制位组合和用固定种子生成的 256 个随机周期。第 3 级的 `probe`、`reserve`、`mix` 可以在同一周期依次传值。第 6 级的 `shortcut` 可以提前返回，同时另一笔输入在第 1 级调用 `decode`。
+
+[参考模型](pipeline_bubbles/Main.utb) 在发射时根据输入和目标周期预测每次服务调用，检查 `push` 返回时没有提前触发流水线回调，逐周期核对事务编号、参数、调用顺序、有效位和写回数据。空泡期间检查输出保持，复位后检查已清除的输入不会继续发出请求。测试失败时日志给出随机种子、周期、检查项和实际值、期望值。
+
+[生成路径检查](smoke_paths.py) 检查多文件头的依赖顺序、循环包含诊断和实现版本选择。它还用阵列工程检查坐标绑定、通配连接和跟踪代码，用 DMA 工程检查事务调度和请求转发，并对含预制件的发布版 RTL 运行 Verilator lint。
+
+[预制件专项](generator_components.py) 在三条路径运行 [AsyncRelay](../example/component_async/Main.utb)，检查独立时钟域的双向传输、背压、暂停、复位及错误接口。full 另验证省略类型和宽度的接口，并检查两种发布版 RTL。该专项的 lite 路径检查参数匹配、同名私有模块与 ROM 隔离、文件去重和 RTL 编译顺序，并运行多实现 VUL 仿真。full 路径还会对多实现数组运行原生 RTL 与 CIRCT 的 Verilator 仿真。
+
+[RTL 发布检查](generator_release.py) 检查发布目录的文件类型，使用普通模式生成的外部驱动仿真发布版 RTL。`lite` 验证 8 位 ROM 的稀疏地址、重复写入和位宽截断。`full` 增加 72 位卷积核 ROM，并在原生和 CIRCT 后端上运行这两组用例。
+
+[冒烟工程](smoke/Smoke.vul) 将下列配置放在同一模块中，每个后端只编译一次。[测试程序](smoke/Main.utb) 用短序列逐周期核对结果。
+
+| 原语或接口 | 关键配置与检查点 |
+| --- | --- |
+| `REGISTER`、`WIRE`、`SERVICE`、`QUERY`、`TICK_IMPL` | 标量与数组、多写端口优先级、枚举状态、握手接受与拒绝、周期内传值和复位 |
+| `PIPELINE` | 有效位配对与无有效位两种声明，检查数据延迟、空拍和复位 |
+| `BRAM`、`ROM` | 双读双写、同址读旧值、高号写端口优先、单端口 1RW、双端口 ROM 文件初始化 |
+| `QUEUE` | 单宽与多宽、非二次幂深度、满队列并发出入、部分出入、回绕与清空 |
+| `SET`、`MAP`、`SYNCSET`、`SYNCMAP` | 单路与多路、组合读、同步读、读写优先级、同键并发写、哈希冲突、FIFO / LRU / MRU、删除与清空 |
+| `LINKEDLIST` | 两端不同的读写优先级、禁用单端口组和同周期插入取出 |
+| `PRIORITYQUEUE`、`PRIORITYMAP` | 纯键与键值、结构体键、截位和原始键返回、最大或最小优先、空队列读写冲突 |
+| `IDPOOL` | 最小编号与轮转选择、并发分配、重复归还、当周期和下周期复用 |
+| `Int<N>` | 边界值、进位、符号扩展、混合符号比较和乘法、移位、归约、拼接、重复和位段读写 |
+
+## 2. full 完整回归
+
+完整回归对所有工程运行三个后端的仿真，并增加以下检查。
+
+- [声明语法](declaration_api.py) 对照[声明参数表](../doc/userguide/0-declarations.md)，检查位置参数与命名参数的等价性、无参数宏、非法组合和编辑器接口。其余 Python 专项检查源码扫描、版本选择、事务连接、子实例数组、查询、组件导入、波形、流水线及端口诊断。
+- [存储与整数运算](smoke/Main.utb) 增加两段各 15,000 周期的固定种子随机读写，用数组和双端队列作参考。整数运算遍历全部 65,536 对 8 位输入，用原生 C++ 整数计算期望值。
+- [单端口表](maps/Main.utb)、[多端口表](maps_mp/Main.utb)、[链表](linkedlist/Main.utb)、[优先队列](priorityqueue/Main.utb)、[优先级映射](prioritymap/Main.utb)、[编号池](idpool/Main.utb) 和 [任务调度](priority_dispatch/Main.utb) 各运行 30,000 周期，并检查末尾尚未返回的结果。
+- [流水线专项](generator_pipeline.py) 覆盖 1、2、3、4、8 五种延迟。每种配置都运行 [流水线测试](pipeline/Main.utb)，包含 30,000 周期随机输入以及连续有效、空拍、保持和复位序列。
+- [流水线请求](pipeline_requests/Main.utb) 对所有后端执行 30,000 周期比对，覆盖隐式总延迟、同级请求、连续发射、跳过调用、跨模块转发和复位清空。专项另测首级调用、末级请求与写回同级，以及同级数组端口按逆下标顺序传递响应。
+- 集成工程还包括 [矩阵乘法阵列](array/README.md)、[双通道 DMA](dma2/README.md)、[链表与映射](collections/Main.utb)、[卷积](conv8/Main.utb)、[AES](aes1/Main.utb) 和 [32 位乘法](mulu32/Main.utb)。
+
+### 相邻节点通信与脉动阵列
+
+[阵列专项](generator_mesh.py) 在 `lite` 中生成[有符号 8 位矩阵乘法示例](../example/systolic_int8/README.md)的 C++ 和原生 RTL，检查 16 个实例是否共用一个 PE 定义，并核对 24 条内部连接、乘积位宽、累加寄存器和输入延迟寄存器。专项还会临时生成 8×8 仿真工程，要求两种规模都使用一个连续对象数组、两个请求包装函数和按下标执行的循环。`full` 在 C++、原生 RTL 和 CIRCT RTL 上运行示例，逐拍核对 66 组矩阵。
+
+`full` 还会验证环形连接中同一请求向邻居和额外端口广播的行为。双向链用例 `registered-chain` 用 `[$+2-1]` 和 `[$-STEP]` 分别连接前后节点，在 C++ 和原生 RTL 仿真中逐拍核对两端的输出。随后运行 [3×4 环绕阵列](array/README.md#相邻节点与环绕连接)。测试逐条检查 84 条有向连接，包括两跳请求的响应回传和握手返回路径，再对 2,048 个周期中的节点状态进行比较。
+
+### 流水线算术拆分
+
+[拆分专项](generator_pipeline_decomp.py) 在两个级别下都检查缺省、显式关闭、非法配置、单级回退和多级拆分。它对[混合符号乘加](../example/pipeline_decomp/README.md)检查实际乘号数、分段、最长级估算并运行三个后端。`full` 另运行关闭拆分及单级配置，并在两个 RTL 后端逐周期核对第 2 级输入请求、第 4 级输出请求。
+
+[延迟配置专项](generator_pipeline_delays.py) 检查构建和打包后的配置、两个生成器的长短参数、非法 XML 的诊断及原有输出保护。它对照默认配置、固定乘法代价和按位宽估算的配置，检查实际 RTL 中的乘法数、非对称加法分段、放宽比例和关闭拆分时的基准延迟。`full` 还编译运行自定义配置下的仿真、原生及 CIRCT RTL。
+
+[宽算术工程](pipeline_decomp/Main.utb) 用原生 128 位无符号运算检查 127 位加减、带进位加法、双有符号乘法和低位截断。每轮 `lite` 运行 256 拍，`full` 运行 30,000 拍，均在三个后端执行两轮并检查复位。
+
+### 流水线空泡与同级请求
+
+`full` 对下列每种配置各运行 4 组固定种子，每组 10,000 个随机周期，覆盖普通随机流、稀疏输入、密集输入和连续多周期空泡。每组还会在随机周期复位，末尾排空流水线。三个后端使用相同的输入和握手判定。
+
+| 总级数 | decode | probe、reserve、mix | verify、audit、shortcut | publish | 检查重点 |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 1 | 1 | 1 | 1 | 最长 7 次请求同级传值并写回 |
+| 8 | 1 | 3 | 6 | 8 | 不同输入在各级重叠，末级请求与写回同级 |
+| 12 | 2 | 7 | 7 | 9 | 两组请求合并到第 7 级，最后一次请求后再等 3 级写回 |
+
+默认工程使用 8 级配置，[请求专项](generator_pipeline_requests.py) 另外生成 1 级和 12 级配置。测试要求 `probe`、`reserve` 和 `mix` 覆盖全部 8 种执行组合。对同时尝试 `reserve` 和 `verify` 的输入，还要求两次握手的 4 种结果分别覆盖前后相邻输入有效或为空泡的 4 种组合。只有实际完成写回的输入计入这些覆盖检查。
+
+## 3. 查看结果与复现
+
+- `lite` 按 Python 脚本和工程后端分别计数。默认最多并行运行 12 项，且不超过检测到的 CPU 数。可以用 `VUL_REGRESSION_JOBS=4 bash regression.sh` 调低并行数。每项的命令和输出保存在 `build/regression/lite/<名称>.log`，例如 `build/regression/lite/maps_mp-rtl.log`。
+- `full` 按 Python 脚本和工程计数。每个工程内的后端并行运行，全部选中后端成功才算通过。Python 诊断直接显示在终端，工程日志保存在 `build/<工程名>-sim.log`、`build/<工程名>-rtl.log` 和 `build/<工程名>-circt.log`。
+
+两个级别的计数单位不同。测试失败后脚本会继续执行其余项目，最后汇总失败项并返回非零值。两个级别共用工程输出目录，请依次运行。要进一步验证某个工程的行为，可在 `lite` 结束后直接运行生成的脚本，例如 `build/maps_mp-rtl/run.sh`。
+
+例如，构建后只复现冒烟工程的原生 RTL 测试，可以执行以下命令。
+
+```bash
+build/vulrtlgen -m regression/smoke/Main.utb -f -o build/check-smoke
+build/check-smoke/run.sh
+VUL_REGRESSION_LEVEL=full build/check-smoke/run.sh
+```
+
+第一遍运行短序列，第二遍增加随机存储访问和整数穷举。若要复现 CIRCT 路径，在生成命令中加入 `--circt`。若要复现 C++ 仿真，改用 `build/vulsimgen`。
+
+新增专项时，将 Python 脚本放在本目录，或在新建的子目录中提供 `Main.utb`。失败必须返回非零退出码。需要缩减耗时配置的 Python 专项可检查 `VUL_REGRESSION_LEVEL=lite`，单独运行时默认保留完整检查。涉及 CIRCT 的 Python 测试应遵循 `VUL_REGRESSION_CIRCT=0`。新增原语时，也请在冒烟工程中补充能区分关键配置的短序列和期望值。

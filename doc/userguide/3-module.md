@@ -43,7 +43,7 @@ VERSION(other_version) {
 
 除文件级 `PROJECT` 外，`INTERFACE()` 必须是模块中的第一个顶层宏，并且必须位于所有实现代码之前。`USE_VERSION(name);` 用于选择当前实际使用的实现版本；如果使用 `USE_VERSION`，它必须紧跟在 `INTERFACE()` 之后，后面必须定义至少一个 `VERSION(name) { ... }`，并且被 `USE_VERSION` 选中的版本必须存在。
 
-`INTERFACE()` 中只允许出现 `PARAMETER`、`REQUEST` 和不带代码块的 `SERVICE`、`QUERY` 声明：
+`INTERFACE()` 中只允许出现 `PARAMETER`、`REQUEST`、`ASYNCENQ`、`ASYNCDEQ` 和不带代码块的 `SERVICE`、`QUERY` 声明：
 
 ```cpp
 INTERFACE() {
@@ -58,7 +58,7 @@ INTERFACE() {
 
 如果定义了 `INTERFACE()` 但没有定义 `USE_VERSION(...)`，这是合法的；此时不能再定义任何 `VERSION(...)`，`INTERFACE()` 后面的顶层宏整体构成默认实现版本。
 
-实现版本中可以包含具体实现，例如 `CONFIG`、`STRUCT`、`REGISTER`、`WIRE`、`BRAM`、`QUEUE`、`CHILD_INSTANCE`、`CONNECT_*`、`SERVICE(...) { ... }` 和 `TICK_IMPL() { ... }`。无论是默认实现还是 `VERSION(name)`，都不能重新声明 `PARAMETER` 或 `REQUEST`；`SERVICE` 和 `QUERY` 必须提供代码块，并且必须对应 `INTERFACE` 中已经声明过的同名接口。所选实现必须实现全部 QUERY 声明，且返回类型必须匹配。
+实现版本中可以包含具体实现，例如 `CONFIG`、`STRUCT`、`REGISTER`、`WIRE`、`BRAM`、`QUEUE`、`ASYNCQUEUE`、`LINKEDLIST`、`MAP`、`PRIORITYQUEUE`、`PRIORITYMAP`、`IDPOOL`、`CHILD_INSTANCE`、`CONNECT_*`、`SERVICE(...) { ... }` 和 `TICK_IMPL() { ... }`。无论是默认实现还是 `VERSION(name)`，都不能重新声明 `PARAMETER`、`REQUEST`、`ASYNCENQ` 或 `ASYNCDEQ`；`SERVICE` 和 `QUERY` 必须提供代码块，并且必须对应 `INTERFACE` 中已经声明过的同名接口。所选实现必须实现全部 QUERY 声明，且返回类型必须匹配。
 
 解析时，工具会把 `INTERFACE()` 的内容和所选实现内容按顺序拼接后送入普通模块解析流程。因此接口中的 `SERVICE` 声明和实现中的 `SERVICE` 实现仍遵循普通前置声明规则：`ARG/RESP` 的数量、类型和名字、`dims`、`handshake` 必须一致；如果声明中显式写了 `priority=`，实现也必须写同样的 priority 值。嵌套域中的错误位置和 RTL debug 信息仍保留用户源文件中的原始行号。
 
@@ -444,7 +444,7 @@ SERVICE(recv, handshake=1, ready=q.deqvalid(), ARG(uint8_t) data) {
 
 ## 3.6 QUERY 与周期行为
 
-### QUERY(name, type) { ... }
+### QUERY(name, type, debug=false) { ... }
 
 定义只读查询接口：
 
@@ -468,6 +468,28 @@ QUERY 始终是普通无参函数，不接受 `dims` 或调用模板坐标。返
 
 `QUERY` 不参与 `CONNECT` 连接，没有 `ARG/RESP` 参数，代表当前周期稳定状态下的一次无副作用观测。`QUERY` 中只应读取本模块状态、组合线网、内置组件 query 或已引入的子实例 query。
 
+#### 仅用于调试的查询
+
+若只在仿真和调试时需要观测内部状态，可在接口声明中写 `debug=true`。例如，下面的模块对外提供就绪信号，调试时还可以读取完整计数值。
+
+```cpp
+INTERFACE() {
+    QUERY(ready, bool);
+    QUERY(cycle_count, uint32_t, debug=true);
+}
+
+REGISTER(cycle, uint32_t);
+TICK_IMPL() { cycle.setnext(cycle.get() + 1U); }
+QUERY(ready, bool) { return cycle.get() >= 4U; }
+QUERY(cycle_count, uint32_t) { return cycle.get(); }
+```
+
+`vulsimgen` 和普通的 `vulrtlgen` 都保留这两个查询。`vulrtlgen -r`（`--release`）只生成 `ready` 查询，省略 `cycle_count` 的端口和查询逻辑。两种 RTL 后端的行为相同。
+
+`debug` 默认为 `false`。前置声明和实现可以只在一处指定，若两处都写，取值必须一致。没有前置声明时，可直接写 `QUERY(cycle_count, uint32_t, debug=true) { ... }`。
+
+若父模块通过 `USE_CHILD_QUERY` 引出调试查询，发布模式也会省略对应的连线和别名。调用该别名的父模块查询也应标记为 `debug=true`。发布时保留的逻辑不能依赖调试查询。
+
 ### TICK_IMPL() { ... }
 
 定义模块每周期执行的行为：
@@ -482,7 +504,7 @@ TICK_IMPL() {
 
 ## 3.7 子实例与子接口引入
 
-### CHILD_INSTANCE(module, name, dims=[...], PARAM(param)=value, ...)
+### CHILD_INSTANCE(module, name, dims=[...], clock_div=1, clock_domain=..., clock_phase=0, PARAM(param)=value, ...)
 
 定义子模块实例：
 
@@ -497,8 +519,15 @@ CHILD_INSTANCE(DiagNode, mesh, dims=[HEI, WID], PARAM(WIDTH)=32);
 - `module`：子模块类型名称，对应项目中的 `module.vul` 文件或已导入的[预制件](10-components.md#在工程中使用)模块名。
 - `name`：子实例名称。
 - `dims`：子实例数组维度。省略时为标量子实例。
+- `clock_domain` 选择独立的顶层时钟源。默认继承父时钟。显式选择时只能声明 QUERY、ASYNCENQ、ASYNCDEQ 端口。
+- `clock_div` 指定相对所选时钟的整数分频倍率。缺省为 1。设置为 N > 1 时，默认从复位释放后的第 N 个上游周期开始，每 N 拍执行一次子模块的计算和提交。此时只允许声明 QUERY、ASYNCENQ 和 ASYNCDEQ 端口，详见[分频时钟域与 ASYNCQUEUE](15-asyncqueue.md)。
+- `clock_phase` 指定分频相位，默认 0，满足 `0 <= clock_phase < clock_div`。例如三分频中，相位 1 对应上游第 1、4、7 拍，相位 2 对应第 2、5、8 拍。
+
+显式指定 `clock_domain` 或设置 `clock_div > 1` 时，全局时钟直接驱动子实例的计算和提交。父模块只排列本地 Tick 和继承时钟的普通子实例。服务优先级、调用环和重复调用仍在每个时钟边界内独立检查。
 - `PARAM(param)=value`：覆盖子模块中的 `PARAMETER`。
 - `PARAM(param)=COORD(dim)`：将本级数组坐标绑定到子模块已有 `PARAMETER`；可只绑定部分维度，同一 `PARAM(param)` 只能赋值一次，常量赋值与坐标绑定互斥。绑定参数可显式下传，内部坐标不自动成为下级普通参数。详见第 8 章。
+
+当子模块是预制件时，生成器用每个实例求值后的公开参数[选择仿真或 RTL 实现](10-components.md#按实例参数选择实现)。同一数组中的元素可以通过 `COORD` 选中不同实现。
 
 ### USE_CHILD_SERVICE(instance, service, alias, dims=[N], ARG(...), RESP(...))
 
@@ -557,7 +586,7 @@ Status s = all[1][2];
 
 ## 3.8 连接声明
 
-连接 API 有四个宏名，差异来自连接两端是否属于子实例或当前模块边界。命名与参数顺序一一对应：
+普通事务连接 API 有四个宏名，差异来自连接两端是否属于子实例或当前模块边界。命名与参数顺序一一对应：
 
 - **C**: Child，子实例名
 - **R**: Request，请求端口名
@@ -620,6 +649,18 @@ CONNECT_CR_CS(mesh[$][?], right_out, mesh[$+1][?+1], left_in);
 
 ## 3.9 存储组件
 
+选择组件时，先看每次访问如何确定目标。
+
+| 访问方式 | 组件 | 常见用途 |
+| --- | --- | --- |
+| 按地址读取或写入 | [BRAM / ROM](6-bram.md) | 数据存储、查找表 |
+| 按到达顺序取出 | [QUEUE](7-queue.md) | 流水线缓冲 |
+| 分频或独立时钟域间按序传输 | [ASYNCQUEUE](15-asyncqueue.md) | 单生产者和单消费者，可分别指定批量宽度 |
+| 从头尾两端插入或取出 | [LINKEDLIST](12-linkedlist.md) | 栈、双端队列 |
+| 按键判断是否存在或取值 | [SET / MAP 系列](11-map.md) | 去重、缓存查找 |
+| 按优先级选取下一项 | [PRIORITYQUEUE / PRIORITYMAP](13-priorityqueue.md) | 就绪任务调度 |
+| 分配空闲编号，按编号归还 | [IDPOOL](14-idpool.md) | 事务标签、请求槽位 |
+
 ### BRAM(name, type, size, read_ports=1, write_ports=1, mode=generic)
 
 定义块 RAM：
@@ -652,9 +693,53 @@ QUEUE(q, uint32_t, 8, enq_width=3, deq_width=2);
 
 普通队列默认单 enq / 单 deq。显式设置 `enq_width` 或 `deq_width` 大于 1 时表示多端口队列。
 
+### LINKEDLIST(name, type, depth, ...)
+
+[多端口双向链表](12-linkedlist.md) 支持头尾两端同步查看、删除和插入。下面的链表在头部配置两个读端口，尾部配置两个写端口，其他端口组沿用默认的一个端口。
+
+```cpp
+LINKEDLIST(jobs, uint32_t, 16, head_read_ports=2, tail_write_ports=2,
+           head_mode=read_first, tail_mode=write_first, end_priority=head_first);
+```
+
+`jobs.pop_head_next<1>()` 请求取出头节点，下周期用 `jobs.head_valid<1>()` 和 `jobs.head_value<1>()` 读取结果。`jobs.push_tail_next<0>(v)` 请求尾插，下周期用 `jobs.tail_accepted<0>()` 确认是否成功。
+
+### SET、MAP、SYNCSET 和 SYNCMAP
+
+组相联表可只保存键，也可同时保存值。组合读当周期返回，同步读下一周期返回。所有写入在下一周期生效。详见[组相联集合与映射](11-map.md)。
+
+```cpp
+MAP(lines, uint32_t, uint64_t, ways=2, sets=16, policy=lru,
+    read_ports=2, write_ports=2);
+SYNCSET(pending, Int<16>, ways=4, mode=write_first);
+```
+
+四种表均可像 BRAM 一样配置 `read_ports` 和 `write_ports`，各至少为 1，默认均为 1。用 `lines.read<1>(k)` 和 `lines.value<1>()` 访问读端口 1。省略模板参数时使用端口 0。
+
+### PRIORITYQUEUE 和 PRIORITYMAP
+
+[优先队列与优先级映射](13-priorityqueue.md) 按键确定优先级，同级先入先出。前者只保存键，后者同时保存键和值。非整数键需要 `KeyHash`。
+
+```cpp
+PRIORITYQUEUE(ids, uint32_t, 8, order=min_first);
+PRIORITYMAP(ready, uint8_t, uint32_t, 8, read_ports=2, order=max_first);
+```
+
+用 `ids.pushnext(id)` 或 `ready.pushnext(rank, task)` 请求入队，下一周期查 `accepted()`。用 `ready.popnext<1>()` 请求出队，下一周期 `ready.valid<1>()` 为真时，用 `ready.key<1>()` 取回原始键，`ready.value<1>()` 取回任务。纯键队列只提供 `key()` 读取数据。
+
+### IDPOOL(name, size, ...)
+
+[编号池](14-idpool.md) 适合为事务分配唯一的标签，事务完成后按编号归还。
+
+```cpp
+IDPOOL(tags, 16, alloc_ports=2, free_ports=1, policy=round_robin);
+```
+
+`tags.allocnext<1>()` 请求分配，下一周期 `tags.allocated<1>()` 为真时使用 `tags.id<1>()` 取得编号。`tags.freenext(id)` 请求归还，下一周期用 `tags.freed()` 检查结果。
+
 ## 3.10 流水线块 PIPELINE
 
-`PIPELINE` 在模块实现或选定的 VERSION 中声明一个持续运行的计算流水线。其函数体只能访问输入参数、输出参数、类型、配置常量以及 header／HELPER 中的帮助函数，不能访问其他 VUL 组件或调用外部事务。
+`PIPELINE` 在模块实现或选定的 VERSION 中声明一个持续运行的计算流水线。其函数体只能访问输入参数、输出参数、类型、配置常量、header／HELPER 中的帮助函数及本流水线声明的请求。其他 VUL 组件仍须在流水线外访问。
 
 ```cpp
 PIPELINE(name=example, latency=3,
@@ -667,22 +752,102 @@ PIPELINE(name=example, latency=3,
 }
 ```
 
-`name, latency` 是必需属性，端点声明放在属性之后并以逗号分隔。latency 可使用 CONFIG、PARAMETER 常量，必须大于零。端点名称属于模块平铺命名空间：普通模块逻辑使用 `source.setnext<P>(value)`、`source_valid.setnext<P>(bool)` 写入输入，使用 `result.get()`、隐式转换、对应类型的只读索引读取输出。输入不提供读取接口，输出不提供写入或 hold/reset 控制接口。
+普通计算流水线必须指定 `name, latency`，端点声明放在属性之后并以逗号分隔。latency 可使用 CONFIG、PARAMETER 常量，必须大于零。端点名称属于模块平铺命名空间：普通模块逻辑使用 `source.setnext<P>(value)`、`source_valid.setnext<P>(bool)` 写入输入，使用 `result.get()`、隐式转换、对应类型的只读索引读取输出。输入不提供读取接口，输出不提供写入或 hold/reset 控制接口。
 
 IREG 接受 name、type、ports 和可选复位块。OREG 仅接受 name、type，禁止 ports 和复位块。两者都禁止 dims（包括空列表），且类型必须是非数组类型，不能通过 ALIAS 绕过；允许结构体类型含有数组字段。OREG 的内部写端口固定为一个。
 
-IVALID／OVALID 可同时省略；出现任一声明时，必须各声明且仅声明一个。它们固定为 bool 标量，不接受类型、维度或初始化块。IVALID 可设置 ports，沿用输入寄存器的仲裁规则；OVALID 只接受 name。
+普通计算流水线可省略 IVALID／OVALID，或各声明一个。含请求的流水线还可以只声明 IVALID。它们固定为 bool 标量，不接受类型、维度或初始化块。IVALID 可设置 ports，沿用输入寄存器的仲裁规则；OVALID 只接受 name。
 
 内部 IREG 等价于 const 值参数，OREG 等价于可写引用参数，可以先赋值后读取。IVALID 是可读的 const bool 参数，OVALID 不在函数体作用域内。OVALID 与数据具有相同延迟。rtlgen 要求所有执行路径完整定义 OREG；valid 信号对寄存器的控制会被 PIPELINE 隐式处理，用户不能仅在 valid 为 true 时赋值。simgen 不检查输出完整定义，也不检查可综合性。
+
+### 自动拆分宽整数运算
+
+在端点列表前设置 `decomp=1`，允许 RTLZZ 在这条流水线内把宽整数运算拆成多个可以独立调度的节点。省略该属性或指定 `decomp=0` 时保持运算完整。两种模式都使用[流水线延迟配置](pipeline-delays.md)。该属性接受常量表达式，可引用 CONFIG 和 PARAMETER，求值结果只能是 0 或 1。
+
+```cpp
+PIPELINE(mac, latency=4, decomp=1,
+    IREG(x, Int<97>), IREG(y, Int<73>), IREG(bias, Int<170>),
+    IVALID(iv), OREG(z, Int<170>), OVALID(ov)) {
+    z = x.sint() * y + bias;
+}
+```
+
+这条流水线每拍可接收一笔输入。输入在边沿 k 生效，输出仍在边沿 k+4 生效。原生和 CIRCT RTL 共用一个调度结果。simgen 直接计算原表达式，按声明延迟返回结果，可作为周期对照。用户无需声明部分积寄存器。有效位、空拍、复位和指定的 REQUEST 调用级保持原有语义。省略 latency 的纯请求流水线也能写 `PIPELINE(send, decomp=1, REQUEST(...), ...)`。
+
+| 优化后仍保留的标量运算 | 候选策略 |
+| --- | --- |
+| 乘法，参与计算的较宽操作数至少 48 位，较窄操作数至少 8 位 | 按位切分一侧或两侧，尝试矩形分块，最多 4×4。仅有符号操作数的最高分块按有符号数处理。部分积按位权对齐，以平衡加法树合并，舍去结果范围外的高位。 |
+| 结果至少 64 位的加法、减法、单比特进位的 `AddCarry` | 低位段先算，进位传给高位段。减法使用补码加法。候选包括等宽和不等宽分段，最多 8 段。 |
+
+调度器在优化后的完整依赖图上保留端口级数约束，同时考虑运算前后的组合逻辑。先比较多个运算一起拆分的效果，再逐个调整候选。每条流水线最多搜索 16 个高代价运算。只有预计能降低最长级延迟才采用拆分。单级流水线、常量运算和除法、取余等没有匹配策略的运算保持完整。开启选项不会自动增加 latency。
+
+在非发布版 `sim/top.sv.dbg` 中查找 `pipeline decomp`。多级流水线的 `intact_delay` 给出相同位宽模型下未拆分的最长级估算，`rewrites` 是实际拆分数。`tiles` 为两侧分块数，`segments` 按低位到高位列出段宽。`baseline_delay` 是选定计算图在寄存器优化前的最长级估算，`final_delay` 和 `register_bits` 分别给出最终估算与内部寄存器位数。报告中的 `stage` 从 0 起算，声明中的 REQUEST 级数从 1 起算。
+
+这些数值用于比较候选方案。搜索范围有限，无法保证全局最优。目标器件的 DSP、布线和寄存器开销可能改变实际结果，应通过综合和静态时序分析确认。完整运行方法见[宽整数乘加示例](../../example/pipeline_decomp/README.md)。
+
+### 在指定级调用 REQUEST
+
+先在模块中声明请求的签名，再在流水线的端点列表中用 `REQUEST(name, stage=N)` 指定调用级数。下面的流水线在第 2 级查询单价。只有查询成功，才会在第 4 级提交金额。第 5 级写回票据号，未成交时写回 0。
+
+```cpp
+REQUEST(price, handshake=true, ARG(uint32_t) sku, RESP(uint32_t) unit_price);
+REQUEST(post, ARG(uint32_t) id, ARG(uint32_t) amount, RESP(uint32_t) receipt);
+
+PIPELINE(checkout, latency=5,
+    IREG(item, uint32_t), IREG(count, uint32_t), IVALID(issue),
+    REQUEST(price, stage=2), REQUEST(post, stage=4),
+    OREG(ticket, uint32_t), OVALID(complete)) {
+    uint32_t cost = 0;
+    uint32_t number = 0;
+    if (count != 0 && price(item, cost)) {
+        post(item, count * cost, number);
+    }
+    ticket = number;
+}
+```
+
+若一笔有效输入在边沿 k 生效，级数 N 对应边沿 k+N−1 到 k+N 之间的周期。请求的参数、握手结果和响应都属于这个周期。下一笔输入可以在边沿 k+1 生效。
+
+| 时间 | 本笔输入的行为 |
+| --- | --- |
+| 第 1 级，边沿 k 后 | 读取 item、count 和 issue。issue 为 false 时产生空拍 |
+| 第 2 级，边沿 k+1 后 | 数量非零时调用 price，成功时取得 cost |
+| 第 4 级，边沿 k+3 后 | price 成功时调用 post，取得 number |
+| 边沿 k+5 | ticket 和 complete 生效。complete 表示对应输入有效，成交与否由业务数据表示 |
+
+只需发出请求时，可省略输出寄存器和 latency。下面的流水线共 3 级，每笔有效输入只在第 3 级调用一次 notify。
+
+```cpp
+REQUEST(notify, ARG(uint32_t) value);
+PIPELINE(send, IREG(data, uint32_t), IVALID(send_valid),
+         REQUEST(notify, stage=3)) {
+    notify(data);
+}
+```
+
+- stage 是从 1 开始的整数常量表达式，可引用 CONFIG 和 PARAMETER。省略 latency 时取所有 stage 的最大值，与声明顺序无关。显式指定 latency 时必须满足 `1 <= stage <= latency`。有 OREG 或 OVALID 时必须指定 latency，最后一级可同时请求和写回。
+- 对同一笔输入，实际执行的请求级数必须单调不减。可用分支或短路表达式跳过某次调用。不同请求可以同级，后一次可以使用前一次的响应。
+- 嵌套调用先求实参，再执行外层请求。例如，`send(permit())` 先取得 `permit()` 的握手结果，等到 `send` 所在级再发送。C++ 不保证同一调用的多个实参按从左到右的顺序求值。有先后依赖时，请把各个实参中的请求拆成独立语句。
+- 请求沿用模块的签名、数组下标和连接规则。在流水线中声明的请求由该流水线独占，即使某条路径没有调用它，其他代码块也不能调用它，子模块也不能向它转发请求。数组各端口共用同一个 stage。
+- 每个具体端口只能有一处调用。批量调用占用数组的全部端口，不能再按下标调用。`if constexpr` 舍弃的分支不占用端口。普通条件分支仍参与检查，若两个分支要调用同一端口，请先选出参数，再调用一次。仅生成硬件时也遵循此规则。
+- 循环中可以调用请求，但同一个具体端口在一个周期内最多调用一次，握手被拒绝也计作一次。生成器不根据循环位置判定调用次数。启用断言的 C++ 仿真会在第二次调用同一服务端口时报告错误。
+- 流水线请求及其间接调用的服务不参与模块更新顺序的推导。`SERVICE` 的 `priority` 不能约束流水线和其他服务或 TICK 的相对执行顺序。设计时不得依赖这种先后关系。
+- 在流水线函数体中直接调用请求，不能在局部 lambda 内调用。局部 lambda 可以做纯计算，其中的 `return` 只退出 lambda。
+- 握手请求被拒绝时返回 false，不重试也不暂停。只在成功分支读取响应。跳过请求或握手失败都不改变输出时机。无 IVALID 时，复位结束后的第一个周期就会接收一笔输入，此时 IREG 仍可能是复位值。
+- simgen 为每笔输入创建 C++20 协程，到达调用点时等待目标级，唤醒后执行请求并继续计算。实际路径逆序时仿真报错。rtlgen 把请求的 valid、参数、ready 和响应端口固定在对应级，自动对齐跨级数据。若前一级信号依赖后一级响应，RTLZZ 会拒绝生成。非发布版 RTL 还会在末级检查同一笔输入的实际请求顺序，发布版不生成这项断言。
+
+完整的结算示例及逐周期检查见 [pipeline_requests](../../example/pipeline_requests/README.md)。
 
 ### 周期计数与有效位
 
 若输入寄存器的值在边沿 k 生效，计算结果和对应 valid 在边沿 k+latency 生效于输出寄存器。调用 setnext 本身尚未让输入值生效，必须从提交输入的边沿开始计数。
 
-父项目生成两侧寄存器，RTLZZ 插入 latency−1 级内部寄存器。simgen 通过 latency−1 级值缓冲模拟相同延迟；无 valid 时每周期计算，声明 valid 时只对有效输入计算。
+普通计算流水线由父项目生成两侧寄存器，RTLZZ 插入 latency−1 级内部寄存器。simgen 通过 latency−1 级值缓冲模拟相同延迟，无 valid 时每周期计算，声明 valid 时只对有效输入计算。
 
-流水线每周期推进，没有暂停或握手。OVALID 为 false 时数据不作保证。simgen 中，IVALID 为 false 时跳过组合函数，队尾无效时不写 OREG，但 valid 每周期正常推进。未写入的 IREG 和 IVALID 保持原值；IVALID 不会自动清零，需要发送单周期脉冲时应在下一周期明确写入 false。
+流水线每周期推进。OVALID 为 false 时数据不作保证。simgen 中，IVALID 为 false 时跳过组合函数，队尾无效时不写 OREG，但 valid 每周期正常推进。未写入的 IREG 和 IVALID 保持原值；IVALID 不会自动清零，需要发送单周期脉冲时应在下一周期明确写入 false。
 
 ### 初始化与复位
 
-IREG 遵循声明复位值，IVALID 初始化及复位为 false。OREG 禁止用户复位块，其复位值自动由整组输入复位值运行组合函数得到。复位后，输出和内部状态保持这些推导值。
+IREG 遵循声明复位值，IVALID 初始化及复位为 false。OREG 禁止用户复位块，普通计算流水线用整组输入复位值运行组合函数，推导输出和内部寄存器的初值。
+
+含请求的流水线在复位时清空所有在途输入，OREG 清零，OVALID 为 false。复位不会调用请求，也不会撤销此前已完成的事务。复位后，空拍不会发出请求或改写 OREG。

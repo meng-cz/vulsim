@@ -1,0 +1,6 @@
+#pragma once
+#include <defhelper.hpp>
+STRUCT(Packet) {
+    uint32_t seq;
+    Int<9> tag;
+};

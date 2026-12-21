@@ -1,0 +1,80 @@
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Top.vul");
+PROJECT(".");
+REQUEST(push, ARG(Vector8) column, ARG(Vector8) row, ARG(bool) first);
+QUERY(snapshot, Matrix32);
+
+SIMULATION() {
+    constexpr int K = 8;
+    using MatrixA = std::array<std::array<int8_t, K>, SIDE>;
+    using MatrixB = std::array<std::array<int8_t, SIDE>, K>;
+    using Result = std::array<std::array<int32_t, SIDE>, SIDE>;
+    std::mt19937 rng(0x84a32u);
+    Result expected{};
+    int cycles = 0;
+    auto advance = [&]() {
+        sim_nextcycle();
+        ++cycles;
+        const auto actual = snapshot();
+        for (int i = 0; i < SIDE; ++i) {
+            for (int j = 0; j < SIDE; ++j) {
+                const int32_t got = actual[i][j].to<int32_t>();
+                if (got != expected[i][j]) {
+                    printf("FAIL cycle=%d PE[%d][%d] got=%d expected=%d\n",
+                           cycles, i, j, got, expected[i][j]);
+                    std::exit(1);
+                }
+            }
+        }
+    };
+
+    auto multiply = [&](const MatrixA &a, const MatrixB &b, bool bubbles) {
+        std::array<int, K> launch{};
+        for (int k = 1; k < K; ++k)
+            launch[k] = launch[k-1] + 1 + (bubbles ? int(rng() % 4) : 0);
+
+        // An input accepted in cycle t reaches the accumulator at t + i + j + 2.
+        for (int t = 0; t <= launch[K-1] + 2 * SIDE; ++t) {
+            for (int k = 0; k < K; ++k) {
+                if (t == launch[k]) {
+                    Vector8 column{}, row{};
+                    for (int lane = 0; lane < SIDE; ++lane) {
+                        column[lane] = a[lane][k];
+                        row[lane] = b[k][lane];
+                    }
+                    push(column, row, k == 0);
+                }
+                for (int i = 0; i < SIDE; ++i) {
+                    for (int j = 0; j < SIDE; ++j) {
+                        if (t != launch[k] + i + j + 2) continue;
+                        if (k == 0) expected[i][j] = 0;
+                        expected[i][j] += int32_t(a[i][k]) * int32_t(b[k][j]);
+                    }
+                }
+            }
+            advance();
+        }
+    };
+
+    MatrixA a{};
+    MatrixB b{};
+    for (auto &row : a) row.fill(-128);
+    for (auto &row : b) row.fill(-128);
+    multiply(a, b, false);  // 131072, above the signed 16-bit range
+    for (auto &row : b) row.fill(127);
+    multiply(a, b, true);   // -130048, checks sign extension and restart
+    for (int job = 0; job < 64; ++job) {
+        for (auto &row : a) for (auto &v : row) v = int(rng() % 256) - 128;
+        for (auto &row : b) for (auto &v : row) v = int(rng() % 256) - 128;
+        multiply(a, b, job % 2 != 0);
+    }
+    printf("systolic_int8 PASS: 66 matrices, %d cycles\n", cycles);
+}

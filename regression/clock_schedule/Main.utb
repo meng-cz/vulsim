@@ -1,0 +1,35 @@
+#include <run.hpp>
+#include <cstdio>
+#include <cstdlib>
+TOP("Top.vul");
+PROJECT(".");
+QUERY(left, uint32_t);
+QUERY(right, uint32_t);
+QUERY(base, uint32_t);
+
+SIMULATION() {
+    for (unsigned length : {1u, 7u, 2000u}) {
+        sim_reset();
+        unsigned root = 0, io = 0, a = 0, b = 0;
+        for (unsigned t = 0; t < length; ++t) {
+            bool r = t >= 4 && t % 5 != 1;
+            bool w = t % 11 < 7;
+            uint64_t mask = (r ? CLK_root : 0) | (w ? CLK_io : 0);
+            root += r;
+            io += w;
+            if (w && io % 3 == 1) ++a;
+            if (w && io % 3 == 2) ++b;
+            if (t & 1u) sim_nextcycle(mask);
+            else { sim_execute(mask); sim_commit(); }
+            auto expected = [root](unsigned ticks) {
+                return ticks | (((ticks + 1) / 2) << 10) | (root << 20);
+            };
+            if (base() != root || left() != expected(a) || right() != expected(b)) {
+                std::printf("slot %u got %u %x %x expected %u %x %x\n",
+                            t, base(), left(), right(), root, expected(a), expected(b));
+                std::exit(1);
+            }
+        }
+    }
+    std::puts("clock schedule passed");
+}

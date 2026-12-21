@@ -1,20 +1,38 @@
+#include <cstdlib>
 #include <defhelper.hpp>
 #include <run.hpp>
+#include "header.uh"
+
+TOP("./Top.vul");
+PROJECT(".");
+QUERY(snapshot, MeshState);
 
 GLOBAL() {
     uint32_t tick = 0;
+    uint32_t seen = 0;
 }
 
 SERVICE(print, dims=[HEI], ARG(uint32_t) data) {
+    if (data != (IDX == 0 ? 0 : tick + 2)) std::exit(1);
+    seen |= 1u << IDX;
     printf("systolic2d tick=%u row=%u data=%u\n", tick, IDX, data);
 }
 
 SERVICE(spill, ARG(uint32_t) data) {
+    if (data != tick + 11) std::exit(2);
+    seen |= 4;
     printf("systolic2d tick=%u spill=%u\n", tick, data);
 }
 
 SIMULATION() {
     for (tick = 0; tick < 4; ++tick) {
         sim_nextcycle();
+        if (seen != (tick == 0 ? 4u : 7u)) std::exit(3);
+        seen = 0;
+        // The two left inputs differ. Only the upper one reaches the diagonal.
+        const auto state = snapshot();
+        if (state[0][0] != tick + 1 || state[0][1] != 0 ||
+            state[1][0] != tick + 10 || state[1][1] != tick + 2) std::exit(4);
     }
+    printf("systolic2d PASS\n");
 }

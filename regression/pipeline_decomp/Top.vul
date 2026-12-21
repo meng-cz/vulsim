@@ -1,0 +1,21 @@
+#include "header.uh"
+
+PIPELINE(arithmetic, DEPTH, decomp=SPLIT, IREG(x, Operands), OREG(z, Results)) {
+    z.sum = x.a + x.b;
+    z.diff = x.a - x.b;
+    z.adc = AddCarry(x.a, x.b, x.carry);
+}
+
+PIPELINE(products, DEPTH, decomp=SPLIT, IREG(y, Operands), OREG(p, Products)) {
+    Int<63> a = y.a.at<62,0>();
+    Int<63> b = y.b.at<62,0>();
+    p.product = a.sint() * b.sint();
+    p.low = Int<83>(y.a * y.b);
+}
+
+SERVICE(push, ARG(Operands) args) {
+    x.setnext(args);
+    y.setnext(args);
+}
+QUERY(sums, Results) { return z.get(); }
+QUERY(products_out, Products) { return p.get(); }

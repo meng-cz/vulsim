@@ -1,0 +1,7 @@
+#pragma once
+#include <defhelper.hpp>
+SERVICE(notify, ARG(uint32_t) data);
+QUERY(observed, uint32_t);
+REGISTER(last, uint32_t);
+SERVICE(notify, ARG(uint32_t) data) { last.setnext(data); }
+QUERY(observed, uint32_t) { return last.get(); }

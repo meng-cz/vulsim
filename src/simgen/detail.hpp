@@ -15,7 +15,7 @@
 #pragma once
 
 #include "simgen.h"
-#include "instance_graph.h"
+#include <set>
 
 namespace simgen::detail {
 
@@ -33,10 +33,29 @@ inline const string QueueClassName = "VulQueue";
 inline const string QueueMPClassName = "VulQueueMP";
 
 
+// An array is dense within one parameter variant, even for partial COORD bindings.
+struct ChildGroup {
+    string field;
+    vector<const VulStaticModuleInstance *> nodes;
+    bool indexed() const { return nodes.front()->inArray(); }
+};
+struct ChildSlot {
+    size_t group, index;
+};
+struct ChildLayout {
+    vector<ChildGroup> groups;
+    std::unordered_map<string, ChildSlot> slots;
+    explicit ChildLayout(const VulStaticModuleInstance &mod);
+    const VulStaticModuleInstance &node(const string &name) const;
+};
+
 struct ModuleGenContext {
-    const VulStaticModuleInstance mod;
-    const vector<VulTracedSignal> &traced_signals;
+    const VulStaticModuleInstance &mod;
+    const ModuleDefinition &definition;
+    const VulTraceTable &trace_table;
     const string mod_class_name;
+    const ChildLayout children;
+    std::set<string> parent_types;
     vector<string> decl_include_field;
     vector<string> decl_public_field;
     vector<string> decl_private_field;
@@ -55,23 +74,41 @@ struct ModuleGenContext {
 
     vector<string> bram_resources_files;
 
-    ModuleGenContext(const VulStaticModuleInstance &original, const vector<VulTracedSignal> &signals)
-        : mod(concreteGenerationView(original)), traced_signals(signals),
-          mod_class_name(mod.simConcreteClassName()) {}
+    ModuleGenContext(const ModuleDefinition &group, const VulTraceTable &table)
+        : mod(*group.instances.front()), definition(group), trace_table(table),
+          mod_class_name(mod.simConcreteClassName()), children(mod) {
+        for (const auto &node : group.instances)
+            parent_types.insert(node->parent->simConcreteClassName());
+    }
 };
 
 vector<string> genHeaderPrelude();
-string childPtrFieldName(const string &name, const vector<ConfigRealValue> &indices);
-string childPtrFieldName(const VulStaticModuleInstance &parent, const string &name);
-bool childIsArrayTemplate(const VulStaticModuleInstance &mod);
-const VulStaticModuleInstance &findChildTemplateByName(const VulStaticModuleInstance &mod, const string &name);
+string indexExpression(vector<string> &out, const vector<size_t> &values,
+                       const string &index, const string &table);
+void emitChildStorage(ModuleGenContext &ctx);
+void emitAsync(ModuleGenContext &ctx);
+void emitClockSchedule(const VulStaticModuleInstance &top, vector<string> &out,
+                       const vector<string> &clear_guards, bool scheduled, bool tracing);
+string wrapperName(const VulStaticModuleInstance &node, const string &port);
+void emitForwardService(ModuleGenContext &ctx, const VulStaticReqServ &port);
+void emitSchedule(ModuleGenContext &ctx, vector<string> &out);
 string _genStaticMemberTypeStr(const VulStaticBundleMember &member);
 vector<string> _genStaticBundle(const VulStaticBundle &bundle);
 void emitLocalDeclarations(ModuleGenContext &ctx);
+struct ServiceCallGuard {
+    ServiceCallGuard(const string &module, const VulStaticReqServ &port);
+    void emitDeclaration(vector<string> &out) const;
+    void emitClear(vector<string> &out) const;
+    void emitCheck(vector<string> &out) const;
+private:
+    string declaration, clear, flag, message;
+};
+
 void emitTransactions(ModuleGenContext &ctx);
 void emitResources(ModuleGenContext &ctx);
 void emitHierarchy(ModuleGenContext &ctx);
 void emitTicksAndHelpers(ModuleGenContext &ctx);
+void emitRequestPipeline(ModuleGenContext &ctx, const VulStaticPipeline &pipe);
 void emitTracing(ModuleGenContext &ctx);
 
 } // namespace simgen::detail

@@ -16,9 +16,11 @@
 
 #include "simgen.h"
 #include "rtlgen.h"
-#include <regex>
+#include "instance_graph.h"
 #include "debugmap.hpp"
 #include "argparse.hpp"
+#include "config_dir.hpp"
+#include "pipeline_config.hpp"
 #include "vullib.hpp"
 #include "output_dir.hpp"
 #include "resource_utils.hpp"
@@ -27,6 +29,7 @@
 #include <algorithm>
 #include <iostream>
 #include <fstream>
+#include <iomanip>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -332,85 +335,6 @@ inline static std::string joinNames(const std::vector<std::string> &names) {
     return out;
 }
 
-namespace {
-struct ArrayRTLVariant {
-    shared_ptr<VulStaticModuleInstance> module;
-    vector<string> ports;
-    string implementation;
-};
-string coordinateCondition(const VulStaticModuleInstance &module) {
-    string out;
-    const auto coords = module.coordinateContext();
-    for (size_t i = 0; i < coords.size(); ++i) {
-        if (i) out += " && ";
-        out += "__vul_idx_" + std::to_string(i) + " == " + std::to_string(coords[i]);
-    }
-    return out;
-}
-vector<string> arrayRTLWrapper(const vector<ArrayRTLVariant> &variants) {
-    const auto &first = *variants.front().module;
-    struct Port { string direction, high, name, length; bool packed = false; };
-    vector<vector<Port>> shapes;
-    const std::regex syntax(R"(^\s*(input|output)\s+(?:\[([^:]+):0\]\s+)?([A-Za-z_][A-Za-z_0-9]*)(?:\[([^\]]+)\])?\s*,?\s*$)");
-    for (const auto &variant : variants) {
-        vector<Port> ports;
-        for (const auto &line : variant.ports) {
-            std::smatch match;
-            if (!std::regex_match(line, match, syntax)) throw VulException("Cannot parameterize RTL port: " + line);
-            ports.push_back({match[1], match[2].matched ? match[2].str() : "0", match[3], match[4], match[2].matched});
-        }
-        if (!shapes.empty() && ports.size() != shapes.front().size()) throw VulException("Coordinate-dependent interface port names are inconsistent");
-        shapes.push_back(std::move(ports));
-    }
-    vector<string> out{"`timescale 1ns/1ps\n", "module " + first.simClassName() + " #(\n"};
-    const auto coords = first.coordinateContext();
-    for (size_t i = 0; i < coords.size(); ++i)
-        out.push_back("parameter int unsigned __vul_idx_" + std::to_string(i) + " = 0" + (i + 1 == coords.size() ? "" : ",") + "\n");
-    out.push_back(") (\n");
-    auto select = [&](size_t port, bool length) {
-        const string fallback = length ? shapes.back()[port].length : shapes.back()[port].high;
-        bool same = true;
-        for (const auto &shape : shapes) if ((length ? shape[port].length : shape[port].high) != fallback) same = false;
-        if (same) return fallback;
-        string expression = fallback;
-        for (size_t i = variants.size() - 1; i-- > 0;) {
-            const string value = length ? shapes[i][port].length : shapes[i][port].high;
-            expression = "((" + coordinateCondition(*variants[i].module) + ") ? " + value + " : " + expression + ")";
-        }
-        return expression;
-    };
-    for (size_t p = 0; p < shapes.front().size(); ++p) {
-        const auto &port = shapes.front()[p];
-        bool packed = false;
-        for (const auto &shape : shapes) {
-            if (shape[p].name != port.name || shape[p].direction != port.direction || shape[p].length.empty() != port.length.empty())
-                throw VulException("Coordinate-dependent interface shape is incompatible: " + port.name);
-            packed |= shape[p].packed;
-        }
-        out.push_back(port.direction + " " + (packed ? "[" + select(p, false) + ":0] " : "") + port.name
-            + (port.length.empty() ? "" : "[" + select(p, true) + "]") + (p + 1 == shapes.front().size() ? "" : ",") + "\n");
-    }
-    out.push_back(");\n");
-    for (const auto &[name, index] : first.parameter_coordinate_indices)
-        out.push_back("localparam " + name + " = __vul_idx_" + std::to_string(index) + ";\n");
-    string valid;
-    for (size_t v = 0; v < variants.size(); ++v) {
-        const string condition = coordinateCondition(*variants[v].module);
-        if (!valid.empty()) valid += " || ";
-        valid += "(" + condition + ")";
-        out.push_back("generate if (" + condition + ") begin : __vul_variant_" + std::to_string(v) + "\n");
-        out.push_back(variants[v].implementation + " __implementation (\n");
-        for (size_t p = 0; p < shapes.front().size(); ++p) {
-            const auto &name = shapes.front()[p].name;
-            out.push_back("." + name + "(" + name + ")" + (p + 1 == shapes.front().size() ? "" : ",") + "\n");
-        }
-        out.push_back(");\nend endgenerate\n");
-    }
-    out.push_back("initial begin if (!(" + valid + ")) $fatal(1, \"Invalid array coordinate parameters\"); end\nendmodule\n");
-    return out;
-}
-}
-
 static int runVulRTLGen(int argc, char * argv[]) {
 
     argparse::ArgumentParser parser("vulrtlgen", "Vul RTL Generator");
@@ -426,6 +350,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
     parser.add_argument("-l", "--lib")
         .help("sets the directory for runtime library files (default: ./vullib)")
         .default_value(std::string("./vullib"));
+    addConfigDirectoryOption(parser);
     parser.add_argument("-p", "--project")
         .help("sets the first directory searched for header.uh or header/**/*.uh, before Main/Top PROJECT and the Top directory")
         .default_value(std::string(""));
@@ -433,7 +358,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
         .help("maximum concurrent module processes (default: 1)")
         .default_value(std::string("1"));
     parser.add_argument("-r", "--release")
-        .help("emit RTL without intermediate C++ or debug files")
+        .help("emit only hardware RTL, embedding ROM data and omitting debug QUERY ports and logic")
         .default_value(false)
         .implicit_value(true);
     parser.add_argument("--circt")
@@ -441,7 +366,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
         .default_value(false)
         .implicit_value(true);
     parser.add_argument("-c", "--component").append().help("import a component directory or .vulcomp");
-    parser.add_argument("-C", "--component-lib").append().help("import packages from a component library directory");
+    parser.add_argument("-C", "--component-lib").append().help("search a component library recursively (repeatable, first match wins)");
     parser.add_argument("-f", "--force")
         .help("overwrite a non-empty output directory without prompting")
         .default_value(false)
@@ -454,6 +379,8 @@ static int runVulRTLGen(int argc, char * argv[]) {
         return 1;
     }
 
+    const vulcomponent::Imports imports(parser.get<vector<string>>("--component"),
+                                       parser.get<vector<string>>("--component-lib"));
     const bool release = parser.get<bool>("--release");
     const bool use_circt = parser.get<bool>("--circt");
     string top_file = parser.get<std::string>("--top");
@@ -463,51 +390,46 @@ static int runVulRTLGen(int argc, char * argv[]) {
     string lib_dir = parser.get<std::string>("--lib");
     bool force = parser.get<bool>("--force");
     const unsigned processes = positiveCount(parser.get<std::string>("-j"), "-j");
+    const auto config_dir = configDirectory(parser, argv[0], out_dir);
+    const auto timing = loadPipelineConfig(config_dir / "pipeline-delays.xml");
 
     if (top_file.empty() && main_file.empty()) {
         std::cerr << "Error: Specify -t/--top, -m/--main, or a TestMain with TOP(...)." << std::endl;
         return 1;
     }
     VulErrorContextGuard _err{"generating project from " + proj_dir};
-    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file,
-        {parser.get<vector<string>>("--component"), parser.get<vector<string>>("--component-lib")}, VulComponentBackend::RTL);
+    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file, imports, VulComponentBackend::RTL);
 
     proj_dir = project.project_dir_path;
 
     // Determine the unique generated modules before launching workers so the
     // dashboard can display a stable total task count.
-    std::deque<shared_ptr<VulStaticModuleInstance>> bfs_queue;
-    std::unordered_set<std::string> generated_module_paths;
     std::unordered_set<std::string> copied_resources;
     std::vector<shared_ptr<VulStaticModuleInstance>> modules;
-    bfs_queue.push_back(project.top_module_instance);
-    while (!bfs_queue.empty()) {
-        auto mod_instance = bfs_queue.front();
-        bfs_queue.pop_front();
-        for (const auto &child : mod_instance->children) {
-            bfs_queue.push_back(child);
-        }
-
-        if (mod_instance->component) {
-            if (!mod_instance->component->rtl)
-                throw VulException("Component " + mod_instance->module_name + " has no RTL implementation at " +
-                    mod_instance->concatInstancePath("::"));
-            continue;
-        }
-        if (project.used_components.contains(mod_instance->simClassName()) ||
-            project.used_components.contains(mod_instance->rtlConcreteClassName()))
+    const auto definitions = groupModuleDefinitions(project.top_module_instance);
+    std::map<std::string, std::filesystem::path> external_modules;
+    for (const auto &definition : definitions) {
+        const auto &selection = definition.instances.front()->component;
+        if (!selection) continue;
+        const auto &impl = selection->implementation;
+        const auto source = selection->package->root / impl.source;
+        auto [existing, inserted] = external_modules.emplace(impl.rtl_module, source);
+        if (!inserted && existing->second != source)
+            throw VulException("Conflicting component RTL module " + impl.rtl_module + " in " +
+                existing->second.string() + " and " + source.string() + ". Set distinct rtl module names");
+    }
+    for (const auto &definition : definitions) {
+        const auto &mod_instance = definition.instances.front();
+        if (mod_instance->component) continue;
+        if (external_modules.contains(mod_instance->rtlConcreteClassName()))
             throw VulException("Generated RTL name conflicts with component module at " +
                 mod_instance->concatInstancePath("::"));
 
-        const std::string hls_path = mod_instance->rtlConcreteHlsPath();
-        if (!generated_module_paths.insert(hls_path).second) {
-            continue;
-        }
-        modules.push_back(std::move(mod_instance));
+        modules.push_back(mod_instance);
     }
 
     std::filesystem::path out_path(out_dir);
-    vulcomponent::validateOutputPath(project.components, out_path);
+    imports.validateOutputPath(out_path);
     if (!prepareOutputDirectory(out_path, out_dir, force)) {
         return 1;
     }
@@ -515,68 +437,38 @@ static int runVulRTLGen(int argc, char * argv[]) {
     if (!project.used_components.empty()) {
         VulErrorContextGuard guard("writing component RTL file list");
         vector<string> file_list;
-        for (const auto &[name, package] : project.used_components) {
-            package->copyFiles(*package->rtl, out_path);
+        for (const auto &[name, files] : project.used_components) {
+            const auto &package = project.components.at(name);
+            package->copyFiles(files, out_path);
             file_list.push_back("+incdir+" + package->outputPath().generic_string());
-            for (const auto &file : package->rtl->sources)
+            for (const auto &file : files.sources)
                 file_list.push_back("\"" + (package->outputPath() / file).generic_string() + "\"");
         }
-        writeLinesToFile(file_list, (out_path / "components.f").string());
+        if (release) {
+            std::cout << "[vulrtlgen] Component compilation order and include paths relative to the output directory:\n";
+            for (const auto &line : file_list) std::cout << line << '\n';
+        } else {
+            writeLinesToFile(file_list, (out_path / "components.f").string());
+        }
     }
 
-    std::map<string, vector<ArrayRTLVariant>> array_variants;
-    std::map<string, string> shared_implementations;
     ModuleTasks tasks(processes, static_cast<unsigned>(modules.size()));
     for (const auto &mod_instance : modules) {
         const std::string hls_path = mod_instance->rtlConcreteHlsPath();
 
-        VulErrorContextGuard _err("generating code for module instance: " + mod_instance->simClassName());
+        VulErrorContextGuard _err("generating code for module instance: " + mod_instance->rtlConcreteClassName());
 
         if (processes == 1) {
-            std::cout << "[vulrtlgen] module " << mod_instance->simClassName()
+            std::cout << "[vulrtlgen] module " << mod_instance->rtlConcreteClassName()
                       << ": generating RTL skeleton and API-inline logic\n";
         }
         auto codes = rtlgen::genModuleRTL(
             *mod_instance,
             project.global_configlib,
             project.global_bundlelib,
-            project.global_helper_codes
+            project.global_helper_codes,
+            release, proj_dir, project.global_helper_debug
         );
-        string implementation = mod_instance->rtlConcreteClassName();
-        bool duplicate_implementation = false;
-        if (!mod_instance->coordinateContext().empty()) {
-            const std::regex own_logic("\\bLogicSubModule_" + implementation + "\\b");
-            const std::regex own_module("\\b" + implementation + "\\b");
-            string signature = mod_instance->rtlSvPath();
-            auto normalized = [&](const string &line) {
-                return std::regex_replace(std::regex_replace(line, own_logic, "__vul_logic"), own_module, "__vul_implementation");
-            };
-            for (const auto &line : codes.logic_hls_codes) signature += normalized(line);
-            for (const auto &unit : codes.pipelines) {
-                signature += unit.name + ":" + std::to_string(unit.latency);
-                for (const auto &line : unit.source) signature += normalized(identifierReplace(line, unit.top_function, "__vul_pipeline_" + unit.name));
-                for (const auto &line : unit.reset_source) signature += normalized(identifierReplace(line, unit.reset_top, "__vul_pipeline_reset_" + unit.name));
-            }
-            signature += "\n// Framework\n";
-            for (const auto &line : codes.rtl_skeleten_codes) signature += normalized(line);
-            auto [shared, inserted] = shared_implementations.emplace(signature, implementation);
-            duplicate_implementation = !inserted;
-            implementation = shared->second;
-        }
-        if (!mod_instance->coordinateContext().empty()) {
-            ArrayRTLVariant variant{mod_instance, {}, implementation};
-            bool in_ports = false;
-            for (const auto &line : codes.rtl_skeleten_codes) {
-                if (line.starts_with("module ")) { in_ports = true; continue; }
-                if (in_ports && line.starts_with(");")) break;
-                if (in_ports) {
-                    string port = line;
-                    while (!port.empty() && (port.back() == '\n' || port.back() == '\r')) port.pop_back();
-                    variant.ports.push_back(std::move(port));
-                }
-            }
-            array_variants[mod_instance->rtlSvPath()].push_back(std::move(variant));
-        }
         // Shared resources are copied only by the coordinator, once per path.
         for (const auto& resource : codes.resource_files) {
             if (!copied_resources.insert(resource).second) continue;
@@ -586,8 +478,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
             std::filesystem::create_directories(destination.parent_path());
             std::filesystem::copy_file(source, destination);
         }
-        tasks.launch(mod_instance->simClassName(), [&](TaskReporter &reporter) -> int {
-        if (duplicate_implementation) return 0;
+        tasks.launch(mod_instance->rtlConcreteClassName(), [&](TaskReporter &reporter) -> int {
         const auto hls_out_path = out_path / hls_path;
         // The frontend still needs a source file; remove it on every exit in release mode.
         struct IntermediateCleanup {
@@ -605,7 +496,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
                                   1024, release, use_circt,
                                   processes > 1
                                       ? std::function<void(const std::string &)>([&reporter](const std::string &step) { reporter.progress(step); })
-                                      : std::function<void(const std::string &)>{});
+                                      : std::function<void(const std::string &)>{}, &timing);
         if (!rtlzz_result.ok) {
             std::filesystem::path error_dbg_path;
             if (!release) {
@@ -638,6 +529,19 @@ static int runVulRTLGen(int argc, char * argv[]) {
             std::move(rtlzz_result.debug_codelines);
         writeLinesToFile(codes.rtl_skeleten_codes, (out_path / sv_path).string());
         if (!release) vulDebugWriteMapToFile(codes.rtl_skeleten_debug_lines, (out_path / (sv_path + ".dbgmap")).string());
+        if (!release) {
+            const auto path = out_path / (sv_path + ".signals");
+            std::ofstream index(path);
+            index << "VUL-SIGNALS 1 " << mod_instance->rtlConcreteClassName() << '\n';
+            for (const auto &[name, trace] : codes.signal_traces) {
+                index << name << ' ' << trace.rtl_line << ' ' << trace.relation;
+                for (const auto &loc : trace.locations)
+                    index << ' ' << std::quoted(loc.file) << ' ' << loc.line << ' ' << loc.column;
+                index << '\n';
+            }
+            index.close();
+            if (!index) throw VulException("Failed to write signal index " + path.string());
+        }
         if (!release && !rtlzz_debug_codelines.empty()) {
             writeLinesToFile(rtlzz_debug_codelines, (out_path / (sv_path + ".dbg")).string());
         }
@@ -652,9 +556,6 @@ static int runVulRTLGen(int argc, char * argv[]) {
         }
         return 1;
     }
-
-    for (const auto &[path, variants] : array_variants)
-        writeLinesToFile(arrayRTLWrapper(variants), (out_path / path).string());
 
     std::cout << "[vulrtlgen] Summary:\n";
 
@@ -673,13 +574,17 @@ static int runVulRTLGen(int argc, char * argv[]) {
         if (!std::filesystem::exists(lib_path) || !std::filesystem::is_directory(lib_path)) {
             throw VulException("Library directory does not exist: " + lib_dir);
         }
-        for (const auto &filename : VulRTLLibFiles) {
+        auto copy_library_file = [&](std::string_view filename) {
             std::filesystem::path src_file = lib_path / filename;
             if (!std::filesystem::exists(src_file) || !std::filesystem::is_regular_file(src_file)) {
                 throw VulException("Runtime library file does not exist: " + src_file.string());
             }
             std::filesystem::path dst_file = out_path / filename;
             std::filesystem::copy_file(src_file, dst_file);
+        };
+        for (auto file : VulRTLLibFiles) copy_library_file(file);
+        if (!release) {
+            for (auto file : VulRTLDriverHeaders) copy_library_file(file);
         }
     }
 
