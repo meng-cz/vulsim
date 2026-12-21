@@ -1,0 +1,34 @@
+#include <cstdio>
+#include <cstdlib>
+
+TOP("./Top.vul");
+PROJECT(".");
+
+REQUEST(store, ARG(Int<65>) data);
+QUERY(snapshot, Int<65>);
+
+SIMULATION() {
+    auto check = [&](Int<65> expected) {
+        if (snapshot() != expected) {
+            std::fprintf(stderr, "65-bit Verilator port did not round-trip\n");
+            std::exit(1);
+        }
+    };
+
+    sim_reset();
+    check(Int<65>(0));
+
+    const Int<65> high = Cat(Int<1>(1), Int<64>(0x89abcdef01234567ULL));
+    store(high);
+    sim_nextcycle();
+    check(high);
+
+    const Int<65> low = Cat(Int<1>(0), Int<64>(0xfedcba9876543210ULL));
+    store(low);
+    sim_nextcycle();
+    check(low);
+
+    sim_reset();
+    check(Int<65>(0));
+    std::printf("65-bit Verilator port round-trip passed\n");
+}
