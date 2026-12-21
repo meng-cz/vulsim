@@ -40,17 +40,6 @@
 
 #include <array>
 
-inline constexpr int64_t clog2(int64_t value) {
-    if (value <= 1) return 0;
-    int64_t result = 0;
-    int64_t threshold = 1;
-    while (threshold < value) {
-        threshold <<= 1;
-        ++result;
-    }
-    return result;
-}
-
 // Editor declarations cover the positional scalar subset. Named declarations
 // and bracketed dimension lists are checked by vul, not by the C++ preprocessor.
 // No definitions here participate in simulation or RTL generation.

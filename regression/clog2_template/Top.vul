@@ -1,0 +1,20 @@
+INTERFACE() {
+    PARAMETER(WIDTH, 40);
+    SERVICE(load, ARG(Int<clog2(WIDTH)>) data);
+    QUERY(result, Int<clog2(WIDTH)>);
+}
+
+REGISTER(saved, Int<clog2(WIDTH)>);
+
+HELPER() {
+    template <int N>
+    Int<N> invert_bits(Int<N> value) {
+        return ~value;
+    }
+}
+
+SERVICE(load, ARG(Int<clog2(WIDTH)>) data) {
+    saved.setnext(invert_bits<clog2(WIDTH)>(data));
+}
+
+QUERY(result, Int<clog2(WIDTH)>) { return saved.get(); }
