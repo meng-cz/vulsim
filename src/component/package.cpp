@@ -40,7 +40,7 @@ struct ZipReader {
 std::shared_ptr<const fs::path> extract(const fs::path &file) {
     ZipReader archive;
     auto &zip = archive.zip;
-    if (!mz_zip_reader_init_file(&zip, file.c_str(), 0))
+    if (!mz_zip_reader_init_file(&zip, file.string().c_str(), 0))
         throw VulException("Cannot open component ZIP: " + file.string());
 
     struct Entry { fs::path path; bool directory; };
@@ -86,7 +86,7 @@ std::shared_ptr<const fs::path> extract(const fs::path &file) {
             fs::create_directories(target);
         } else {
             fs::create_directories(target.parent_path());
-            if (!mz_zip_reader_extract_to_file(&zip, i, target.c_str(), 0))
+            if (!mz_zip_reader_extract_to_file(&zip, i, target.string().c_str(), 0))
                 throw VulException("Cannot extract component ZIP entry: " + entry.path.string());
         }
     }
@@ -236,7 +236,7 @@ Json readManifest(const fs::path &path) {
         throw VulException("Expected a component directory or .vulcomp archive");
     ZipReader archive;
     auto &zip = archive.zip;
-    if (!mz_zip_reader_init_file(&zip, path.c_str(), 0))
+    if (!mz_zip_reader_init_file(&zip, path.string().c_str(), 0))
         throw VulException("Cannot open component ZIP: " + path.string());
     const int index = mz_zip_reader_locate_file(&zip, "manifest.json", nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
     if (index < 0) throw VulException("Missing component file: manifest.json");
