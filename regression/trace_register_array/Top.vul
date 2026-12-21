@@ -1,0 +1,10 @@
+INTERFACE() {
+    SERVICE(push, ARG(bool) bit0, ARG(bool) bit1);
+}
+
+REGISTER(flags, bool, dims=[2]);
+
+SERVICE(push, ARG(bool) bit0, ARG(bool) bit1) {
+    flags.setnext<0>(0, bit0);
+    flags.setnext<0>(1, bit1);
+}

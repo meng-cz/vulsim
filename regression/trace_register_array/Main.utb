@@ -1,0 +1,11 @@
+TOP("./Top.vul");
+PROJECT(".");
+REQUEST(push, ARG(bool) bit0, ARG(bool) bit1);
+
+SIMULATION() {
+    sim_reset();
+    for (unsigned i = 0; i < 16; ++i) {
+        push((i & 1) != 0, (i & 2) != 0);
+        sim_nextcycle();
+    }
+}

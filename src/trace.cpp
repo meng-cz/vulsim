@@ -256,9 +256,12 @@ VulTraceTable parseTraceOptions(const VulStaticProject &project, const vector<Vu
 
         vector<VulTracedSignal> all_signals;
         for (const auto &reg : instance_ptr->registers) {
+            if (applied_signal_path_matchers.empty()) break;
             vector<FlatField> flat_fields;
             uint32_t offset = 0;
-            flatten_type_signature(reg.signature, local_bundlelib, reg.name, offset, flat_fields);
+            // Register dimensions are stored separately from the element type.
+            flatten_member({reg.name, reg.signature, reg.dims}, local_bundlelib,
+                           reg.name, offset, flat_fields);
             for (const auto &f : flat_fields) {
                 VulTracedSignal signal;
                 signal.signal_path = f.name;
