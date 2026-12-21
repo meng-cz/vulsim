@@ -1,0 +1,20 @@
+#include <cstdio>
+#include <cstdlib>
+
+TOP("./Top.vul");
+PROJECT(".");
+REQUEST(write, ARG(Int<1>) index, ARG(Int<8>) word);
+QUERY(latest, Int<8>);
+QUERY(banks, Int<16>);
+
+SIMULATION() {
+    sim_reset();
+    if (latest() != Int<8>(0) || banks() != Int<16>(0)) std::abort();
+    write(Int<1>(1), Int<8>(0xA6));
+    sim_nextcycle();
+    if (latest() != Int<8>(0xA6) || banks() != Int<16>(0xA600)) std::abort();
+    write(Int<1>(0), Int<8>(0x31));
+    sim_nextcycle();
+    if (latest() != Int<8>(0x31) || banks() != Int<16>(0xA631)) std::abort();
+    std::puts("REGISTER_SV_KEYWORDS=PASS");
+}
