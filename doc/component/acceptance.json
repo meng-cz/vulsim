@@ -1,0 +1,1079 @@
+{
+  "revision": "2ec5dc7fd8f161b330cbf70b7eff8d0584fceae9",
+  "working_tree": "uncommitted implementation, 2026-12-22",
+  "commands": {
+    "lite": "VUL_REGRESSION_JOBS=10 VUL_COMPONENT_JOBS=7 bash regression.sh lite",
+    "full": "VUL_REGRESSION_JOBS=10 VUL_COMPONENT_JOBS=7 bash regression.sh full"
+  },
+  "seed": 37,
+  "results": [
+    {
+      "id": "B01",
+      "phase": "P0",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 6,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 6,
+        "negative_cases": 0
+      }
+    },
+    {
+      "id": "B02",
+      "phase": "P0",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 6,
+        "negative_cases": 1
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 14,
+        "negative_cases": 1
+      }
+    },
+    {
+      "id": "B03",
+      "phase": "P0",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 5,
+        "negative_cases": 1
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 25,
+        "negative_cases": 11
+      }
+    },
+    {
+      "id": "B04",
+      "phase": "P0",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 27,
+        "negative_cases": 26
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 27,
+        "negative_cases": 26
+      }
+    },
+    {
+      "id": "A11",
+      "phase": "P1",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 3,
+        "negative_cases": 2
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 3,
+        "negative_cases": 2
+      }
+    },
+    {
+      "id": "A12",
+      "phase": "P1",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 3,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 3,
+        "negative_cases": 0
+      }
+    },
+    {
+      "id": "A13",
+      "phase": "P1",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 2,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 6,
+        "negative_cases": 0
+      }
+    },
+    {
+      "id": "A14",
+      "phase": "P1",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 3,
+        "negative_cases": 1
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 3,
+        "negative_cases": 1
+      }
+    },
+    {
+      "id": "A15",
+      "phase": "P1",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "rtl"
+        ],
+        "commands": 1,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 9,
+        "negative_cases": 1
+      }
+    },
+    {
+      "id": "A21",
+      "phase": "P2",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "frontend"
+        ],
+        "commands": 12,
+        "negative_cases": 7
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "frontend"
+        ],
+        "commands": 12,
+        "negative_cases": 7
+      }
+    },
+    {
+      "id": "A22",
+      "phase": "P2",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 16,
+        "negative_cases": 9
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 22,
+        "negative_cases": 9
+      }
+    },
+    {
+      "id": "A23",
+      "phase": "P2",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 4,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 8,
+        "negative_cases": 0
+      }
+    },
+    {
+      "id": "A24",
+      "phase": "P2",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 6,
+        "negative_cases": 4
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 8,
+        "negative_cases": 4
+      }
+    },
+    {
+      "id": "A25",
+      "phase": "P2",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "frontend"
+        ],
+        "commands": 14,
+        "negative_cases": 13
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "frontend"
+        ],
+        "commands": 14,
+        "negative_cases": 13
+      }
+    },
+    {
+      "id": "A26",
+      "phase": "P2",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 4,
+        "negative_cases": 1
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 4,
+        "negative_cases": 1
+      }
+    },
+    {
+      "id": "A31",
+      "phase": "P3",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 13,
+        "negative_cases": 1
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 13,
+        "negative_cases": 1
+      }
+    },
+    {
+      "id": "A32",
+      "phase": "P3",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 4,
+        "negative_cases": 0,
+        "metrics": {
+          "component": "ReductionTree",
+          "seeds": [
+            37
+          ],
+          "random_cycles": 48,
+          "sim-generic": 708,
+          "rtl-generatedsv": 708
+        }
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 22,
+        "negative_cases": 0,
+        "metrics": {
+          "component": "ReductionTree",
+          "seeds": [
+            37,
+            38,
+            39
+          ],
+          "random_cycles": 1000,
+          "sim-generic": 12132,
+          "rtl-generic": 12132,
+          "circt-generic": 12132,
+          "rtl-generatedsv": 12132,
+          "circt-generatedsv": 12132
+        }
+      }
+    },
+    {
+      "id": "A33",
+      "phase": "P3",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 7,
+        "negative_cases": 5
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 7,
+        "negative_cases": 5
+      }
+    },
+    {
+      "id": "A34",
+      "phase": "P3",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 3,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 3,
+        "negative_cases": 0,
+        "metrics": {
+          "cold": {
+            "cache_hits": 0,
+            "describe_calls": 0,
+            "generate_calls": 1,
+            "instances": 1025,
+            "unique_artifacts": 2,
+            "unique_specs": 2
+          },
+          "warm": {
+            "cache_hits": 1,
+            "describe_calls": 0,
+            "generate_calls": 0,
+            "instances": 1025,
+            "unique_artifacts": 2,
+            "unique_specs": 2
+          },
+          "two_configurations": {
+            "cache_hits": 0,
+            "describe_calls": 0,
+            "generate_calls": 2,
+            "instances": 3,
+            "unique_artifacts": 3,
+            "unique_specs": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "A35",
+      "phase": "P3",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 17,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 17,
+        "negative_cases": 0
+      }
+    },
+    {
+      "id": "A36",
+      "phase": "P3",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 32,
+        "negative_cases": 24
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 32,
+        "negative_cases": 24
+      }
+    },
+    {
+      "id": "A41",
+      "phase": "P4",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 6,
+        "negative_cases": 0,
+        "metrics": {
+          "component": "FIFO",
+          "seeds": [
+            37
+          ],
+          "random_cycles": 48,
+          "sim-generic": 2176,
+          "rtl-generic": 2176,
+          "sim-nativevul": 2176
+        }
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 26,
+        "negative_cases": 0,
+        "metrics": {
+          "component": "FIFO",
+          "seeds": [
+            37,
+            38,
+            39
+          ],
+          "random_cycles": 1000,
+          "sim-generic": 17408,
+          "rtl-generic": 17408,
+          "circt-generic": 17408,
+          "sim-nativevul": 17408,
+          "rtl-nativevul": 17408,
+          "circt-nativevul": 17408
+        }
+      }
+    },
+    {
+      "id": "A42",
+      "phase": "P4",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 6,
+        "negative_cases": 0,
+        "metrics": {
+          "component": "BankedMemory",
+          "seeds": [
+            37
+          ],
+          "random_cycles": 48,
+          "sim-generic": 650,
+          "rtl-generic": 650,
+          "circt-generic": 650
+        }
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 14,
+        "negative_cases": 0,
+        "metrics": {
+          "component": "BankedMemory",
+          "seeds": [
+            37,
+            38,
+            39
+          ],
+          "random_cycles": 1000,
+          "sim-generic": 5410,
+          "rtl-generic": 5410,
+          "circt-generic": 5410
+        }
+      }
+    },
+    {
+      "id": "A43",
+      "phase": "P4",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 6,
+        "negative_cases": 4
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 28,
+        "negative_cases": 14
+      }
+    },
+    {
+      "id": "A44",
+      "phase": "P4",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 11,
+        "negative_cases": 2,
+        "metrics": {
+          "component": "DelayLine",
+          "seeds": [
+            37
+          ],
+          "random_cycles": 48,
+          "sim-generic": 48,
+          "rtl-generic": 48,
+          "circt-generic": 48,
+          "GeneratedCounter": {
+            "backends": [
+              "sim"
+            ],
+            "events": 112,
+            "status": "PASS"
+          }
+        }
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 17,
+        "negative_cases": 2,
+        "metrics": {
+          "component": "DelayLine",
+          "seeds": [
+            37,
+            38,
+            39
+          ],
+          "random_cycles": 1000,
+          "sim-generic": 1000,
+          "rtl-generic": 1000,
+          "circt-generic": 1000,
+          "GeneratedCounter": {
+            "module": "GeneratedCounter",
+            "backends": [
+              "sim",
+              "rtl",
+              "circt"
+            ],
+            "release": false,
+            "digest": "ea1cf40e80195be6026f2444fc8b13c090fa4f90460bccc27c2b54d45c7d7222",
+            "instances": {
+              "sim": [
+                {
+                  "path": "sim::top::forecast",
+                  "provider": "sim",
+                  "kind": "vul",
+                  "semantic_key": "607d20b3c4ffaa825f1327cc584204bf50620840ec10a5a5c53cafe8b2f7c770",
+                  "parameters": {
+                    "BIAS": 4294967263,
+                    "LOOKAHEAD": 3,
+                    "STEP": 17
+                  },
+                  "types": {},
+                  "options": {},
+                  "derived": {},
+                  "selected": true
+                },
+                {
+                  "path": "sim::top::ticks",
+                  "provider": "sim",
+                  "kind": "vul",
+                  "semantic_key": "2accdae04706086d3cc906519fa26c4b8e6cde44bc86a8724e0d0f03f8385986",
+                  "parameters": {
+                    "BIAS": 0,
+                    "LOOKAHEAD": 0,
+                    "STEP": 2
+                  },
+                  "types": {},
+                  "options": {},
+                  "derived": {},
+                  "selected": true
+                }
+              ],
+              "rtl": [
+                {
+                  "path": "sim::top::forecast",
+                  "provider": "rtl",
+                  "kind": "sv",
+                  "semantic_key": "607d20b3c4ffaa825f1327cc584204bf50620840ec10a5a5c53cafe8b2f7c770",
+                  "parameters": {
+                    "BIAS": 4294967263,
+                    "LOOKAHEAD": 3,
+                    "STEP": 17
+                  },
+                  "types": {},
+                  "options": {},
+                  "derived": {},
+                  "selected": true
+                },
+                {
+                  "path": "sim::top::ticks",
+                  "provider": "rtl",
+                  "kind": "sv",
+                  "semantic_key": "2accdae04706086d3cc906519fa26c4b8e6cde44bc86a8724e0d0f03f8385986",
+                  "parameters": {
+                    "BIAS": 0,
+                    "LOOKAHEAD": 0,
+                    "STEP": 2
+                  },
+                  "types": {},
+                  "options": {},
+                  "derived": {},
+                  "selected": true
+                }
+              ],
+              "circt": [
+                {
+                  "path": "sim::top::forecast",
+                  "provider": "rtl",
+                  "kind": "sv",
+                  "semantic_key": "607d20b3c4ffaa825f1327cc584204bf50620840ec10a5a5c53cafe8b2f7c770",
+                  "parameters": {
+                    "BIAS": 4294967263,
+                    "LOOKAHEAD": 3,
+                    "STEP": 17
+                  },
+                  "types": {},
+                  "options": {},
+                  "derived": {},
+                  "selected": true
+                },
+                {
+                  "path": "sim::top::ticks",
+                  "provider": "rtl",
+                  "kind": "sv",
+                  "semantic_key": "2accdae04706086d3cc906519fa26c4b8e6cde44bc86a8724e0d0f03f8385986",
+                  "parameters": {
+                    "BIAS": 0,
+                    "LOOKAHEAD": 0,
+                    "STEP": 2
+                  },
+                  "types": {},
+                  "options": {},
+                  "derived": {},
+                  "selected": true
+                }
+              ]
+            },
+            "status": "PASS",
+            "validation": {
+              "schema": "PASS",
+              "interface": "PASS",
+              "elaboration": "PASS",
+              "compile": "PASS",
+              "behavior": "PASS",
+              "equivalence": "PASS"
+            },
+            "builds": 3,
+            "seed": 37,
+            "runs": [
+              {
+                "seed": 37,
+                "cycles": 1000,
+                "events": {
+                  "sim": 2016,
+                  "rtl": 2016,
+                  "circt": 2016
+                }
+              }
+            ],
+            "events": 2016,
+            "timing_evidence": "compared_events"
+          }
+        }
+      }
+    },
+    {
+      "id": "A45",
+      "phase": "P4",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "rtl"
+        ],
+        "commands": 2,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 7,
+        "negative_cases": 0
+      }
+    },
+    {
+      "id": "A51",
+      "phase": "P5",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 5,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 5,
+        "negative_cases": 0
+      }
+    },
+    {
+      "id": "A52",
+      "phase": "P5",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 22,
+        "negative_cases": 6
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 24,
+        "negative_cases": 6
+      }
+    },
+    {
+      "id": "A53",
+      "phase": "P5",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 7,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 7,
+        "negative_cases": 0
+      }
+    },
+    {
+      "id": "A54",
+      "phase": "P5",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 8,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 8,
+        "negative_cases": 0
+      }
+    },
+    {
+      "id": "A55",
+      "phase": "P5",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "frontend"
+        ],
+        "commands": 1,
+        "negative_cases": 0
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "frontend"
+        ],
+        "commands": 1,
+        "negative_cases": 0
+      }
+    },
+    {
+      "id": "A56",
+      "phase": "P5",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 9,
+        "negative_cases": 6
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 9,
+        "negative_cases": 6
+      }
+    },
+    {
+      "id": "A61",
+      "phase": "P6",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 49,
+        "negative_cases": 17
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 50,
+        "negative_cases": 17
+      }
+    },
+    {
+      "id": "A62",
+      "phase": "P6",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 18,
+        "negative_cases": 7
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 20,
+        "negative_cases": 7
+      }
+    },
+    {
+      "id": "A63",
+      "phase": "P6",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 30,
+        "negative_cases": 11
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl"
+        ],
+        "commands": 42,
+        "negative_cases": 14
+      }
+    },
+    {
+      "id": "A64",
+      "phase": "P6",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 21,
+        "negative_cases": 9
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 21,
+        "negative_cases": 9
+      }
+    },
+    {
+      "id": "A65",
+      "phase": "P6",
+      "lite": {
+        "status": "PASS",
+        "backends": [
+          "sim"
+        ],
+        "commands": 11,
+        "negative_cases": 4
+      },
+      "full": {
+        "status": "PASS",
+        "backends": [
+          "sim",
+          "rtl",
+          "circt"
+        ],
+        "commands": 12,
+        "negative_cases": 5
+      }
+    }
+  ]
+}

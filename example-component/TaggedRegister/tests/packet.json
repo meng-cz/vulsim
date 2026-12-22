@@ -1,0 +1,7 @@
+{
+  "format_version": 1,
+  "module": "TaggedRegister",
+  "headers": ["header.uh"],
+  "types": {"T": "TestPacket"},
+  "parameters": {"TAG_BITS": "1 + bitwidth(T) / 8"}
+}

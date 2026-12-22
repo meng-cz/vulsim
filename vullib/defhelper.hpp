@@ -34,6 +34,7 @@
 
 #include <inttypes.h>
 #include <fixint.hpp>
+#include <vul_test.hpp>
 #include <ram.hpp>
 #include <storage.hpp>
 #include <queue.hpp>
@@ -59,6 +60,24 @@ inline constexpr int64_t clog2(int64_t value) {
 #define HELPER() inline namespace helper
 #define CONFIG(name, value) constexpr int64_t name = value;
 #define PARAMETER(name, value) constexpr int64_t name = value;
+// Editor declarations only. The VUL front end performs actual type and
+// constant binding at the call site, including TYPEOF and VALUEOF.
+#define BOOL_PARAMETER(name, value) constexpr bool name = value;
+#define TYPE_PARAMETER(name, ...) using name = VUL_IDE_FIRST(__VA_OPT__(__VA_ARGS__,) uint32_t);
+// A Main selection names a candidate that only exists in the DUT. Use
+// a placeholder in that case; the module declaration supplies the list.
+#define OPTION_PARAMETER(name, default_value, ...) \
+    __VA_OPT__(enum { __VA_ARGS__ };) \
+    constexpr auto name = VUL_IDE_FIRST(__VA_OPT__(default_value,) 0);
+#define DERIVED(name, value) constexpr auto name = value;
+#define EXPORT_VALUE(name, value) constexpr auto name = value;
+#define EXPORT_TYPE(name, type) using name = type;
+#define MODULE_ALIAS(...)
+#define TYPEOF(instance, name) uint32_t
+#define VALUEOF(instance, name) 1
+#define REQUIRE(expr, message)
+#define WHEN(expr) inline namespace VUL_IDE_CAT(vul_when_, __LINE__)
+#define bitwidth(type) 1
 #define ALIAS(name, type) using name = type;
 #define STRUCT(name) struct name
 #define ENUM(name) enum class name
@@ -99,6 +118,10 @@ inline constexpr int64_t clog2(int64_t value) {
 #define SERVICE(name, ...) \
     VUL_IDE_CAT(VUL_IDE_SERVICE_, VUL_IDE_IS_HS(VUL_IDE_FIRST(__VA_ARGS__)))(name __VA_OPT__(,) __VA_ARGS__)
 #define QUERY(name, type, ...) type name()
+// Signatures and argument names in inherited bodies are resolved by VUL.
+// Keep these definitions distinct from the editor's forward declarations.
+#define SERVICE_IMPL(name, ...) template<uint32_t IDX = 0> void __vul_impl_##name()
+#define QUERY_IMPL(name) auto __vul_impl_##name()
 #define TICK_IMPL() void tick()
 
 // Child aliases are supplied with their declared business signature for editor

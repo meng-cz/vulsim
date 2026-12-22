@@ -61,13 +61,21 @@ void instantiateModule(
     vulmodule::detail::InstantiationContext ctx(instance, temp, global_config);
     auto &local_config_lib = ctx.local_config_lib;
 
-    for (const auto &conf : temp.configs) {
-        VulErrorContextGuard _err{"Processing config '" + conf.name + "'"};
-        ConfigRealValue value = calculateConstexprValue(conf.value, local_config_lib);
-        local_config_lib[conf.name] = value;
-        instance.local_consts[conf.name] = value;
+    if (temp.is_bound) {
+        instance.bindings = temp.bindings;
+        instance.local_parameters = temp.bindings.parameters;
+        instance.local_consts = temp.bound_constants;
+        local_config_lib.insert(instance.local_parameters.begin(), instance.local_parameters.end());
+        local_config_lib.insert(instance.local_consts.begin(), instance.local_consts.end());
+    } else {
+        for (const auto &conf : temp.configs) {
+            VulErrorContextGuard _err{"Processing config '" + conf.name + "'"};
+            ConfigRealValue value = calculateConstexprValue(conf.value, local_config_lib);
+            local_config_lib[conf.name] = value;
+            instance.local_consts[conf.name] = value;
+        }
+        instance.local_parameters = resolveModuleParameters(temp, param_overrides, local_config_lib);
     }
-    instance.local_parameters = resolveModuleParameters(temp, param_overrides, local_config_lib);
 
     for (const auto &bundle : temp.bundles) {
         VulErrorContextGuard _err{"Processing bundle '" + bundle.name + "'"};

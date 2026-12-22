@@ -1,0 +1,18 @@
+TYPE_PARAMETER(T, uint32_t);
+PARAMETER(DEPTH, 16);
+BOOL_PARAMETER(ENABLE_FLUSH, false);
+OPTION_PARAMETER(MODE, NORMAL, NORMAL, FALL_THROUGH);
+REQUIRE(DEPTH > 0, "DEPTH must be positive");
+DERIVED(COUNT_WIDTH, clog2(DEPTH + 1));
+DERIVED(BYPASS, MODE == FALL_THROUGH);
+EXPORT_TYPE(Count, Int<COUNT_WIDTH>);
+EXPORT_VALUE(Size, DEPTH);
+
+SERVICE(enq, handshake=true, ARG(T) data);
+SERVICE(deq, handshake=true, RESP(T) data);
+SERVICE(cycle, ARG(bool) in_valid, ARG(T) data, ARG(bool) out_valid,
+        RESP(bool) in_ready, RESP(bool) out_ready, RESP(T) item);
+QUERY(count, Count);
+WHEN(ENABLE_FLUSH) {
+    SERVICE(flush);
+}

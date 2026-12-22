@@ -9,7 +9,7 @@
 
 当使用 `header/` 目录时，目录内 `.uh` 文件会通过 C++ 风格的 `#include` 关系建立解析顺序：被 include 的文件先解析，include 它的文件后解析；循环 include 会报错。每个文件都按单文件 `header.uh` 规则解析。
 
-全局 `CONFIG` 和全局 bundle（`STRUCT`、`ENUM`、`ALIAS`）共享同一个项目级命名域，不允许重名或覆盖；例如 `CONFIG(Word, 32)` 与 `STRUCT(Word)` 会报错。 导入预制件时，包头与项目头的同名符号按[包头合并规则](10-components.md#包头与全局符号)处理。
+全局 `CONFIG` 和全局 bundle（`STRUCT`、`ENUM`、`ALIAS`）共享同一个项目级命名域，不允许重名或覆盖；例如 `CONFIG(Word, 32)` 与 `STRUCT(Word)` 会报错。 导入预制件时，包头与项目头的同名符号按[包头合并规则](components/07-packages.md#包头与全局符号)处理。
 
 项目根目录查找顺序： `-p/--project` → Main 中的 `PROJECT`（如有）→ Top 模块文件中的 `PROJECT` → Top 文件所在目录的优先级查找项目 header。命令行相对路径基于当前工作目录，`PROJECT` 相对路径基于声明所在文件的目录。全部未找到时输出警告并跳过 header 解析。
 
@@ -49,7 +49,7 @@
 | 11 | \|\| | 左 | 逻辑或 |
 | 12 | ?: | 右 | 三元条件运算符 |
 
-其中 `clog2(expr)` 与 `@expr` 完全等价，只是函数写法在复杂表达式中通常更易读。
+其中 `clog2(expr)` 与 `@expr` 完全等价。操作数必须大于零。常量表达式按有符号 64 位整数求值，算术溢出、除数为零、移位量超出 0 到 63 的范围会报错。逻辑与、逻辑或和条件表达式按短路规则执行。
 
 如果参数表达式中引用了其他参数名，则会自动解析引用并计算最终值。例如：
 
@@ -72,9 +72,18 @@
 - `name`：常量的名称
 - `value`：常量的值表达式
 
-等价于：
+在生成的 C++ 中按整数常量保存。
+
 ```cpp
 constexpr int64_t name = value;
+```
+
+前端另外保留常量的布尔类型。布尔字面量、比较和逻辑运算的结果可以直接传给子实例的 `BOOL_PARAMETER`，经另一项 `CONFIG` 引用也保留该类型。数值为 0 或 1 的整数仍是整数。
+
+```cpp
+CONFIG(WIDTH, 19);
+CONFIG(WIDE, WIDTH > 16);
+CONFIG(PROJECT_FLUSH, WIDE);
 ```
 
 在编辑期辅助头 `defhelper.hpp` 中也提供了同名 `inline constexpr int64_t clog2(int64_t)`，因此在 C++ 补全与语法检查环境下可以直接书写 `clog2(...)`。
@@ -95,7 +104,8 @@ STRUCT(MyStruct) {
 
 成员变量类型可以是以下类型之一：
 - 标准整数类型：`int8_t`, `uint8_t`, `int16_t`, `uint16_t`, `int32_t`, `uint32_t`, `int64_t`, `uint64_t`
-- 其他已定义的结构体类型或别名类型
+- 其他已定义的结构体、枚举或别名类型
+- 任意位宽的无符号整数 `Int<N>`
 - bool 类型
 
 ## ENUM(name)
@@ -133,3 +143,29 @@ ALIAS(name=Matrix2, type=uint8_t, dims=[2, 3]);
 
 `dims=[]` 或省略维度表示普通别名；多维数组按维度列表嵌套 `std::array`。
 
+在端口和泛型实参上比较数组别名时，工具按从外到内的顺序合并各层维度，再核对元素类型。下例中 `Rows` 与 `Matrix` 可互换。`Columns` 和它们位数相同，但行列顺序不同，不能直接连接。
+
+```cpp
+ALIAS(Row, uint8_t, dims=[3]);
+ALIAS(Rows, Row, dims=[2]);
+ALIAS(Columns, uint8_t, dims=[3, 2]);
+```
+
+## 模块中引用头文件类型
+
+[模块泛型参数](3-module.md#模块的泛型参数与导出)可以接受项目头文件、预制件公开头文件或父模块局部作用域里的类型。在模块声明中使用 `bitwidth(T)` 获取硬件打包位宽。原生整数按 LP64 位宽处理，`bool` 为一位，`Int<37>` 为 37 位。结构体按字段声明顺序从低位向高位排列，字段之间没有填充。多维数组最后一维变化最快。枚举按最大编码值计算位宽，至少一位，负数编码保留 64 位。
+
+```cpp
+// header.uh
+ENUM(Tag) { Idle, First=5 };
+ALIAS(Chunks, Int<37>, dims=[2,3]);
+STRUCT(Payload) { Chunks words; Tag tag; int16_t delta; };
+```
+
+```cpp
+// 父模块
+REQUIRE(bitwidth(Payload)==241, "unexpected payload width");
+CHILD_INSTANCE(DelayLine, stage, TYPE(T)=Payload);
+```
+
+此例中六个分片合占 222 位，`tag` 占 3 位，`delta` 占 16 位。标量别名沿用目标类型，数组别名保留各维长度。两个独立声明的结构体即使同宽也不能直接互连。

@@ -157,7 +157,7 @@ sim_nextcycle();                      // 所有源各推进一拍
 
 ## 15.6 可运行案例
 
-[异步预制件](10-components.md#异步时钟域预制件) 展示如何在 `interface.vul` 公开两类异步端口，以及如何为它们编写原生 SV 端口。
+[异步预制件](components/06-implementations.md#异步时钟域预制件) 展示如何在 `interface.vul` 公开两类异步端口，以及如何为它们编写原生 SV 端口。
 
 [独立时钟案例](../../example/cdc/Main.utb) 使用三个时钟源，包含根时钟停顿、双边同时到沿、随机间隔、队列背压和传输中复位。将下面命令的 `example/asyncqueue` 替换为 `example/cdc` 即可运行，使用新的输出目录。
 

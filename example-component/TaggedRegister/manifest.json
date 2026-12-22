@@ -1,0 +1,11 @@
+{
+  "format_version": 1,
+  "module": "TaggedRegister",
+  "version": "1.0.0",
+  "interface": "interface.vul",
+  "test": "tests/Main.utb",
+  "timing": {"latency": {"write->payload": 1, "write->tag": 1}, "ii": 1, "query": "committed"},
+  "implementations": [
+    {"id": "shared", "kind": "vul", "backend": ["sim", "rtl"], "source": "behavior.vul"}
+  ]
+}

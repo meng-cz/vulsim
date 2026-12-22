@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "detail.hpp"
+#include "types/layout.hpp"
 #include <algorithm>
 #include <cctype>
 #include <unordered_set>
@@ -23,6 +24,11 @@ void staticalizeResources(InstantiationContext &ctx) {
     auto &instance = ctx.instance;
     const auto &temp = ctx.temp;
     const auto &local_config_lib = ctx.local_config_lib;
+    vulgeneric::PackedLayout layout(ctx.local_config_library);
+    auto capacity = [](ConfigRealValue depth, uint64_t bits, const string &resource) {
+        if (depth < 1 || !bits || uint64_t(depth) > UINT64_MAX / bits || depth > UINT32_MAX)
+            throw VulException("E_CONSTRAINT: invalid depth or capacity overflow for " + resource);
+    };
     // registers
     for (const auto &reg : temp.registers) {
         VulErrorContextGuard _err{"Processing register '" + reg.name + "'"};
@@ -35,7 +41,9 @@ void staticalizeResources(InstantiationContext &ctx) {
         static_reg.ports = 1;
         if (!reg.portnum.empty()) {
             ConfigRealValue portnum_value = calculateConstexprValue(reg.portnum, local_config_lib);
-            static_reg.ports = (portnum_value > 1) ? portnum_value : 1;
+            if (reg.role == VulRegisterRole::Ordinary && (portnum_value < 1 || portnum_value > UINT32_MAX))
+                throw VulException("E_CONSTRAINT: register ports must be positive and fit uint32_t");
+            static_reg.ports = portnum_value;
         }
         if (reg.role != VulRegisterRole::Ordinary) {
             const auto ports = reg.portnum.empty() ? 1 : calculateConstexprValue(reg.portnum, local_config_lib);
@@ -59,9 +67,12 @@ void staticalizeResources(InstantiationContext &ctx) {
         }
         static_reg.reset_codelines = reg.reset_codelines;
         static_reg.reset_codelines_debug = reg.reset_codelines_debug;
+        uint64_t bits = layout.type(static_reg.signature).width;
         for (const auto &dim : reg.dims) {
             ConfigRealValue dim_value = calculateConstexprValue(dim, local_config_lib);
             if (reg.role != VulRegisterRole::Ordinary && dim_value <= 0) throw VulException("Pipeline array dimension must be positive");
+            capacity(dim_value, bits, reg.name);
+            bits *= dim_value;
             static_reg.dims.push_back(dim_value);
         }
         instance.registers.push_back(std::move(static_reg));
@@ -128,6 +139,7 @@ void staticalizeResources(InstantiationContext &ctx) {
         if (static_bram.addr_size <= 1) {
             throw VulException("BRAM addr_size must be greater than 1");
         }
+        capacity(static_bram.addr_size, layout.type(static_bram.data_type).width, bram.name);
         static_bram.addr_width = static_cast<ConfigRealValue>(log2ceil(static_cast<uint64_t>(static_bram.addr_size)));
         const auto read_ports = calculateConstexprValue(bram.read_ports, local_config_lib);
         const auto write_ports = calculateConstexprValue(bram.write_ports, local_config_lib);
@@ -153,6 +165,9 @@ void staticalizeResources(InstantiationContext &ctx) {
         if (static_rom.addr_size <= 1) {
             throw VulException("ROM addr_size must be greater than 1");
         }
+        if (static_rom.data_width < 1 || static_rom.data_width > UINT32_MAX)
+            throw VulException("E_CONSTRAINT: invalid ROM data width for " + rom.name);
+        capacity(static_rom.addr_size, static_rom.data_width, rom.name);
         static_rom.addr_width = static_cast<ConfigRealValue>(log2ceil(static_cast<uint64_t>(static_rom.addr_size)));
         static_rom.read_ports = calculateConstexprValue(rom.read_ports, local_config_lib);
         static_rom.init_path = rom.init_path;
@@ -183,6 +198,9 @@ void staticalizeResources(InstantiationContext &ctx) {
             return false;
         };
         if (!integer(table.hash)) throw VulException("KeyHash with integer or Int<N> type required");
+        layout.type(table.hash);
+        layout.type(table.key);
+        layout.type(table.value);
         vector<FlatField> hash_fields;
         flatten_type_signature(table.hash, ctx.local_config_library, "hash", table.hash_width, hash_fields);
         flatten_type_signature(table.key, ctx.local_config_library, "key", table.key_width, table.key_fields);
@@ -229,6 +247,7 @@ void staticalizeResources(InstantiationContext &ctx) {
         VulStaticLinkedList list;
         list.name = decl.name;
         list.type = parseTypeSignature(decl.type, local_config_lib);
+        layout.type(list.type);
         flatten_type_signature(list.type, ctx.local_config_library, "value", list.width, list.fields);
         if (!list.width) throw VulException("Empty LINKEDLIST element");
         const auto depth = calculateConstexprValue(decl.depth, local_config_lib);
@@ -297,6 +316,7 @@ void staticalizeResources(InstantiationContext &ctx) {
         static_queue.name = queue.name;
         static_queue.type = parseTypeSignature(queue.type, local_config_lib);
         static_queue.depth = calculateConstexprValue(queue.depth, local_config_lib);
+        capacity(static_queue.depth, layout.type(static_queue.type).width, queue.name);
         static_queue.enq_width = calculateConstexprValue(queue.enq_width, local_config_lib);
         static_queue.deq_width = calculateConstexprValue(queue.deq_width, local_config_lib);
         instance.queues.push_back(std::move(static_queue));

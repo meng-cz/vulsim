@@ -1,0 +1,21 @@
+INTERFACE() {
+    TYPE_PARAMETER(T, uint32_t);
+    PARAMETER(DEPTH, 128);
+    PARAMETER(READ_PORTS, 8);
+    PARAMETER(WRITE_PORTS, 4);
+    REQUIRE(DEPTH > 1 && (DEPTH & (DEPTH - 1)) == 0, "DEPTH must be a power of two >= 2");
+    DERIVED(ADDR_WIDTH, clog2(DEPTH));
+    EXPORT_TYPE(Address, Int<ADDR_WIDTH>);
+    EXPORT_VALUE(Size, DEPTH);
+    SERVICE(read, dims=[READ_PORTS], ARG(Address) addr, RESP(T) data);
+    SERVICE(write, dims=[WRITE_PORTS], ARG(Address) addr, ARG(T) data);
+}
+
+// Reads see committed state. The lower-numbered writer wins a conflict.
+REGISTER(words, T, dims=[DEPTH], ports=WRITE_PORTS);
+SERVICE(read, dims=[READ_PORTS], ARG(Address) addr, RESP(T) data) {
+    data = words[addr.to<uint32_t>()];
+}
+SERVICE(write, dims=[WRITE_PORTS], ARG(Address) addr, ARG(T) data) {
+    words.setnext<IDX>(addr.to<uint32_t>(), data);
+}

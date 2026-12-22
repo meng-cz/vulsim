@@ -19,6 +19,7 @@
 #include "declaration_args.hpp"
 #include "module_handlers.hpp"
 #include "versioning.hpp"
+#include "types/specialize.hpp"
 #include "source_files.hpp"
 #include "../cppparse.hpp"
 
@@ -90,12 +91,13 @@ static void collectSimulationHeaders(
 }
 
 static vector<MacroEntry> readModuleEntries(VCPPModuleContext &context, const string &path,
-                                            const vulcomponent::Selection *simulation_model = nullptr) {
+                                            const vulcomponent::Selection *simulation_model = nullptr,
+                                            bool preview = false) {
     context.temp.filepath = path;
     auto stripped = stripComments(readFileLines(path));
     context.line_mapping = std::move(stripped.mapping);
     if (simulation_model) collectSimulationHeaders(context, stripped.lines, *simulation_model);
-    auto entries = findAllMacroEntries(stripped.lines);
+    auto entries = preview ? findPublicMacroEntries(stripped.lines) : findAllMacroEntries(stripped.lines);
     for (auto &entry : entries) {
         VulErrorContextGuard guard{"Declaration at " + context.getOriginalPosition(entry.pos)};
         if (entry.name == "REQUEST_CALLER")
@@ -105,14 +107,46 @@ static vector<MacroEntry> readModuleEntries(VCPPModuleContext &context, const st
     return entries;
 }
 
+vector<VulParameterSchema> scanParameterSchema(const string &filepath, bool *has_interface) {
+    VulErrorContextGuard guard{"scanning parameter schema in " + filepath};
+    VCPPModuleContext context;
+    auto entries = readModuleEntries(context, filepath, nullptr, true);
+    takeProjectPath(entries, context);
+    const bool embedded = !entries.empty() && entries.front().name == "INTERFACE";
+    if (has_interface) *has_interface = embedded;
+    if (embedded) entries = parseNestedMacroEntriesPreservingPositions(entries.front(), context);
+    return vulgeneric::parameterSchema(entries);
+}
+
 vector<string> scanChildModuleNames(const string &filepath) {
     VulErrorContextGuard guard{"scanning child modules in " + filepath};
     VCPPModuleContext context;
     auto entries = readModuleEntries(context, filepath);
     takeProjectPath(entries, context);
+    // This is a dependency scan, not a second interface validator. Only
+    // unconditional dependencies are available until arguments are bound.
+    auto selected = std::find_if(entries.begin(), entries.end(), [](const auto &e) {
+        return e.name == "USE_VERSION";
+    });
+    if (selected != entries.end()) {
+        for (const auto &entry : entries) {
+            if (entry.name == "VERSION" && entry.args == selected->args) {
+                entries = parseNestedMacroEntriesPreservingPositions(entry, context);
+                break;
+            }
+        }
+    }
+    map<string, string> aliases;
+    for (const auto &entry : entries)
+        if (entry.name == "MODULE_ALIAS") aliases.emplace(entry.args.at(0), entry.args.at(1));
+
     vector<string> names;
-    for (const auto &entry : selectVersionedModuleEntries(entries, context)) {
-        if (entry.name == "CHILD_INSTANCE") names.push_back(entry.args.at(0));
+    for (const auto &entry : entries) {
+        if (entry.name != "CHILD_INSTANCE") continue;
+        string name = entry.args.at(0);
+        std::set<string> seen;
+        while (aliases.contains(name) && seen.insert(name).second) name = aliases.at(name);
+        names.push_back(name);
     }
     return names;
 }
@@ -124,7 +158,8 @@ VulTempModule parseTempModule(
     bool is_global_header,
     bool is_component_interface,
     const string &external_interface_path,
-    const vulcomponent::Selection *simulation_model
+    const vulcomponent::Selection *simulation_model,
+    const VulBindingContext *binding
 ) {
     vulsource::requireExtension(module_filepath,
         is_global_header ? vulsource::HeaderExtension : vulsource::ModuleExtension,
@@ -132,44 +167,63 @@ VulTempModule parseTempModule(
     VulErrorContextGuard _err{"Parsing module '" + module_name + "' from file '" + module_filepath + "'"};
 
     VCPPModuleContext context;
+    context.binding = binding;
     context.temp.name = module_name;
     context.temp.filepath = module_filepath;
     context.global_names = global_names;
     context.is_global_header = is_global_header;
 
-    if (is_component_interface) {
-        auto interface = validateInterfaceEntries(readModuleEntries(context, module_filepath), context);
+    auto readInterface = [&](vector<MacroEntry> entries) {
+        if (binding) vulgeneric::specialize(entries, context, vulgeneric::Scope::Interface);
+        auto interface = validateInterfaceEntries(std::move(entries), context);
         for (const auto &entry : interface.entries)
             VCPPModuleHandlerRegistry::instance().run(context, entry);
-        context.temp.is_opaque_rtl = true;
-        return context.temp;
-    }
+        interface.entries.clear();
+        return interface;
+    };
 
-    std::optional<InterfaceEntries> external_interface;
+    std::optional<InterfaceEntries> interface;
     if (!external_interface_path.empty()) {
-        VulErrorContextGuard interface_guard{"parsing component interface " + external_interface_path};
-        external_interface = validateInterfaceEntries(readModuleEntries(context, external_interface_path), context);
-        for (const auto &entry : external_interface->entries)
-            VCPPModuleHandlerRegistry::instance().run(context, entry);
-        external_interface->entries.clear();
+        VulErrorContextGuard guard{"parsing component interface " + external_interface_path};
+        interface = readInterface(readModuleEntries(context, external_interface_path));
     }
 
-    auto macro_entries = readModuleEntries(context, module_filepath, simulation_model);
-    takeProjectPath(macro_entries, context);
-    if (external_interface) {
-        if (std::any_of(macro_entries.begin(), macro_entries.end(),
-                        [](const auto &entry) { return entry.name == "INTERFACE"; }))
-            throw VulException("Component simulation must declare its interface only in interface.vul");
+    auto entries = readModuleEntries(context, module_filepath,
+        is_component_interface ? nullptr : simulation_model, is_component_interface);
+    takeProjectPath(entries, context);
+    if (interface) {
+        if (std::any_of(entries.begin(), entries.end(), [](const auto &e) { return e.name == "INTERFACE"; }))
+            throw VulException("E_INTERFACE: Component simulation must declare its interface only in interface.vul");
         MacroEntry marker{};
         marker.name = "INTERFACE";
-        macro_entries.insert(macro_entries.begin(), std::move(marker));
+        entries.insert(entries.begin(), std::move(marker));
+    } else if (binding && !entries.empty() && entries.front().name == "INTERFACE") {
+        if (!entries.front().has_body) throw VulException("INTERFACE must use a code block");
+        interface = readInterface(parseNestedMacroEntriesPreservingPositions(entries.front(), context));
     }
-    if (!is_global_header)
-        macro_entries = selectVersionedModuleEntries(macro_entries, context,
-            external_interface ? &*external_interface : nullptr);
-    for (const auto &entry : macro_entries)
-        VCPPModuleHandlerRegistry::instance().run(context, entry);
 
-    return context.temp;
+    if (is_component_interface && !interface && !(binding && binding->legacy_module)) {
+        interface = readInterface(std::move(entries));
+    }
+    if (is_component_interface && interface) {
+        context.temp.interface_only = true;
+    } else {
+        if (!is_global_header) {
+            if (binding && !interface) vulgeneric::specialize(entries, context, vulgeneric::Scope::Module);
+            entries = selectVersionedModuleEntries(entries, context, interface ? &*interface : nullptr);
+            if (is_component_interface) {
+                // A legacy module has no separate declaration block. Retain
+                // the interface signature of an inline SERVICE or QUERY.
+                context.temp.interface_only = true;
+                std::erase_if(entries, [](const MacroEntry &e) {
+                    return e.name != "SERVICE" && e.name != "QUERY" && e.name != "REQUEST" &&
+                           e.name != "ASYNCENQ" && e.name != "ASYNCDEQ";
+                });
+            }
+        }
+        for (const auto &entry : entries)
+            VCPPModuleHandlerRegistry::instance().run(context, entry);
+    }
+    if (binding) vulgeneric::canonicalizePorts(context.temp, binding->global_bundles);
+    return std::move(context.temp);
 }
-

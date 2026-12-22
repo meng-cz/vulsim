@@ -15,6 +15,7 @@
 #include "versioning.hpp"
 
 #include "common.hpp"
+#include "types/specialize.hpp"
 #include "declaration_args.hpp"
 #include "../stringop.hpp"
 
@@ -104,14 +105,14 @@ void validateInterfaceImplementationEntries(
                 context.getOriginalPosition(entry.pos)
             );
         }
-        if (entry.name == "QUERY") {
+        if (entry.name == "QUERY" || entry.name == "QUERY_IMPL") {
             if (!entry.has_body)
                 throw VulException("QUERY in " + scope_name + " must provide an implementation block at " + context.getOriginalPosition(entry.pos));
             if (!interface_queries.contains(entry.args[0]))
-                throw VulException("QUERY implementation '" + entry.args[0] + "' in " + scope_name +
+                throw VulException("E_INTERFACE: QUERY implementation '" + entry.args[0] + "' in " + scope_name +
                                    " has no declaration in INTERFACE at " + context.getOriginalPosition(entry.pos));
         }
-        if (entry.name == "SERVICE") {
+        if (entry.name == "SERVICE" || entry.name == "SERVICE_IMPL") {
             if (!entry.has_body) {
                 throw VulException("SERVICE in " + scope_name +
                                    " must provide an implementation block at " +
@@ -122,7 +123,7 @@ void validateInterfaceImplementationEntries(
             }
             string serv_name = trim(entry.args[0]);
             if (interface_services.find(serv_name) == interface_services.end()) {
-                throw VulException("SERVICE implementation '" + serv_name +
+                throw VulException("E_INTERFACE: SERVICE implementation '" + serv_name +
                                    "' in " + scope_name +
                                    " has no declaration in INTERFACE at " +
                                    context.getOriginalPosition(entry.pos));
@@ -133,7 +134,7 @@ void validateInterfaceImplementationEntries(
 
 vector<MacroEntry> selectVersionedModuleEntries(
     const vector<MacroEntry> &top_entries,
-    const VCPPModuleContext &context,
+    VCPPModuleContext &context,
     const InterfaceEntries *external_interface
 ) {
     size_t interface_count = 0;
@@ -193,6 +194,7 @@ vector<MacroEntry> selectVersionedModuleEntries(
             }
             default_entries.push_back(top_entries[i]);
         }
+        if (context.binding) vulgeneric::specialize(default_entries, context, vulgeneric::Scope::Body);
         validateInterfaceImplementationEntries(default_entries, interface_data.service_names, interface_data.query_names, context, "default implementation");
         vector<MacroEntry> selected_entries;
         selected_entries.reserve(interface_data.entries.size() + default_entries.size());
@@ -238,6 +240,7 @@ vector<MacroEntry> selectVersionedModuleEntries(
     }
 
     vector<MacroEntry> version_entries = parseNestedMacroEntriesPreservingPositions(*selected_version_entry, context);
+    if (context.binding) vulgeneric::specialize(version_entries, context, vulgeneric::Scope::Body);
     validateInterfaceImplementationEntries(version_entries, interface_data.service_names, interface_data.query_names, context, "VERSION block");
 
     vector<MacroEntry> selected_entries;

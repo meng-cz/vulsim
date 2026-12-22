@@ -1,0 +1,4 @@
+CHILD_INSTANCE(ReductionLane, lane, dims=[12], PARAM(ID)=COORD(0));
+SERVICE(drive, dims=[12], ARG(bool) launch, ARG(Int<512>) words,
+        RESP(bool) valid, RESP(uint32_t) result);
+CONNECT_S_CS(drive, lane[*], drive);

@@ -116,6 +116,10 @@ list(REMOVE_ITEM LIB_CXX_SRC
 )
 
 add_library(vulcore OBJECT ${LIB_CXX_SRC} third_party/miniz/miniz.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json" VUL_MANIFEST_SCHEMA)
+configure_file(src/component/manifest_schema.hpp.in generated/manifest_schema.hpp @ONLY)
+target_include_directories(vulcore PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(vulcore PRIVATE third_party)
 target_compile_definitions(vulcore PRIVATE MINIZ_NO_ARCHIVE_WRITING_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 
@@ -127,8 +131,10 @@ set(CURSES_NEED_NCURSES TRUE)
 set(CURSES_NEED_WIDE TRUE)
 find_package(Curses REQUIRED)
 find_package(LibXml2 REQUIRED)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+target_link_libraries(vulcore PRIVATE OpenSSL::Crypto LibXml2::LibXml2)
 
-file(GLOB TOOL_SOURCES tools/*.cpp)
+file(GLOB TOOL_SOURCES CONFIGURE_DEPENDS tools/*.cpp)
 
 foreach(tool ${TOOL_SOURCES})
     get_filename_component(tool_name ${tool} NAME_WE)
@@ -138,6 +144,8 @@ foreach(tool ${TOOL_SOURCES})
         continue()
     endif()
     add_executable(${tool_name} ${tool}  $<TARGET_OBJECTS:vulcore>)
+    target_link_libraries(${tool_name} OpenSSL::Crypto LibXml2::LibXml2)
+    target_include_directories(${tool_name} PRIVATE third_party)
     if (tool_name STREQUAL "vulrtlgen")
         target_sources(${tool_name} PRIVATE
             src/rtlzz_bridge.cpp
@@ -145,7 +153,7 @@ foreach(tool ${TOOL_SOURCES})
             src/rtlgen_rtlzz.cpp
         )
         target_include_directories(${tool_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rtlzz/src)
-        target_link_libraries(${tool_name} predicate-expand-objects LibXml2::LibXml2)
+        target_link_libraries(${tool_name} predicate-expand-objects)
     endif()
     if (tool_name STREQUAL "vul-comp-creater")
         target_include_directories(${tool_name} PRIVATE ${CURSES_INCLUDE_DIRS})
@@ -195,6 +203,9 @@ add_custom_target(copy_project_dirs ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/doc/userguide"
             "${CMAKE_CURRENT_BINARY_DIR}/userguide"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/doc/component"
+            "${CMAKE_CURRENT_BINARY_DIR}/doc/component"
     COMMAND ${CMAKE_COMMAND} "-DGUIDE_DIR=${CMAKE_CURRENT_BINARY_DIR}/userguide"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/relocate_guide_links.cmake"
     ${VULLIB_COPY_COMMANDS}
@@ -231,6 +242,29 @@ add_custom_target(copy_install_dir ALL
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_BINARY_DIR}/userguide"
             "${CMAKE_CURRENT_BINARY_DIR}/install/userguide"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_BINARY_DIR}/doc/component"
+            "${CMAKE_CURRENT_BINARY_DIR}/install/doc/component"
     DEPENDS vulsimgen vulrtlgen vul-signal-tracer vul-comp-creater copy_project_dirs
     COMMENT "Copying build artifacts into install directory"
+)
+
+file(GLOB COMPONENT_PY CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/vulcomp_*.py")
+add_custom_target(component_tools ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/sdk" "${CMAKE_CURRENT_BINARY_DIR}/sdk"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/vulcomp" ${COMPONENT_PY}
+            "${CMAKE_CURRENT_BINARY_DIR}/"
+    COMMENT "Copying component CLI and generator SDK"
+)
+add_dependencies(vulcomp-core component_tools copy_project_dirs)
+add_dependencies(vul-comp-creater vulcomp-core component_tools)
+add_dependencies(vulsimgen component_tools)
+add_dependencies(vulrtlgen component_tools)
+add_dependencies(copy_install_dir vulcomp-core)
+add_custom_command(TARGET copy_install_dir POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_BINARY_DIR}/sdk" "${CMAKE_CURRENT_BINARY_DIR}/install/sdk"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:vulcomp-core>"
+            "${CMAKE_CURRENT_BINARY_DIR}/vulcomp" ${COMPONENT_PY}
+            "${CMAKE_CURRENT_BINARY_DIR}/install/"
 )

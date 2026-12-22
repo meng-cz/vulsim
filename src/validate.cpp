@@ -129,11 +129,10 @@ void checkModuleSymbols(
     }
 }
 
-bool samePortShapeIgnoringArray(
+bool sameBusinessParameters(
     const VulStaticReqServ &a,
     const VulStaticReqServ &b
 ) {
-    if (a.has_handshake != b.has_handshake) return false;
     if (a.args.size() != b.args.size()) return false;
     if (a.rets.size() != b.rets.size()) return false;
     if (a.param_order != b.param_order) return false;
@@ -153,7 +152,7 @@ bool compatibleConnection(
 ) {
     if (src.match(dst)) return true;
     if (!wildcard_connection) return false;
-    if (!samePortShapeIgnoringArray(src, dst)) return false;
+    if (src.has_handshake != dst.has_handshake || !sameBusinessParameters(src, dst)) return false;
     return src.is_arrayed || dst.is_arrayed;
 }
 
@@ -207,7 +206,10 @@ void validateModuleConnections(const VulStaticModuleInstance &module) {
         const auto &child = *children.at(use.instance_name);
         const auto &service = requirePort(child.services, use.service_name, "child service", scope);
         auto [first, inserted] = alias_services.emplace(use.alias_name, &service);
-        if (!inserted && !first->second->match(service))
+        auto expected = module.child_service_signatures.find(use.alias_name);
+        if ((!inserted && !first->second->match(service)) ||
+            (inserted && expected != module.child_service_signatures.end() &&
+             !sameBusinessParameters(expected->second, service)))
             throw VulException("USE_CHILD_SERVICE signature mismatch for alias " + use.alias_name +
                                " at " + child.concatInstancePath("::", true) + "." + use.service_name);
     }

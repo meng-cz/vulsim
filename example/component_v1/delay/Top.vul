@@ -1,0 +1,20 @@
+MODULE_ALIAS(DelayedOp, DelayLine, TYPE(T)=MicroOp);
+CHILD_INSTANCE(DelayedOp, ops, dims=[2]);
+CHILD_INSTANCE(DelayLine, narrow);
+CHILD_INSTANCE(DelayLine, wide, TYPE(T)=Int<37>);
+SERVICE(save, dims=[2], ARG(MicroOp) data);
+CONNECT_S_CS(save, ops[*], push);
+USE_CHILD_QUERY(ops[*], output, saved, MicroOp);
+USE_CHILD_SERVICE(narrow, push, put_word, ARG(uint32_t) data);
+USE_CHILD_SERVICE(wide, push, put_wide, ARG(Int<37>) data);
+USE_CHILD_QUERY(narrow, output, read_word, uint32_t);
+USE_CHILD_QUERY(wide, output, read_wide, Int<37>);
+
+SERVICE(load, ARG(uint32_t) word, ARG(Int<37>) payload) {
+    put_word(word);
+    put_wide(payload);
+}
+QUERY(first, MicroOp) { return saved()[0]; }
+QUERY(second, MicroOp) { return saved()[1]; }
+QUERY(word_out, uint32_t) { return read_word(); }
+QUERY(wide_out, Int<37>) { return read_wide(); }

@@ -45,6 +45,6 @@ void validateInterfaceImplementationEntries(
 );
 vector<cppparse::MacroEntry> selectVersionedModuleEntries(
     const vector<cppparse::MacroEntry> &top_entries,
-    const VCPPModuleContext &context,
+    VCPPModuleContext &context,
     const InterfaceEntries *external_interface = nullptr
 );

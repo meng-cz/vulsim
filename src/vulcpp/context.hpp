@@ -23,10 +23,12 @@
 
 struct VCPPModuleContext {
     VulTempModule temp;
+    const VulBindingContext *binding = nullptr;
     unordered_map<string, string> local_names;
     struct LogicNameState {
         bool has_declaration = false;
         bool has_implementation = false;
+        size_t declaration_index = 0; // Index into temp.services or temp.queries.
     };
     unordered_map<string, LogicNameState> logic_names;
     unordered_map<string, string> *global_names = nullptr;

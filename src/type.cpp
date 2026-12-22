@@ -83,17 +83,18 @@ string identifierReplace(const string &s, const string &old_name, const string &
 }
 
 
+// The VUL ABI uses LP64 even if the build host has a different data model.
 uint32_t nativeIntegerWidth(const string &type) {
     if (type == "bool") return 1;
     string base = type;
-    if (base == "signed" || base == "unsigned") return sizeof(int) * 8;
+    if (base == "signed" || base == "unsigned") return 32;
     if (base.starts_with("signed ")) base.erase(0, 7);
     else if (base.starts_with("unsigned ")) base.erase(0, 9);
     if (base == "char") return 8;
-    if (base == "short" || base == "short int") return sizeof(short) * 8;
-    if (base == "int") return sizeof(int) * 8;
-    if (base == "long" || base == "long int") return sizeof(long) * 8;
-    if (base == "long long" || base == "long long int") return sizeof(long long) * 8;
+    if (base == "short" || base == "short int") return 16;
+    if (base == "int") return 32;
+    if (base == "long" || base == "long int") return 64;
+    if (base == "long long" || base == "long long int") return 64;
     return 0;
 }
 

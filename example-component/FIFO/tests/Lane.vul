@@ -1,0 +1,36 @@
+PARAMETER(ID, 0);
+DERIVED(D, ID < 4 ? 1 : ID < 8 ? 3 : ID < 12 ? 16 : 32);
+WHEN((ID & 1) == 0) {
+    CHILD_INSTANCE(FIFO, q, PARAM(DEPTH)=D, PARAM(ENABLE_FLUSH)=((ID & 2) != 0),
+                   OPTION(MODE)=NORMAL);
+}
+WHEN((ID & 1) != 0) {
+    CHILD_INSTANCE(FIFO, q, PARAM(DEPTH)=D, PARAM(ENABLE_FLUSH)=((ID & 2) != 0),
+                   OPTION(MODE)=FALL_THROUGH);
+}
+WHEN((ID & 2) != 0) {
+    SERVICE(clear);
+    CONNECT_S_CS(clear, q, flush);
+}
+WHEN((ID & 2) == 0) {
+    SERVICE(clear) {}
+}
+
+USE_CHILD_SERVICE(q, enq, insert, ARG(uint32_t) data);
+USE_CHILD_SERVICE(q, deq, remove_item, RESP(uint32_t) data);
+USE_CHILD_SERVICE(q, cycle, offer, ARG(bool) in_valid, ARG(uint32_t) data,
+                  ARG(bool) out_valid, RESP(bool) in_ready,
+                  RESP(bool) out_ready, RESP(uint32_t) item);
+USE_CHILD_QUERY(q, count, occupancy, TYPEOF(q, Count));
+SERVICE(drive, ARG(bool) direct, ARG(bool) push, ARG(uint32_t) value,
+        ARG(bool) pop, RESP(bool) can_push, RESP(bool) can_pop,
+        RESP(uint32_t) result, RESP(uint32_t) used) {
+    used = occupancy().to<uint32_t>();
+    result = 0;
+    if (direct) {
+        can_push = push && insert(value);
+        can_pop = pop && remove_item(result);
+    } else {
+        offer(push, value, pop, can_push, can_pop, result);
+    }
+}

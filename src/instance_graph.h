@@ -11,7 +11,7 @@ public:
 
 // Concrete endpoints are shared by validation, scheduling and both generators.
 void materializeLocalConnections(VulStaticModuleInstance &module);
-void bindAsyncQueues(VulStaticModuleInstance &root);
+void bindAsyncQueues(VulStaticModuleInstance &root, bool standalone = false);
 void planClocks(VulStaticModuleInstance &root);
 void materializeConcreteConnections(const shared_ptr<VulStaticModuleInstance> &root);
 

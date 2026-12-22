@@ -1,0 +1,6 @@
+CHILD_INSTANCE(RegFile, rf);
+ALIAS(Index, TYPEOF(rf, Address));
+SERVICE(read, dims=[8], ARG(Index) addr, RESP(uint32_t) data);
+SERVICE(write, dims=[4], ARG(Index) addr, ARG(uint32_t) data);
+CONNECT_S_CS(read, rf, read);
+CONNECT_S_CS(write, rf, write);

@@ -17,6 +17,8 @@
 #include "simgen.h"
 #include "debugmap.hpp"
 #include "argparse.hpp"
+#include "component_options.hpp"
+#include "component_debug.hpp"
 #include "config_dir.hpp"
 #include "breakpoint.hpp"
 #include "trace.hpp"
@@ -80,6 +82,7 @@ struct SimGenArgs {
     std::string break_line;
     uint64_t break_cycles = 1024;
     bool force = false;
+    bool report_only = false;
     vulcomponent::Imports imports;
     std::filesystem::path config_dir; // Reserved for simulation configuration.
 };
@@ -104,6 +107,11 @@ int simgenStatic(const SimGenArgs &args) {
     VulErrorContextGuard _err{"generating project from " + main_path.parent_path().string()};
     VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_path.string(), args.imports);
 
+    if (args.report_only) {
+        if (args.imports.report.empty()) throw VulException("E_ARG: --report-only requires --report");
+        writeComponentReport(args.imports,project.component_report);
+        return 0;
+    }
     const std::filesystem::path proj_path(project.project_dir_path);
 
     std::filesystem::path out_path(out_dir);
@@ -112,11 +120,17 @@ int simgenStatic(const SimGenArgs &args) {
         return 1;
     }
 
+    writeComponentReport(args.imports,project.component_report);
+    const ComponentDebugSources debug_sources(project,out_path);
     {
         VulErrorContextGuard _err("generating project header code");
-        writeLinesToFile(simgen::genStaticProjectHeaderCode(
-            project.global_configlib, project.global_bundlelib, project.global_helper_codes),
-            (out_path / "header.hpp").string());
+        auto header = simgen::genStaticProjectHeaderCode(
+            project.global_configlib, project.global_bundlelib, project.global_helper_codes);
+        if (simgen::usesTestApi(project.test_harness)) {
+            simgen::appendTestApi(header,project.global_bundlelib);
+            std::filesystem::copy_file(std::filesystem::path(lib_dir) / "vul_test.hpp",out_path / "vul_test.hpp");
+        }
+        writeLinesToFile(header, (out_path / "header.hpp").string());
     }
 
     vector<VulTraceMatcher> trace_matchers;
@@ -189,6 +203,8 @@ int simgenStatic(const SimGenArgs &args) {
         VulErrorContextGuard _err("generating code for module instance: " + mod_instance->simConcreteClassName());
 
         auto codes = simgen::genStaticModuleCodeHpp(definition, trace_table);
+        debug_sources.remap(codes.decl_debug);
+        debug_sources.remap(codes.impl_debug);
         auto &group = grouped_codes[decl_path];
         group.decl.insert(group.decl.end(), codes.decl.begin(), codes.decl.end());
         group.decl_debug.insert(group.decl_debug.end(), codes.decl_debug.begin(), codes.decl_debug.end());
@@ -255,6 +271,8 @@ int simgenStatic(const SimGenArgs &args) {
         }
     }
 
+    if (!project.component_lock.empty())
+        writeLinesToFile({project.component_lock},(out_path / "components.lock.json").string());
     string source_args = "main.cpp";
     for (const auto &[name, files] : project.used_components) {
         const auto &package = project.components.at(name);
@@ -265,7 +283,9 @@ int simgenStatic(const SimGenArgs &args) {
 
     // generate build script
     const string projname = main_path.stem().string();
-    string build_cmd = "g++ -std=c++20 -g -O2 " + source_args + " -I. -o " + shellSingleQuote(projname);
+    // Release tests use the optimized model but keep TestMain assertions live.
+    string build_cmd = "g++ -std=c++20 " + string(args.imports.target.release ? "-O3 " : "-g -O2 ") +
+                       source_args + " -I. -o " + shellSingleQuote(projname);
     std::ofstream build_script((out_path / "build.sh").string());
     if (!build_script.is_open()) {
         throw VulException("Failed to create build script.");
@@ -368,8 +388,7 @@ static int runVulSimGen(int argc, char * argv[]) {
         .help("sets the directory for runtime library files (default: ./vullib)")
         .default_value(std::string("./vullib"));
     addConfigDirectoryOption(parser);
-    parser.add_argument("-c", "--component").append().help("import a component directory or .vulcomp");
-    parser.add_argument("-C", "--component-lib").append().help("search a component library recursively (repeatable, first match wins)");
+    componentOptions(parser);
     parser.add_argument("-f", "--force")
         .help("overwrite a non-empty output directory without prompting")
         .default_value(false)
@@ -413,22 +432,13 @@ static int runVulSimGen(int argc, char * argv[]) {
     string break_line = parser.get<std::string>("--break");
     uint64_t break_cycles = parser.get<uint64_t>("--breakcycles");
     bool force = parser.get<bool>("--force");
-    SimGenArgs args{top_file, main_file, proj_dir, out_dir, lib_dir, trace_file, trace_line, break_file, break_line, break_cycles, force,
-        {parser.get<vector<string>>("--component"), parser.get<vector<string>>("--component-lib")},
+    SimGenArgs args{top_file, main_file, proj_dir, out_dir, lib_dir, trace_file, trace_line, break_file, break_line, break_cycles, force, parser.get<bool>("--report-only"),
+        componentImports(parser),
         configDirectory(parser, argv[0], out_dir)};
 
     return simgenStatic(args);
 }
 
 int main(int argc, char * argv[]) {
-    try {
-        return runVulSimGen(argc, argv);
-    } catch (const VulException &e) {
-        std::cerr << "ERROR: " << e.what() << std::endl;
-    } catch (const std::exception &e) {
-        std::cerr << "ERROR: " << e.what() << std::endl;
-    } catch (...) {
-        std::cerr << "ERROR: Unknown internal error" << std::endl;
-    }
-    return 1;
+    return runComponentGenerator(argc,argv,runVulSimGen);
 }

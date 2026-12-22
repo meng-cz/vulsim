@@ -1,6 +1,6 @@
 # VULC++ 声明 API 参数表
 
-声明宏使用唯一的全大写名称，属性使用唯一的小写键。下表给出固定顺序；带默认值的参数可省略，其余必填。所有参数都可以显式命名。
+声明宏使用唯一的全大写名称，属性使用唯一的小写键。下表给出固定顺序；带默认值的参数可省略，其余必填。固定参数可以显式命名。
 
 位置参数只能构成固定顺序的前缀；第一次命名后只能继续命名。跳过中间参数需要命名后续参数，不能使用空参数占位。命名参数之间无顺序要求。重复赋值（包括位置与命名重复）、未知键、空值、超出位置数量均报错。
 
@@ -14,7 +14,14 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 
 | 宏 | 参数顺序 |
 |---|---|
-| `CONFIG`、`PARAMETER` | `name, value` |
+| `CONFIG`、`PARAMETER`、`BOOL_PARAMETER` | `name, value` |
+| `TYPE_PARAMETER` | `name, type`，可省略默认类型，届时实例化必须指定类型 |
+| `OPTION_PARAMETER` | `name, default, item1, ...`，位置式声明，默认项须在允许集合中 |
+| `DERIVED`、`EXPORT_VALUE` | `name, value`，只读 |
+| `EXPORT_TYPE` | `name, type`，只读 |
+| `REQUIRE` | `expr, message` |
+| `WHEN` | `expr`，后接声明块 |
+| `MODULE_ALIAS` | `name, module`，末尾可绑定类型、选项和数值参数 |
 | `STRUCT`、`ENUM` | `name` |
 | `ALIAS` | `name, type, dims=[]` |
 | `REGISTER` | `name, type, ports=1, dims=[]` |
@@ -22,6 +29,8 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 | `REQUEST` | `name, handshake=false, dims=[]`，末尾业务参数序列 |
 | `SERVICE` | `name, handshake=false, dims=[], priority=0, ready=statement`，末尾业务参数序列 |
 | `QUERY` | `name, type, debug=false` |
+| `SERVICE_IMPL` | `name`，继承握手服务时还需 `ready=条件` |
+| `QUERY_IMPL` | `name`，继承已声明查询的类型和调试属性 |
 | `CHILD_INSTANCE` | `module, name, dims=[], clock_div=1, clock_domain=继承父时钟, clock_phase=0`，末尾参数覆盖和坐标绑定 |
 | `USE_CHILD_SERVICE` | `instance, service, alias, dims`，末尾业务参数序列；dims 可省略以推断通配形状 |
 | `USE_CHILD_QUERY` | `instance, query, alias, type, dims`；dims 可省略以推断返回值的通配形状 |
@@ -58,8 +67,10 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 - 维度必须写成 `dims=[N0,N1,...]`。显式空列表 `[]` 表示标量；数组维度必须是正整数常量表达式。省略普通声明的 dims 表示标量；省略子接口引出的 dims 则按通配实例推断。
 - 事务业务参数使用 `ARG(T) x`、`RESP(T) y`，位于所有属性之后，按源码顺序形成调用签名。可以不提供任何业务参数。
 - `handshake` 接受 `true/false` 或 `1/0`。SERVICE 的 `ready=条件` 隐含握手；与显式 `handshake=false` 冲突。握手 SERVICE 实现必须有 ready 条件，前置声明不能有 ready。
+- 在前置声明、`INTERFACE()` 或预制件公开接口之后，可用 `SERVICE_IMPL` 和 `QUERY_IMPL` 提供实现块。只允许继承当前配置中生效的同名声明，不能再次指定签名。见[继承接口与更新骨架](components/05-stubs.md)。
 - `QUERY` 的 `debug` 接受 `true/false` 或 `1/0`。设为 `true` 时，`vulrtlgen --release` 省略该查询的输出端口和实现。C++ 仿真和普通 RTL 生成保留该查询。
-- 子模块参数统一使用 `PARAM(name)=value`：普通值为常量表达式，坐标绑定使用 `PARAM(name)=COORD(dim)`。每个参数只允许赋值一次。
+- `CHILD_INSTANCE` 与 `MODULE_ALIAS` 支持 `PARAM(name)=表达式`、`TYPE(name)=类型`、`OPTION(name)=选项`。坐标绑定使用 `PARAM(name)=COORD(dim)`。同一形参只允许赋值一次，包括通过别名固定的值。
+- `TYPEOF(instance, Name)` 访问导出类型，`VALUEOF(instance, Name)` 访问导出值，数组实例须带具体下标。`bitwidth(T)` 计算 VUL 打包位宽。详见[泛型参数与导出](3-module.md#模块的泛型参数与导出)。
 - [PRIORITYQUEUE / PRIORITYMAP](13-priorityqueue.md) 按无符号排序键取最大或最小项。排序键默认使用完整的整数键或 `KeyHash` 结果，`priority_bits` 可指定参与比较的低位数。同级按入队顺序取出。
 - [IDPOOL](14-idpool.md) 分配和归还 `[0, size)` 内的编号。支持 `lowest`、`round_robin` 两种策略及 `free_first`、`alloc_first` 两种复用时序。
 - [LINKEDLIST](12-linkedlist.md) 两端分别继承默认端口数与读写模式，可单独覆盖。端口数设为 0 会关闭对应端口组，两端合计至少保留一读一写。
@@ -105,6 +116,7 @@ PIPELINE 仅用于模块实现；IREG、OREG、IVALID、OVALID 仅允许作为�
 `defhelper.hpp` 只服务于编辑期，最终生成工具不使用其中的宏展开。基础支持范围如下：
 
 - 位置式配置、参数、结构体、枚举、标量别名、WIRE 和 QUERY。
+- 泛型参数与导出支持位置式声明。编辑器对必填类型、跨实例导出、条件块和位宽使用占位声明，实际类型、条件和位宽以生成工具或 `vulcomp inspect` 为准。
 - 标量 REGISTER，可带位置式写端口数和可选复位块。
 - REQUEST 的标量业务参数；握手值可省略或使用位置式 `true/false/1/0`，握手调用返回 bool，普通调用返回 void。
 - SERVICE 的基础业务签名和逻辑块；不支持带 ready 等属性的完整编辑期类型检查。

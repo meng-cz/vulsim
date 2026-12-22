@@ -1,0 +1,11 @@
+CONFIG(PAYLOAD_BITS, 37);
+CONFIG(WIDE, PAYLOAD_BITS > 32);
+STRUCT(DispatchTag) {
+    Int<5> lane;
+    bool speculative;
+};
+STRUCT(DispatchOp) {
+    DispatchTag tag;
+    uint32_t pc;
+    Int<PAYLOAD_BITS> payload;
+};

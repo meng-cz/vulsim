@@ -1,0 +1,6 @@
+{
+  "types": {"T": ["Int<37>", "TestPacket"]},
+  "parameters": {"TAG_BITS": ["1 + bitwidth(T) / 8"]},
+  "seeds": [37, 38],
+  "cycles": 16
+}

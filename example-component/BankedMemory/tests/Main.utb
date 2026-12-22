@@ -1,0 +1,139 @@
+#include <array>
+#include <cstdlib>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <random>
+#include <vector>
+TOP("Top.vul");
+REQUEST(issue, ARG(Int<4>) rv, ARG(Int<44>) ra, ARG(Int<64>) tags,
+        ARG(Int<2>) wv, ARG(Int<22>) wa, ARG(Int<1024>) wd,
+        RESP(Int<4>) read_grants, RESP(Int<2>) write_grants);
+QUERY(responses, Int<2116>);
+
+SIMULATION() {
+    const unsigned seed = getenv("VUL_SEED") ? atoi(getenv("VUL_SEED")) : 37;
+    const unsigned cycles = getenv("VUL_CYCLES") ? atoi(getenv("VUL_CYCLES")) : 1000;
+    const char *fault = getenv("VUL_FAULT");
+    std::mt19937_64 random(seed);
+    // The oracle is a single flat RAM with separate round-robin cursors.
+    std::array<Int<512>,2048> reference{};
+    std::vector<unsigned> initialized;
+    unsigned rturn[8]{}, wturn[8]{};
+    struct Return { unsigned due, tag; Int<512> data; };
+    std::deque<Return> pending[4];
+    Int<2116> previous = 0;
+    unsigned since_reset = 0;
+    for (unsigned t = 0; t < cycles + 82; ++t, ++since_reset) {
+        const bool reset = t == 0 || t == 40 + cycles / 2;
+        if (reset) {
+            sim_reset();
+            initialized.clear();
+            for (auto &q : pending) q.clear();
+            for (auto &p : rturn) p = 0;
+            for (auto &p : wturn) p = 0;
+            since_reset = 0;
+            previous = 0;
+        }
+        // Neither RAM implementation promises a power-on value. Cover both
+        // ends of the address range and initialize every row that we use.
+        auto address = [](unsigned n) { return (n & 15) + (n & 16 ? 2032 : 0); };
+        unsigned rmask = 0, wmask = 0, raddr[4]{}, waddr[2]{}, tag[4]{};
+        if (since_reset < 16) {
+            wmask = 3;
+            waddr[0] = address(2 * since_reset);
+            waddr[1] = address(2 * since_reset + 1);
+        } else if (since_reset < 32) {
+            // 4R2W contention, all grants access the same row (WriteFirst).
+            rmask = 15;
+            wmask = 3;
+            for (auto &a : raddr) a = 2047;
+            for (auto &a : waddr) a = 2047;
+        } else if (since_reset < 40) {
+            // Independent reads and writes across different banks.
+            rmask = 15;
+            wmask = 3;
+            for (unsigned i = 0; i < 4; ++i) raddr[i] = i + 8;
+            for (unsigned i = 0; i < 2; ++i) waddr[i] = i + 4;
+        } else if (t < cycles + 80) {
+            rmask = random() & 15;
+            wmask = random() & 3;
+            for (auto &a : raddr) a = initialized[random() % initialized.size()];
+            for (auto &a : waddr) a = random() & 2047;
+            if (random() % 4 == 0) waddr[0] = raddr[0];
+        }
+        Int<44> ra = 0;
+        Int<64> tags = 0;
+        Int<22> wa = 0;
+        Int<1024> wd = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            ra.pick<11>(11*i) = raddr[i];
+            tag[i] = (t*4 + i) & 65535;
+            tags.pick<16>(16*i) = tag[i];
+        }
+        for (unsigned i = 0; i < 2; ++i) wa.pick<11>(11*i) = waddr[i];
+        for (unsigned i = 0; i < 16; ++i) wd.pick<64>(64*i) = random();
+
+        auto arbitrate = [](unsigned *turn, unsigned n, unsigned mask, const unsigned *addresses) {
+            unsigned grants = 0;
+            for (unsigned bank = 0; bank < 8; ++bank) {
+                for (unsigned off = 0; off < n; ++off) {
+                    unsigned i = (turn[bank] + off) % n;
+                    if ((mask >> i & 1) && (addresses[i] & 7) == bank) {
+                        grants |= 1u << i;
+                        turn[bank] = (i + 1) % n;
+                        break;
+                    }
+                }
+            }
+            return grants;
+        };
+        const unsigned expected_r = arbitrate(rturn, 4, rmask, raddr);
+        const unsigned expected_w = arbitrate(wturn, 2, wmask, waddr);
+        Int<4> rg;
+        Int<2> wg;
+        issue(rmask, ra, tags, wmask, wa, wd, rg, wg);
+        auto result = responses();
+        // Negative controls affect only the observed stream at the UTB boundary.
+        if (fault && std::strcmp(fault, "latency") == 0) {
+            auto now = result;
+            result = previous;
+            previous = now;
+        }
+        if (fault && std::strcmp(fault, "arbitration") == 0 && t == 17) rg = 1;
+        printf("EVENT root cycle=%u top.memory reset=%u issue read=%u,%u,%u write=%u,%u,%u\n",
+               t, reset, rmask, rg.to<unsigned>(), rg.to<unsigned>() & rmask,
+               wmask, wg.to<unsigned>(), wg.to<unsigned>() & wmask);
+        if (rg != expected_r || wg != expected_w) {
+            printf("E_TIMING BankedMemory seed=%u cycle=%u top.memory.issue expected grants=%u,%u got=%u,%u\n",
+                   seed, t, expected_r, expected_w, rg.to<unsigned>(), wg.to<unsigned>());
+            std::exit(1);
+        }
+        for (unsigned i = 0; i < 2; ++i)
+            if (expected_w >> i & 1) {
+                reference[waddr[i]] = Int<512>(wd.pick<512>(512*i));
+                initialized.push_back(waddr[i]);
+            }
+        for (unsigned i = 0; i < 4; ++i) {
+            auto &q = pending[i];
+            if (expected_r >> i & 1) q.push_back({t + 2, tag[i], reference[raddr[i]]});
+            const bool due = !q.empty() && q.front().due == t;
+            const bool valid = static_cast<bool>(result.pick(529*i+528));
+            unsigned id = Int<16>(result.pick<16>(529*i+512)).to<unsigned>();
+            Int<512> data = result.pick<512>(529*i);
+            printf("EVENT root cycle=%u top.memory.responses[%u] reset=%u valid=%u ready=1 fire=%u tag=%u data=",
+                   t, i, reset, valid, valid, valid ? id : 0);
+            if (valid) for (unsigned j = 8; j > 0; --j)
+                printf("%016llx", Int<64>(data.pick<64>(64*(j-1))).to<unsigned long long>());
+            puts("");
+            if (valid != due || (due && (id != q.front().tag || data != q.front().data))) {
+                printf("E_TIMING BankedMemory seed=%u cycle=%u top.memory.responses[%u] expected valid=%u tag=%u actual valid=%u tag=%u\n",
+                       seed, t, i, due, due ? q.front().tag : 0, valid, id);
+                std::exit(1);
+            }
+            if (due) q.pop_front();
+        }
+        sim_nextcycle();
+    }
+    puts("BankedMemory PASS");
+}

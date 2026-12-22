@@ -1,0 +1,12 @@
+CHILD_INSTANCE(GeneratedCounter, ticks);
+CHILD_INSTANCE(GeneratedCounter, forecast, PARAM(STEP)=17, PARAM(BIAS)=4294967263, PARAM(LOOKAHEAD)=3);
+
+USE_CHILD_QUERY(ticks, count, now, uint32_t);
+USE_CHILD_QUERY(forecast, count, current, uint32_t);
+USE_CHILD_QUERY(forecast, ahead1, next_value, uint32_t);
+USE_CHILD_QUERY(forecast, ahead3, third_value, uint32_t);
+
+QUERY(total, uint32_t) { return now(); }
+QUERY(sample, uint32_t) { return current(); }
+QUERY(first, uint32_t) { return next_value(); }
+QUERY(third, uint32_t) { return third_value(); }

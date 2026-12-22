@@ -1,0 +1,11 @@
+// One register per physical instance. Idle cycles retain the previous value.
+INTERFACE() {
+    TYPE_PARAMETER(T, uint32_t);
+    SERVICE(push, ARG(T) data);
+    QUERY(output, T);
+}
+
+REGISTER(value, T);
+
+SERVICE(push, ARG(T) data) { value.setnext(data); }
+QUERY(output, T) { return value.get(); }

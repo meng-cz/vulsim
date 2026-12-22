@@ -40,21 +40,6 @@ void VCPPTestHandlerRegistry::run(VCPPTestContext &context, const MacroEntry &en
     handlers_[handler_name]->run(context, entry);
 }
 
-class VCPPTestPARAMETER : public VCPPTestHandler {
-public:
-    virtual string name() const { return "PARAMETER"; }
-    virtual void run(VCPPTestContext &context, const MacroEntry &entry) {
-        if (entry.args.size() != 2) {
-            throw VulException("PARAMETER requires exactly 2 arguments at " + context.getOriginalPosition(entry.pos));
-        }
-        VulErrorContextGuard _err{"Processing PARAMETER '" + entry.args[0] + "' at " + context.getOriginalPosition(entry.pos)};
-        ConfigRealValue value = calculateConstexprValue(entry.args[1], context.config_lib);
-        context.test.top_config_overrides[entry.args[0]] = value;
-    }
-};
-static VCPPTestAutoRegisterHandler<VCPPTestPARAMETER> _auto_register_TEST_PARAMETER_handler;
-
-
 class VCPPTestREQUEST : public VCPPTestHandler {
 public:
     virtual string name() const { return "REQUEST"; }

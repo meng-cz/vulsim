@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "rtlgen.h"
+#include "debugmap.hpp"
 #include "common.hpp"
 #include "simgen.h"
 #include "port_shape.h"
@@ -127,7 +128,8 @@ static void validateTestMainBindings(
 
 vector<string> genVerilatorTestMainCpp(
     const VulStaticProject &project,
-    const string &top_verilator_class_name
+    const string &top_verilator_class_name,
+    VulDebugLines *source_map
 ) {
     if (!project.top_module_instance) {
         throw VulException("Cannot generate Verilator TestMain without a top module");
@@ -156,6 +158,14 @@ vector<string> genVerilatorTestMainCpp(
 
     const string top_class_name = top_verilator_class_name.empty() ? ("V" + top_module.simClassName()) : top_verilator_class_name;
     vector<string> out;
+    VulDebugLocs debug;
+    auto emitUserCode = [&](const vector<string> &lines, const VulDebugLocs &locations, string indent) {
+        for (size_t i = 0; i < lines.size(); ++i) {
+            auto line = indent + lines[i];
+            if (line.back() != '\n') line += '\n';
+            vulDebugAppendLine(out,debug,line,i < locations.size() ? locations[i] : VulDebugLoc{});
+        }
+    };
 
     out.push_back("#include <array>\n");
     out.push_back("#include <cassert>\n");
@@ -192,6 +202,7 @@ vector<string> genVerilatorTestMainCpp(
         out.insert(out.end(), bundle_lines.begin(), bundle_lines.end());
         out.push_back("\n");
     }
+    if (simgen::usesTestApi(test)) simgen::appendTestApi(out,bundlelib);
     for (const auto &line : project.global_helper_codes) {
         out.push_back(line.ends_with("\n") ? line : (line + "\n"));
     }
@@ -346,12 +357,7 @@ vector<string> genVerilatorTestMainCpp(
     }
 
     out.push_back("protected:\n");
-    for (const auto &line : test.globalCodes) {
-        out.push_back("  " + line);
-        if (line.empty() || line.back() != '\n') {
-            out.push_back("\n");
-        }
-    }
+    emitUserCode(test.globalCodes,test.globalCodes_debug,"  ");
     if (!test.globalCodes.empty()) {
         out.push_back("\n");
     }
@@ -524,10 +530,8 @@ vector<string> genVerilatorTestMainCpp(
         VulStaticReqServ serv = staticalizeReqServ(temp_serv, project.global_configlib);
         if (top_req.is_arrayed) out.push_back("  template<uint32_t IDX>\n");
         out.push_back("  void __impl_" + name + "(" + top_req.signatureArgOnly() + ") {\n");
-        for (const auto &line : lowerPortIndexDims(temp_serv.codelines, top_req.port_dims, project.global_configlib)) {
-            out.push_back("    " + line);
-            if (line.empty() || line.back() != '\n') out.push_back("\n");
-        }
+        emitUserCode(lowerPortIndexDims(temp_serv.codelines,top_req.port_dims,project.global_configlib),
+                     temp_serv.codelines_debug,"    ");
         out.push_back("  }\n");
         if (serv.has_handshake) {
             out.push_back("\n");
@@ -541,12 +545,7 @@ vector<string> genVerilatorTestMainCpp(
 
     out.push_back("public:\n");
     out.push_back("  void simulation() {\n");
-    for (const auto &line : test.test_codelines) {
-        out.push_back("    " + line);
-        if (line.empty() || line.back() != '\n') {
-            out.push_back("\n");
-        }
-    }
+    emitUserCode(test.test_codelines,test.test_codelines_debug,"    ");
     out.push_back("  }\n");
     out.push_back("\n");
 
@@ -559,6 +558,10 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("  return 0;\n");
     out.push_back("}\n");
 
+    if (source_map) {
+        vulDebugSplitLines(out,debug);
+        *source_map = vulDebugBuildGeneratedMap(debug);
+    }
     return out;
 
 }

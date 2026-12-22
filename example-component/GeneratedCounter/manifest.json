@@ -1,0 +1,18 @@
+{
+  "format_version": 1,
+  "module": "GeneratedCounter",
+  "version": "1.0.0",
+  "interface": {
+    "parameters": [
+      {"kind":"int", "name":"STEP", "default":2},
+      {"kind":"int", "name":"BIAS", "default":0},
+      {"kind":"int", "name":"LOOKAHEAD", "default":0}
+    ],
+    "describe": "generate.py"
+  },
+  "test": "tests/Main.utb",
+  "implementations": [
+    {"id":"sim", "kind":"generator", "backend":["sim"], "source":"generate.py", "produces":["vul"]},
+    {"id":"rtl", "kind":"generator", "backend":["rtl"], "source":"generate.py", "produces":["sv"]}
+  ]
+}

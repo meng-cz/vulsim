@@ -1,0 +1,8 @@
+CHILD_INSTANCE(Lane, lane, dims=[16], PARAM(ID)=COORD(0));
+
+SERVICE(clear, dims=[16]);
+SERVICE(drive, dims=[16], ARG(bool) direct, ARG(bool) push, ARG(uint32_t) value,
+        ARG(bool) pop, RESP(bool) can_push, RESP(bool) can_pop,
+        RESP(uint32_t) result, RESP(uint32_t) used);
+CONNECT_S_CS(clear, lane[*], clear);
+CONNECT_S_CS(drive, lane[*], drive);

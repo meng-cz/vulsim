@@ -1,0 +1,43 @@
+#include <cstdio>
+#include <cstdlib>
+#include <random>
+TOP("Top.vul");
+REQUEST(load, ARG(uint32_t) word, ARG(Int<37>) payload);
+REQUEST(save, dims=[2], ARG(MicroOp) data);
+QUERY(first, MicroOp);
+QUERY(second, MicroOp);
+QUERY(word_out, uint32_t);
+QUERY(wide_out, Int<37>);
+
+SIMULATION() {
+    const unsigned seed = getenv("VUL_SEED") ? atoi(getenv("VUL_SEED")) : 37;
+    const unsigned cycles = getenv("VUL_CYCLES") ? atoi(getenv("VUL_CYCLES")) : 1000;
+    std::mt19937_64 random(seed);
+    MicroOp a{}, b{};
+    for (unsigned t = 0; t < cycles; ++t) {
+        const bool reset = t == 0 || t == cycles / 2;
+        if (reset) sim_reset();
+        const bool left = reset || (random() & 1), right = reset || (random() & 1);
+        if (left) {
+            a = MicroOp{uint32_t(random()), Int<37>(random()), bool(random() & 1)};
+            save<0>(a);
+            load(a.pc, a.payload);
+        }
+        if (right) {
+            b = MicroOp{uint32_t(random()), Int<37>(random()), bool(random() & 1)};
+            save<1>(b);
+        }
+        sim_nextcycle();
+        const MicroOp x = first(), y = second();
+        printf("EVENT root cycle=%u top.ops reset=%u push0=%u,1,%u output0=%u,%llu,%u push1=%u,1,%u output1=%u,%llu,%u\n",
+               t, reset, left, left, x.pc, x.payload.to<unsigned long long>(), x.branch,
+               right, right, y.pc, y.payload.to<unsigned long long>(), y.branch);
+        if (a.pc != x.pc || a.payload != x.payload || a.branch != x.branch ||
+            b.pc != y.pc || b.payload != y.payload || b.branch != y.branch ||
+            a.pc != word_out() || a.payload != wide_out()) {
+            printf("E_TIMING DelayLine seed=%u cycle=%u top.ops\n", seed, t);
+            std::exit(1);
+        }
+    }
+    puts("DelayLine PASS");
+}

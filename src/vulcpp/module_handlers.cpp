@@ -365,6 +365,53 @@ public:
 };
 static VCPPModuleAutoRegisterHandler<VCPPModuleQUERY> _auto_register_QUERY_handler;
 
+// Copy the selected declaration after WHEN and generic binding have run.
+// The normal transaction checks and backends consume exactly the same IR as
+// an explicit SERVICE/QUERY body, with locations pointing into the body file.
+template<bool Service>
+class InheritedImplementation : public VCPPModuleHandler {
+public:
+    string name() const override { return Service ? "SERVICE_IMPL" : "QUERY_IMPL"; }
+    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
+        const auto &id = entry.args.at(0);
+        const string kind = Service ? "SERVICE" : "QUERY";
+        VulErrorContextGuard guard("E_INTERFACE: " + name() + "(" + id + ") at " +
+                                   context.getOriginalPosition(entry.pos));
+        const auto decl = context.logic_names.find(id);
+        if (decl == context.logic_names.end() || !decl->second.has_declaration ||
+            context.local_names.at(id) != kind)
+            throw VulException("E_INTERFACE: no active " + kind + " declaration for '" + id + "'");
+        context.declareLogicName(id,kind,false,entry);
+        const auto index = decl->second.declaration_index;
+        if constexpr (Service) {
+            auto impl = context.temp.services.at(index);
+            const bool ready = entry.args.size() == 2;
+            if (impl.has_handshake != ready) {
+                throw VulException(impl.has_handshake ?
+                    "E_INTERFACE: inherited handshake requires ready=<condition>" :
+                    "E_INTERFACE: ready=<condition> requires handshake=true in the declaration");
+            }
+            if (ready) {
+                impl.cond = parseKeyValueArg(entry.args[1])->second;
+                impl.cond_debug = context.toDebugLoc(entry.pos);
+            }
+            impl.is_declaration = false;
+            impl.codelines = entry.body;
+            impl.codelines_debug = context.bodyDebugLocs(entry);
+            context.temp.services.push_back(std::move(impl));
+        } else {
+            auto impl = context.temp.queries.at(index);
+            impl.is_declaration = false;
+            impl.source_loc = context.toDebugLoc(entry.pos);
+            impl.codelines = entry.body;
+            impl.codelines_debug = context.bodyDebugLocs(entry);
+            context.temp.queries.push_back(std::move(impl));
+        }
+    }
+};
+static VCPPModuleAutoRegisterHandler<InheritedImplementation<true>> inheritedService;
+static VCPPModuleAutoRegisterHandler<InheritedImplementation<false>> inheritedQuery;
+
 class VCPPModuleTICK_IMPL : public VCPPModuleHandler {
 public:
     virtual string name() const { return "TICK_IMPL"; }
@@ -457,6 +504,8 @@ public:
         use.instance_expr = entry.args[0];
         use.service_name = entry.args[1];
         use.alias_name = entry.args[2];
+        use.signature.name = use.alias_name;
+        parseReqArgsAndRets(entry.args, 3 + has_dims, use.signature, nullptr, "USE_CHILD_SERVICE");
         use.dims = std::move(dims);
         use.has_dims = has_dims;
         context.declareName(use.alias_name, "USE_CHILD_SERVICE", entry);

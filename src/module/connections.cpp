@@ -223,6 +223,7 @@ void staticalizeConnections(InstantiationContext &ctx) {
 
     instance.child_service_uses.clear();
     instance.child_service_shapes.clear();
+    instance.child_service_signatures.clear();
     instance.child_service_ports_materialized = false;
     for (const auto &temp_use : temp.child_service_uses) {
         const auto expr = parseInstanceExpr(temp_use.instance_expr);
@@ -233,6 +234,9 @@ void staticalizeConnections(InstantiationContext &ctx) {
         for (size_t d = 0; d < expr.index_exprs.size(); ++d)
             if (stringop::trim(expr.index_exprs[d]) == "*") shape.push_back(decl.array_dims[d]);
         instance.child_service_shapes[temp_use.alias_name] = shape;
+        if (!temp_use.signature.param_order.empty())
+            instance.child_service_signatures.emplace(temp_use.alias_name,
+                staticalizeReqServ(temp_use.signature, local_config_lib));
         ConfigRealValue count = 1; for (auto dim : shape) count *= dim;
         check_child_alias_dims("USE_CHILD_SERVICE", temp_use.alias_name,
                                temp_use.dims, temp_use.has_dims, shape);

@@ -1,0 +1,92 @@
+#pragma once
+
+#include "component/generator.hpp"
+#include "instance_selector.hpp"
+#include "project.h"
+#include <functional>
+
+namespace vulcomponent {
+
+namespace fs = std::filesystem;
+using Instance = VulStaticModuleInstance;
+using PackagePtr = shared_ptr<const Package>;
+using SelectionPtr = shared_ptr<const Selection>;
+using SourceLookup = std::function<std::optional<fs::path>(const string &)>;
+
+// Source is a lexical scope, not a property inherited by every descendant.
+// Only explicitly declared private files share a selected implementation.
+struct Source {
+    string name;
+    fs::path file;
+    PackagePtr package;
+    SelectionPtr owner;
+    // Nonempty only for ancestors of an instance-specific override. This
+    // differentiates local elaboration, never package or generator identity.
+    string override_path;
+    string identity() const;
+};
+
+Json describeInterface(const Instance &, const VulStaticBundleLib &, const Package *);
+Json parameterSchema(const fs::path &);
+void bindExternal(Instance &, Definition &, const Json &, const vector<VulParameterSchema> &);
+void bindModel(Instance &, const Definition &, const Json &, const vector<VulParameterSchema> &);
+Json svPins(const Json &spec);
+void bindSVShapes(Definition &, const Implementation &, const Json &);
+void validateSV(const Instance &, const Definition &, const Json &request);
+void checkExternalNames(const VulStaticProject &);
+void checkDependencies(const Instance &);
+
+class BuildSession {
+    VulStaticProject &project;
+    const Imports &imports;
+    SourceLookup lookup;
+    BuildTarget target;
+    const InstanceSelector selector;
+    Generators generators;
+    std::set<string> headers;
+    std::map<string, std::set<const Implementation *>> used;
+    struct Draft {
+        fs::path public_file;
+        VulTempModule module;
+    };
+    using ParseKey = std::tuple<string, VulArguments, bool, string>;
+    std::map<ParseKey, Draft> drafts;
+    std::vector<string> stack;
+    struct Specialization {
+        shared_ptr<const Definition> definition;
+        SelectionPtr selection;
+        shared_ptr<const VulTempModule> body;
+        Json description;
+    };
+    std::map<string, SpecId> specs;
+    std::map<string, Specialization> definitions;
+    std::map<ParseKey, std::map<string, const Specialization *>> memo;
+    std::map<const Draft *, Instance> prototypes;
+    std::map<DefinitionId,const Specialization *> descriptions;
+    void bindInstance(const Source &, const Draft &, Instance &, const VulArguments &);
+    Json instances = Json::array();
+    std::map<string,string> trace_files;
+    Json bindingTrace(const Json &, const VulBindings &, const VulArguments &) const;
+    size_t count = 0;
+    bool test_component_seen = false;
+    std::optional<VulArgumentExpressions> cli_inputs;
+    const VulArgumentExpressions &inputs(const Package &);
+    void expand(Instance &, const VulArguments &);
+    Source resolve(const string &, const SelectionPtr &);
+    VulBindingContext context(const Source &, const VulArguments &, const SelectionPtr &);
+    const Draft &parse(const Source &, const VulArguments &, bool preview);
+    void instantiate(Instance &, const VulTempModule &, const VulArguments &);
+    Json freeze(const Source &, const Instance &);
+    const Specialization &specialize(const Source &, const Draft &, const VulArguments &, Instance &);
+public:
+    BuildSession(VulStaticProject &, const Imports &, VulComponentBackend, SourceLookup lookup = {});
+    PackagePtr load(const string &);
+    uint32_t elaborate(const shared_ptr<Instance> &, const VulArguments &);
+    void collect();
+    void finish();
+    Json stub(const string &name);
+    Json inspect(const string &, bool explain, bool materialize,
+                 const fs::path &output = {}, const std::function<void(const Instance &)> &validate = {});
+    Json stats() const;
+};
+} // namespace vulcomponent

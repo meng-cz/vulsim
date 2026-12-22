@@ -39,11 +39,15 @@ void staticalizeChildren(InstantiationContext &ctx) {
                 throw VulException("clock_phase must satisfy 0 <= clock_phase < clock_div");
             static_inst.clock_phase = static_cast<uint32_t>(phase);
         }
+        uint64_t product = 1;
         for (const auto &dim_expr : inst.array_dims) {
             ConfigRealValue dim_value = calculateConstexprValue(dim_expr, local_config_lib);
             if (dim_value <= 0) {
-                throw VulException("Child instance array dimension must be positive for '" + inst.name + "'");
+                throw VulException("E_CONSTRAINT: Child instance array dimension must be positive for '" + inst.name + "'");
             }
+            if (uint64_t(dim_value) > UINT32_MAX / product)
+                throw VulException("E_CONSTRAINT: Child array dimensions overflow for " + inst.name);
+            product *= dim_value;
             static_inst.array_dims.push_back(dim_value);
         }
         std::unordered_set<string> bound_names;
@@ -63,7 +67,10 @@ void staticalizeChildren(InstantiationContext &ctx) {
             ConfigRealValue param_value = calculateConstexprValue(param_value_str, local_config_lib);
             static_inst.parameter_overrides[param_name] = param_value;
         }
-        instance.instances[inst.name] = static_inst;
+        static_inst.arguments = inst.arguments;
+        static_inst.element_binding = inst.element_binding;
+        static_inst.arguments.values = static_inst.parameter_overrides;
+        instance.instances[inst.name] = std::move(static_inst);
     }
 
 }

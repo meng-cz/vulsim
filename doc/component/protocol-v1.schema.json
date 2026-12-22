@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VUL component protocol 1",
+  "oneOf": [
+    {"$ref":"#/$defs/request"},
+    {"$ref":"#/$defs/description"},
+    {"$ref":"#/$defs/artifact"}
+  ],
+  "$defs": {
+    "path": {
+      "type":"string", "minLength":1,
+      "pattern":"^(?!/)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$))[^\\\\:\\u0000-\\u001F\\u007F\\\"]*[^/\\\\:\\u0000-\\u001F\\u007F\\\"]$"
+    },
+    "paths": {"type":"array", "uniqueItems":true, "items":{"$ref":"#/$defs/path"}},
+    "identifier": {"type":"string", "pattern":"^[A-Za-z_][A-Za-z_0-9]*$"},
+    "layout": {
+      "type":"object", "required":["name","kind","width","signed"],
+      "properties": {
+        "name":{"type":"string"}, "kind":{"enum":["integer","alias","struct","enum"]},
+        "width":{"type":"integer","minimum":1}, "signed":{"type":"boolean"},
+        "dimensions":{"$ref":"#/$defs/dimensions"}, "element":{"type":"string"},
+        "fields":{"type":"array", "items":{
+          "type":"object", "required":["name","type","width","offset","dimensions"],
+          "properties":{
+            "name":{"type":"string"}, "type":{"type":"string"},
+            "offset":{"type":"integer","minimum":0}, "width":{"type":"integer","minimum":1},
+            "dimensions":{"$ref":"#/$defs/dimensions"}
+          }
+        }},
+        "values":{"type":"array","items":{
+          "type":"object", "required":["name","value"],
+          "properties":{"name":{"type":"string"}, "value":{"type":"integer"}}
+        }}
+      }
+    },
+    "dimensions":{"type":"array","items":{"type":"integer","minimum":1}},
+    "types":{"type":"object","additionalProperties":{"$ref":"#/$defs/layout"}},
+    "transaction": {
+      "type":"object","required":["name","handshake","dimensions","arguments"],
+      "properties": {
+        "name":{"$ref":"#/$defs/identifier"}, "handshake":{"type":"boolean"},
+        "priority":{"type":"integer"},
+        "dimensions":{"$ref":"#/$defs/dimensions"},
+        "arguments":{"type":"array","items":{
+          "type":"object","required":["name","type","width","direction"],
+          "properties":{
+            "name":{"$ref":"#/$defs/identifier"}, "type":{"type":"string"},
+            "width":{"type":"integer","minimum":1},"direction":{"enum":["ARG","RESP"]}
+          }
+        }}
+      }
+    },
+    "spec": {
+      "type":"object",
+      "required":["requests","services","queries","async_ports","exports","timing","incomplete"],
+      "properties":{
+        "requests":{"type":"array","items":{"$ref":"#/$defs/transaction"}},
+        "services":{"type":"array","items":{"$ref":"#/$defs/transaction"}},
+        "queries":{"type":"array","items":{
+          "type":"object","required":["name","type","width"],
+          "properties":{
+            "name":{"$ref":"#/$defs/identifier"},"type":{"type":"string"},
+            "width":{"type":"integer","minimum":1},"debug":{"type":"boolean"}
+          }
+        }},
+        "async_ports":{"type":"array","items":{
+          "type":"object","required":["name","type","direction","width","element_width"],
+          "properties":{
+            "name":{"$ref":"#/$defs/identifier"},"type":{"type":"string"},
+            "direction":{"enum":["enq","deq"]},"width":{"type":"integer","minimum":1},
+            "element_width":{"type":"integer","minimum":1}
+          }
+        }},
+        "exports":{"type":"object"}, "timing":{"type":"object"}, "incomplete":{"const":[]}
+      }
+    },
+    "request": {
+      "type":"object",
+      "required":["protocol_version","operation","component","version","semantic_key","parameters",
+                  "options","types","type_table","derived","exports"],
+      "properties":{
+        "protocol_version":{"const":1}, "operation":{"enum":["describe","generate"]},
+        "component":{"$ref":"#/$defs/identifier"}, "version":{"type":"string","minLength":1},
+        "semantic_key":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+        "parameters":{"type":"object","additionalProperties":{"type":["integer","boolean"]}},
+        "options":{"type":"object","additionalProperties":{"type":"string"}},
+        "types":{"$ref":"#/$defs/types"}, "type_table":{"$ref":"#/$defs/types"},
+        "derived":{"type":"object"}, "exports":{"type":"object"},
+        "schema":{"type":"array","items":{
+          "type":"object","required":["name","kind","default","required","options"],
+          "properties":{
+            "name":{"$ref":"#/$defs/identifier"},"kind":{"enum":["int","bool","type","option"]},
+            "default":{"type":"string"},"required":{"type":"boolean"},
+            "options":{"type":"array","items":{"$ref":"#/$defs/identifier"}}
+          }
+        }},
+        "provider":{"type":"string","minLength":1},
+        "module":{"$ref":"#/$defs/identifier"}, "spec":{"$ref":"#/$defs/spec"},
+        "target":{
+          "type":"object", "required":["backend","route","vendor","family","release"],
+          "properties":{
+            "backend":{"enum":["sim","rtl"]}, "vendor":{"type":"string"}, "family":{"type":"string"},
+            "route":{"type":"string"}, "release":{"type":"boolean"}
+          }
+        }
+      },
+      "if":{"properties":{"operation":{"const":"describe"}}},
+      "then":{"required":["schema"],"not":{"required":["target"]}},
+      "else":{"required":["provider","target","module","spec"]}
+    },
+    "description": {
+      "type":"object","required":["protocol_version","interface"],"additionalProperties":false,
+      "properties":{
+        "protocol_version":{"const":1},"interface":{"type":"string"},
+        "constraints":{"type":"array","items":{
+          "type":"object","required":["ok","message"],
+          "properties":{"ok":{"type":"boolean"},"message":{"type":"string"}}
+        }}
+      }
+    },
+    "artifact": {
+      "type":"object","required":["protocol_version","kind","entry"],"unevaluatedProperties":false,
+      "properties":{
+        "protocol_version":{"const":1},"kind":{"enum":["vul","sv","cpp_model"]},
+        "entry":{"$ref":"#/$defs/path"},"headers":{"$ref":"#/$defs/paths"},
+        "sources":{"$ref":"#/$defs/paths"},"data":{"$ref":"#/$defs/paths"},
+        "files":{"type":"array","uniqueItems":true,"items":{"oneOf":[
+          {"$ref":"#/$defs/path"},
+          {"type":"object","required":["path","role"],"properties":{
+            "path":{"$ref":"#/$defs/path"},"role":{"enum":["sources","headers","data","private_modules"]}
+          }}
+        ]}}
+      },
+      "oneOf":[
+        {
+          "properties":{"kind":{"const":"vul"},"private_modules":{"$ref":"#/$defs/paths"}}
+        },
+        {
+          "required":["module","sources"],
+          "properties":{
+            "kind":{"const":"sv"},"module":{"$ref":"#/$defs/identifier"},
+            "parameters":{"type":"object"},"ports":{"type":"object"},"dependencies":{"type":"object"}
+          }
+        },
+        {
+          "required":["class","dependencies"],
+          "properties":{
+            "kind":{"const":"cpp_model"},"class":{"$ref":"#/$defs/identifier"},
+            "dependencies":{
+              "type":"object","required":["calls","combinational","state"],
+              "properties":{
+                "calls":{"type":"object","additionalProperties":{"type":"array","items":{"$ref":"#/$defs/identifier"}}},
+                "combinational":{"type":"object","additionalProperties":{"type":"array","items":{"$ref":"#/$defs/identifier"}}},
+                "state":{"const":"committed"}
+              }
+            },
+            "methods":{"type":"object"},"arbitration":{"type":"object","required":["port"]}
+          }
+        }
+      ]
+    }
+  }
+}

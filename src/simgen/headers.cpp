@@ -69,6 +69,43 @@ vector<string> _genStaticBundle(const VulStaticBundle &bundle) {
 
 using namespace detail;
 
+bool usesTestApi(const VulStaticTestHarnessModule &test) {
+    auto uses = [](const vector<string> &lines) {
+        for (const auto &line : lines)
+            if (line.find("vul_test::") != string::npos || line.find("VUL_EVENT") != string::npos ||
+                line.find("VUL_EXPECT_") != string::npos || line.find("VUL_TRANSFER") != string::npos)
+                return true;
+        return false;
+    };
+    if (uses(test.test_codelines) || uses(test.globalCodes)) return true;
+    for (const auto &[_,service] : test.services)
+        if (uses(service.codelines)) return true;
+    return false;
+}
+
+void appendTestApi(vector<string> &out, const VulStaticBundleLib &bundles) {
+    out.push_back("#include \"vul_test.hpp\"\n");
+    for (const auto &bundle : bundles) {
+        if (bundle.is_alias) continue;
+        const auto &type = bundle.name;
+        if (!bundle.enum_members.empty()) {
+            string line = "inline auto vul_test_values(" + type + ") { return std::array{";
+            for (const auto &item : bundle.enum_members)
+                line += type + "::" + item.name + ",";
+            out.push_back(line + "}; }\n");
+        } else {
+            string fields;
+            for (const auto &item : bundle.members) {
+                if (!fields.empty()) fields += ",";
+                fields += "obj." + item.name;
+            }
+            for (string cv : {"", "const "})
+                out.push_back("inline auto vul_test_fields(" + cv + type +
+                              "& obj) { return std::tie(" + fields + "); }\n");
+        }
+    }
+}
+
 vector<string> genStaticConfigHeaderCode(const VulStaticConfigLib &configlib) {
     vector<string> out_lines = genHeaderPrelude();
 

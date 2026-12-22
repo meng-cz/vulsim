@@ -1,0 +1,8 @@
+TYPE_PARAMETER(T, uint32_t);
+PARAMETER(TAG_BITS, 5);
+REQUIRE(TAG_BITS > 0, "TAG_BITS must be positive");
+EXPORT_TYPE(Value, T);
+EXPORT_TYPE(Tag, Int<TAG_BITS>);
+SERVICE(write, ARG(T) data, ARG(Tag) id);
+QUERY(payload, T);
+QUERY(tag, Tag);

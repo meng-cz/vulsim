@@ -1,8 +1,7 @@
-#include "package.hpp"
+#include "generator_detail.hpp"
 #include "errormsg.hpp"
 #include "toposort.hpp"
 
-#include <json/json.hpp>
 #include <miniz/miniz.h>
 
 #include <algorithm>
@@ -14,10 +13,8 @@
 #include <set>
 
 namespace vulcomponent {
-namespace {
-
 namespace fs = std::filesystem;
-using Json = nlohmann::json;
+namespace detail {
 
 fs::path relativeFile(const std::string &name) {
     const fs::path path(name);
@@ -31,6 +28,28 @@ fs::path relativeFile(const std::string &name) {
     }
     return path;
 }
+
+std::shared_ptr<const fs::path> temporaryDirectory(const fs::path &base) {
+    auto temp_name = (fs::absolute(base) / "vulcomp-XXXXXX").string();
+    if (!mkdtemp(temp_name.data())) throw VulException("Cannot create temporary directory in " + base.string());
+    return {new fs::path(temp_name), [](const fs::path *path) {
+        std::error_code error;
+        // The CLI owns this optional per-invocation directory and discards
+        // it after success. Leave the cache publication path unchanged.
+        if (const char *workspace = std::getenv("VULCOMP_FAILURE_DIR"); workspace && *workspace) {
+            auto saved = fs::path(workspace) / path->filename();
+            fs::rename(*path,saved,error);
+            if (error)
+                fs::copy(*path,saved,fs::copy_options::recursive | fs::copy_options::skip_symlinks,error);
+        }
+        fs::remove_all(*path, error);
+        delete path;
+    }};
+}
+} // namespace detail
+namespace {
+using detail::relativeFile;
+using detail::temporaryDirectory;
 
 struct ZipReader {
     mz_zip_archive zip{};
@@ -72,13 +91,7 @@ std::shared_ptr<const fs::path> extract(const fs::path &file) {
         }
     }
 
-    auto temp_name = (fs::temp_directory_path() / "vulcomp-XXXXXX").string();
-    if (!mkdtemp(temp_name.data())) throw VulException("Cannot create component extraction directory");
-    std::shared_ptr<const fs::path> root(new fs::path(temp_name), [](const fs::path *path) {
-        std::error_code error;
-        fs::remove_all(*path, error);
-        delete path;
-    });
+    auto root = temporaryDirectory(fs::temp_directory_path());
     for (mz_uint i = 0; i < entries.size(); ++i) {
         const auto &entry = entries[i];
         const auto target = *root / entry.path;
@@ -95,14 +108,13 @@ std::shared_ptr<const fs::path> extract(const fs::path &file) {
 
 void requireFile(const fs::path &root, const fs::path &path) {
     if (!fs::is_regular_file(root / path))
-        throw VulException("Missing component file: " + path.string());
+        throw VulException("E_DEPENDENCY: Missing component file: " + path.string());
 }
 
-fs::path readSource(const Json &backend, const fs::path &root, std::string_view extension) {
+fs::path readSource(const Json &backend, std::string_view extension) {
     auto source = relativeFile(backend.at("source").get<std::string>());
     if (source.extension() != extension)
         throw VulException("Invalid component entry extension: " + source.string());
-    requireFile(root, source);
     return source;
 }
 
@@ -143,10 +155,9 @@ void readFiles(const Package &package, const Json &entry, Implementation &impl) 
         for (const auto &item : files) {
             auto file = relativeFile(item.get<std::string>());
             if (!seen.insert(file).second) throw VulException("Duplicate component file: " + file.string());
-            requireFile(package.root, file);
             add(file, true);
         }
-    } else if (impl.auto_discover) {
+    } else if (impl.auto_discover && fs::is_directory(package.root / impl.source.parent_path())) {
         // Preserve recursive discovery for original single-entry manifests.
         for (const auto &item : fs::recursive_directory_iterator(package.root / impl.source.parent_path())) {
             if (!item.is_regular_file()) continue;
@@ -172,6 +183,9 @@ std::vector<Implementation> readImplementations(const Package &package, const Js
                 throw VulException("Unknown component implementation field: " + key);
         }
         Implementation impl;
+        impl.id = label + "_" + std::to_string(result.size());
+        impl.kind = sim ? "vul" : "sv";
+        impl.metadata = std::make_shared<Metadata>(entry);
         if (entry.contains("when")) {
             const auto &when = entry.at("when");
             if (!when.is_array() || when.empty()) throw VulException("Component when must be a non-empty array");
@@ -187,7 +201,7 @@ std::vector<Implementation> readImplementations(const Package &package, const Js
             if (!std::regex_match(impl.rtl_module, identifier))
                 throw VulException("Invalid component RTL module name: " + impl.rtl_module);
         }
-        impl.source = readSource(entry, package.root, sim ? ".vul" : ".sv");
+        impl.source = readSource(entry, sim ? ".vul" : ".sv");
         if (impl.source == "interface.vul")
             throw VulException("Component simulation source must be separate from interface.vul");
         impl.auto_discover = !backend.is_array() && !entry.contains("files");
@@ -239,7 +253,7 @@ Json readManifest(const fs::path &path) {
     if (!mz_zip_reader_init_file(&zip, path.c_str(), 0))
         throw VulException("Cannot open component ZIP: " + path.string());
     const int index = mz_zip_reader_locate_file(&zip, "manifest.json", nullptr, MZ_ZIP_FLAG_CASE_SENSITIVE);
-    if (index < 0) throw VulException("Missing component file: manifest.json");
+    if (index < 0) throw VulException("E_DEPENDENCY: Missing component file: manifest.json");
     for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&zip); ++i) {
         if (i == static_cast<mz_uint>(index)) continue;
         char name[sizeof("manifest.json") + 1];
@@ -254,38 +268,298 @@ Json readManifest(const fs::path &path) {
     return Json::parse(std::string_view(static_cast<const char *>(data.get()), size));
 }
 
-std::shared_ptr<const Package> readPackage(const fs::path &path, Extractions &extractions) {
+// Normalize source records from manifests and generator results alike.
+// Explicit source order is meaningful for SystemVerilog package imports.
+Implementation readArtifact(const Package &pkg, const Json &entry, const std::string &kind) {
+    Implementation impl;
+    impl.kind = kind;
+    impl.metadata = std::make_shared<Metadata>(entry);
+    impl.source = relativeFile(entry.at(entry.contains("entry") ? "entry" : "source").get<std::string>());
+    const auto ext = impl.source.extension();
+    if ((kind == "sv" && ext != ".sv") || (kind == "vul" && ext != ".vul") ||
+        (kind == "cpp_model" && ext != ".hpp" && ext != ".h"))
+        throw VulException("E_PROVIDER: invalid " + kind + " component entry: " + impl.source.string());
+
+    std::set<fs::path> seen;
+    std::set<std::string> modules{pkg.module};
+    auto add = [&](const fs::path &path, const std::string &role) {
+        if (!seen.insert(path).second) throw VulException("E_PROVIDER: duplicate file " + path.string());
+        const auto ext = path.extension();
+        if (role != "data" && role != "files" && role != "sources" && role != "headers" && role != "private_modules")
+            throw VulException("E_PROVIDER: unknown resource role " + role);
+        if ((role == "sources" && ext != (kind == "sv" ? ".sv" : ".cpp")) ||
+            (role == "private_modules" && (kind != "vul" || ext != ".vul")) ||
+            (role == "headers" && (kind == "sv" ? (ext != ".svh" && ext != ".vh")
+                                                : (ext != ".h" && ext != ".hpp"))))
+            throw VulException("E_PROVIDER: invalid " + role + " entry " + path.string());
+        if (role == "data" || ext == ".mem" || ext == ".hex") {
+            impl.files.support.push_back(path);
+        } else if (kind == "vul" && ext == ".vul") {
+            const auto name = path.stem().string();
+            if (!std::regex_match(name, identifier) || !modules.insert(name).second ||
+                    pkg.dependencies.contains(name))
+                throw VulException("E_SYMBOL: conflicting private module " + path.string() + " in " + pkg.module);
+            impl.private_modules.push_back(path);
+        } else if (kind == "sv" ? ext == ".sv" : ext == ".cpp") {
+            impl.files.sources.push_back(path);
+        } else if (kind == "sv" ? (ext == ".svh" || ext == ".vh") : (ext == ".hpp" || ext == ".h")) {
+            impl.files.support.push_back(path);
+        } else {
+            throw VulException("E_PROVIDER: invalid " + kind + " implementation file " + path.string());
+        }
+    };
+    if (kind == "cpp_model") add(impl.source, "headers");
+    else if (kind == "vul") seen.insert(impl.source);
+    if (kind == "sv") {
+        impl.rtl_module = entry.value("module", pkg.module);
+        if (!std::regex_match(impl.rtl_module, identifier))
+            throw VulException("E_SYMBOL: invalid RTL module name " + impl.rtl_module);
+        if (entry.contains("port_shapes")) {
+            const auto &shapes = entry.at("port_shapes");
+            if (!shapes.is_object()) throw VulException("E_PROVIDER: port_shapes must be an object");
+            for (const auto &[name,shape] : shapes.items()) {
+                if (!std::regex_match(name,identifier) || !shape.is_object() ||
+                    !shape.contains("input") || !shape.at("input").is_boolean())
+                    throw VulException("E_PROVIDER: port_shapes requires a pin name and boolean input at " + name);
+                for (const auto &[field,value] : shape.items()) {
+                    if (field == "input" || field == "array") {
+                        if (value.is_boolean()) continue;
+                    } else if (field == "pin" || field == "enabled" || field == "width" || field == "count") {
+                        if (value.is_string() && std::regex_match(value.get<std::string>(),identifier)) continue;
+                    }
+                    throw VulException("E_PROVIDER: invalid port_shapes." + name + "." + field);
+                }
+                if (shape.contains("count") != shape.value("array",false))
+                    throw VulException("E_PROVIDER: array pins require count in port_shapes." + name);
+            }
+        }
+        for (const auto &field : {"parameters", "ports"}) {
+            if (!entry.contains(field)) continue;
+            const auto &mapping = entry.at(field);
+            if (!mapping.is_object()) throw VulException("E_PROVIDER: expected SV mapping object");
+            for (const auto &[key, value] : mapping.items()) {
+                auto text = value.is_number_integer() || value.is_boolean() ? value.dump() : value.get<std::string>();
+                const bool port = std::string_view(field) == "ports";
+                if (!std::regex_match(key, identifier) || text.empty() ||
+                    (port && text != "1'b0" && text != "1'b1" && !std::regex_match(text, identifier)))
+                    throw VulException("E_PROVIDER: invalid SV mapping " + key + " -> " + text);
+                (port ? impl.ports : impl.parameters).emplace(key, text);
+            }
+        }
+    }
+    for (const std::string field : {"sources", "files", "private_modules", "headers", "data"}) {
+        if (!entry.contains(field)) continue;
+        const auto &list = entry.at(field);
+        if (!list.is_array()) throw VulException("E_PROVIDER: " + field + " must be a list");
+        for (const auto &item : list) {
+            if (item.is_object() && field == "files")
+                add(relativeFile(item.at("path").get<std::string>()), item.at("role").get<std::string>());
+            else
+                add(relativeFile(item.get<std::string>()), field);
+        }
+        if (kind == "sv" && field == "sources" && !seen.contains(impl.source))
+            throw VulException("E_PROVIDER: sources must include SV entry exactly once");
+    }
+    if (kind == "sv" && !seen.contains(impl.source)) add(impl.source, "sources");
+    return impl;
+}
+
+// Dynamic interfaces expose the same declaration grammar as native VUL. Keep
+// this syntactic conversion deliberately independent of argument evaluation.
+std::string parameterText(const Json &schema) {
+    if (!schema.is_array()) throw VulException("E_ARG: interface.parameters must be a list");
+    std::string text;
+    for (const auto &param : schema) {
+        const auto name = param.at("name").get<std::string>();
+        const auto kind = param.at("kind").get<std::string>();
+        if (!std::regex_match(name, identifier)) throw VulException("E_ARG: invalid parameter name " + name);
+        if (kind == "int") text += "PARAMETER(";
+        else if (kind == "bool") text += "BOOL_PARAMETER(";
+        else if (kind == "option") text += "OPTION_PARAMETER(";
+        else if (kind == "type") text += "TYPE_PARAMETER(";
+        else throw VulException("E_ARG: unsupported dynamic parameter kind " + kind);
+        text += name;
+        if (param.contains("default")) {
+            const auto &value = param.at("default");
+            const auto literal = value.is_string() ? value.get<std::string>() : value.dump();
+            if (literal.find_first_of("{};\n\r#") != std::string::npos)
+                throw VulException("E_ARG: invalid parameter default for " + name);
+            text += ", " + literal;
+        }
+        if (kind == "option") {
+            for (const auto &choice : param.at("options")) {
+                const auto item = choice.get<std::string>();
+                if (!std::regex_match(item, identifier)) throw VulException("E_ARG: invalid option " + item);
+                text += ", " + item;
+            }
+        }
+        text += ");\n";
+    }
+    return text;
+}
+
+void readProviders(Package &pkg, const Json &manifest, Extractions &extractions) {
+    pkg.version = manifest.at("version").get<std::string>();
+    const auto &interface = manifest.at("interface");
+    if (interface.is_object()) {
+        if (interface.size() != 2 || !interface.contains("parameters") || !interface.contains("describe"))
+            throw VulException("E_INTERFACE: dynamic interface requires parameters and describe");
+        relativeFile(interface.at("describe").get<std::string>());
+        pkg.dynamic_interface = true;
+        auto schema = temporaryDirectory(fs::temp_directory_path());
+        pkg.interface_file = *schema / "parameters.vul";
+        std::ofstream out(pkg.interface_file);
+        if (!(out << parameterText(interface.at("parameters"))))
+            throw VulException("E_INTERFACE: cannot store parameter declarations");
+        extractions.push_back(std::move(schema));
+    } else {
+        pkg.interface_file = relativeFile(interface.get<std::string>());
+        if (pkg.interface_file.extension() != ".vul")
+            throw VulException("E_INTERFACE: interface must be a .vul file");
+    }
+    if (manifest.contains("interface_headers")) {
+        const auto &headers = manifest.at("interface_headers");
+        if (!headers.is_array()) throw VulException("E_INTERFACE: interface_headers must be an array");
+        std::set<fs::path> seen;
+        for (const auto &header : headers) {
+            auto path = relativeFile(header.get<std::string>());
+            if (path.extension() != ".uh" || !seen.insert(path).second)
+                throw VulException("E_INTERFACE: invalid or duplicate interface header " + path.string());
+            pkg.interface_headers.push_back(std::move(path));
+        }
+    }
+    if (manifest.contains("dependencies")) {
+        const auto &deps = manifest.at("dependencies");
+        if (!deps.is_object()) throw VulException("E_DEPENDENCY: expected dependencies object");
+        for (const auto &[name, dep] : deps.items()) {
+            Dependency record{dep.at("module").get<std::string>(), dep.at("version").get<std::string>(),
+                              dep.value("digest", "")};
+            if (!std::regex_match(name, identifier) || name == pkg.module ||
+                !std::regex_match(record.module, identifier) || record.version.empty())
+                throw VulException("E_DEPENDENCY: invalid dependency " + name + " in " + pkg.module);
+            pkg.dependencies.emplace(name, std::move(record));
+        }
+    }
+    Json rules = Json::array();
+    if (manifest.contains("implementations")) {
+        if (manifest.contains("sim") || manifest.contains("rtl"))
+            throw VulException("E_PROVIDER: cannot mix sim/rtl with implementations");
+        rules = manifest.at("implementations");
+        if (!rules.is_array()) throw VulException("E_PROVIDER: expected implementations array");
+    } else {
+        for (const std::string name : {"sim", "rtl"})
+            if (manifest.contains(name))
+                rules.push_back({{"id", name}, {"kind", name == "sim" ? "vul" : "sv"},
+                                {"backend", {name}}, {"source", manifest.at(name)}});
+    }
+    std::set<std::string> ids;
+    for (const auto &rule : rules) {
+        const auto id = rule.at("id").get<std::string>();
+        if (id.empty() || !ids.insert(id).second) throw VulException("E_PROVIDER: invalid or duplicate id " + id);
+        VulErrorContextGuard context("provider " + pkg.module + "::" + id);
+        const auto &backends = rule.at("backend");
+        if (!backends.is_array() || backends.empty())
+            throw VulException("E_PROVIDER: backend must be a nonempty array");
+        std::set<std::string> targets;
+        for (const auto &item : backends) {
+            auto target = item.get<std::string>();
+            if ((target != "sim" && target != "rtl") || !targets.insert(target).second)
+                throw VulException("E_PROVIDER: unknown or duplicate backend " + target);
+        }
+        const auto kind = rule.at("kind").get<std::string>();
+        auto compatible = [&](const std::string &output, const std::string &target) {
+            return output == "vul" || (target == "rtl" ? output == "sv" : output == "cpp_model");
+        };
+        Implementation impl;
+        if (kind == "generator") {
+            impl.kind = kind;
+            impl.source = relativeFile(rule.at("source").get<std::string>());
+            impl.metadata = std::make_shared<Metadata>(rule);
+            const auto &outputs = rule.at("produces");
+            if (!outputs.is_array() || outputs.empty())
+                throw VulException("E_PROVIDER: generator produces must be a nonempty array");
+            std::set<std::string> supported;
+            for (const auto &entry : outputs) {
+                const auto output = entry.get<std::string>();
+                bool found = false;
+                for (const auto &target : targets) {
+                    if (!compatible(output, target)) continue;
+                    found = true;
+                    supported.insert(target);
+                }
+                if (!found) throw VulException("E_PROVIDER: invalid output kind " + output);
+            }
+            if (targets != supported) throw VulException("E_PROVIDER: missing output kind for backend");
+        } else {
+            for (const auto &target : targets)
+                if (!compatible(kind, target))
+                    throw VulException("E_PROVIDER: unsupported " + kind + " for " + target);
+            impl = readArtifact(pkg, rule, kind);
+            if (impl.source == pkg.interface_file)
+                throw VulException("E_INTERFACE: implementation and interface must be separate files");
+        }
+        impl.id = id;
+        impl.when_expr = rule.value("when", "");
+        if (rule.contains("when") && impl.when_expr.empty()) throw VulException("E_PROVIDER: empty condition");
+        if (targets.contains("sim")) pkg.simulation.push_back(impl);
+        if (targets.contains("rtl")) pkg.rtl.push_back(impl);
+    }
+}
+
+std::shared_ptr<Package> readPackage(const fs::path &path, Extractions &extractions, const fs::path &cache) {
     VulErrorContextGuard context("loading component " + path.string());
     Package package;
     package.origin = path;
-    const bool directory = fs::is_directory(path);
-    if (!directory && (!fs::is_regular_file(path) || path.extension() != ".vulcomp"))
-        throw VulException("Expected a component directory or .vulcomp archive");
+    if (fs::is_regular_file(path) && path.extension() == ".vul") {
+        package.root = path.parent_path();
+        package.module = path.stem().string();
+        package.version = "1.0.0";
+        package.single_file = true;
+        package.interface_file = path.filename();
+        package.digest = package.closure_digest = detail::treeDigest(path);
+        package.metadata = std::make_shared<Metadata>(Json::object());
+        Implementation impl;
+        impl.id = "native";
+        impl.kind = "vul";
+        impl.source = path.filename();
+        impl.metadata = std::make_shared<Metadata>(Json::object());
+        package.simulation.push_back(impl);
+        package.rtl.push_back(impl);
+        return std::make_shared<Package>(std::move(package));
+    }
     package.root = path;
-    if (!directory) {
+    if (!fs::is_directory(path)) {
         auto root = extract(path);
         package.root = *root;
         extractions.push_back(std::move(root));
     }
-    for (const auto *name : {"manifest.json", "header.uh", "interface.vul"})
-        requireFile(package.root, name);
-    if (directory) {
-        for (const auto &entry : fs::recursive_directory_iterator(path)) {
-            relativeFile(entry.path().lexically_relative(path).generic_string());
-            const auto status = entry.symlink_status();
-            if (!fs::is_directory(status) && !fs::is_regular_file(status))
-                throw VulException("Unsupported component file type: " + entry.path().string());
-        }
-    }
-
+    package.digest = package.closure_digest = detail::treeDigest(package.root, cache, true);
+    requireFile(package.root, "manifest.json");
     try {
-        const auto manifest = readManifest(package.root);
+        auto manifest = readManifest(package.root);
         package.module = manifestModule(manifest);
-        package.simulation = readImplementations(package, manifest.at("simulation"), true);
-        if (manifest.contains("rtl"))
-            package.rtl = readImplementations(package, manifest.at("rtl"), false);
+        detail::checkManifestFields(manifest);
+        if (manifest.contains("simulation")) {
+            // Original format 1. Keep the original implicit header and resource
+            // discovery rules confined to this spelling of the manifest.
+            if (manifest.contains("implementations") || manifest.contains("sim"))
+                throw VulException("E_PROVIDER: cannot mix legacy simulation and implementations/sim");
+            package.legacy = true;
+            package.version = manifest.value("version", "1.0.0");
+            package.interface_file = "interface.vul";
+            package.interface_headers = {"header.uh"};
+            package.simulation = readImplementations(package, manifest.at("simulation"), true);
+            if (manifest.contains("rtl"))
+                package.rtl = readImplementations(package, manifest.at("rtl"), false);
+        } else {
+            readProviders(package, manifest, extractions);
+        }
+        if (package.version.empty()) throw VulException("E_DEPENDENCY: expected a nonempty package version");
+        for (const auto &header : package.interface_headers) requireFile(package.root, header);
+        requireFile(package.root, package.interface_file);
+        package.metadata = std::make_shared<Metadata>(std::move(manifest));
     } catch (const Json::exception &error) {
-        throw VulException("Invalid component manifest.json: " + std::string(error.what()));
+        throw VulException("E_PROVIDER: invalid component manifest.json: " + std::string(error.what()));
     }
     return std::make_shared<Package>(std::move(package));
 }
@@ -297,6 +571,10 @@ void copyFile(const fs::path &source, const fs::path &target) {
 
 } // namespace
 
+Implementation detail::artifact(const Package &pkg, const Json &entry, const std::string &kind) {
+    return readArtifact(pkg, entry, kind);
+}
+
 bool Condition::matches(std::int64_t actual) const {
     if (op == "==") return actual == value;
     if (op == "!=") return actual != value;
@@ -306,22 +584,11 @@ bool Condition::matches(std::int64_t actual) const {
     return actual >= value;
 }
 
-const Implementation &Package::select(bool for_simulation, const std::map<std::string, std::int64_t> &parameters,
-                                      const std::string &instance) const {
-    if (!for_simulation && rtl.empty())
-        throw VulException("Component " + module + " has no RTL implementation at " + instance);
-    for (const auto &impl : for_simulation ? simulation : rtl) {
-        if (std::all_of(impl.when.begin(), impl.when.end(), [&](const auto &condition) {
-                return condition.matches(parameters.at(condition.parameter));
-            })) return impl;
-    }
-    std::string values;
-    for (const auto &[name, value] : parameters) {
-        if (!values.empty()) values += ", ";
-        values += name + "=" + std::to_string(value);
-    }
-    throw VulException("Component " + module + " has no matching " + (for_simulation ? "simulation" : "RTL") +
-                       " implementation at " + instance + " (" + values + ")");
+void validateImplementation(const Package &package, const Implementation &impl) {
+    VulErrorContextGuard context("E_PROVIDER: checking component " + package.module + " rule " + impl.id);
+    requireFile(package.root, impl.source);
+    for (const auto *list : {&impl.private_modules, &impl.files.support, &impl.files.sources})
+        for (const auto &file : *list) requireFile(package.root, file);
 }
 
 Files Package::selectedFiles(const std::set<const Implementation *> &used) const {
@@ -354,7 +621,7 @@ Files Package::selectedFiles(const std::set<const Implementation *> &used) const
 }
 
 fs::path Package::outputPath() const {
-    return fs::path("components") / module;
+    return fs::path("components") / (artifact_key.empty() ? module : module + "_g" + artifact_key);
 }
 
 fs::path Package::simulationResourcePath(const std::string &resource) const {
@@ -377,6 +644,8 @@ fs::path Selection::resolveSimulationFile(const fs::path &module_source, const s
 
 void Package::copyFiles(const Files &files, const fs::path &output) const {
     VulErrorContextGuard context("copying component " + module);
+    if (!artifact_key.empty() && !simulation.empty() && simulation.front().kind == "cpp_model")
+        return detail::copyGeneratedModel(*this, files, output / outputPath());
     for (const auto *list : {&files.sources, &files.support})
         for (const auto &file : *list)
             copyFile(root / file, output / outputPath() / file);
@@ -397,11 +666,17 @@ Imports::Imports(const std::vector<std::string> &packages, const std::vector<std
         VulErrorContextGuard context("indexing component " + path.string());
         std::string name;
         try {
-            const auto manifest = readManifest(path);
-            name = manifestModule(manifest);
-            if (!explicit_package) {
-                if (!declaresSources(manifest.at("simulation"))) return;
-                if (manifest.contains("rtl") && !declaresSources(manifest.at("rtl"))) return;
+            if (path.extension() == ".vul" && fs::is_regular_file(path)) {
+                name = path.stem().string();
+                if (!std::regex_match(name, identifier))
+                    throw VulException("Invalid component module name: " + name);
+            } else {
+                const auto manifest = readManifest(path);
+                name = manifestModule(manifest);
+                if (!explicit_package && !manifest.contains("interface")) {
+                    if (!declaresSources(manifest.at("simulation"))) return;
+                    if (manifest.contains("rtl") && !declaresSources(manifest.at("rtl"))) return;
+                }
             }
         } catch (const Json::exception &e) {
             if (!explicit_package) return;
@@ -431,12 +706,17 @@ Imports::Imports(const std::vector<std::string> &packages, const std::vector<std
             throw VulException("Component library is not a directory: " + library);
         VulErrorContextGuard context("indexing component library " + library);
         Group local;
-        for (const auto &entry : fs::recursive_directory_iterator(library)) {
+        const bool single = fs::is_regular_file(fs::symlink_status(fs::path(library) / "vul-library.json"));
+        for (auto it = fs::recursive_directory_iterator(library); it != fs::recursive_directory_iterator(); ++it) {
+            const auto &entry = *it;
             if (entry.is_symlink()) continue;
             if (entry.is_directory()) {
-                if (fs::is_regular_file(fs::symlink_status(entry.path() / "manifest.json")))
+                if (fs::is_regular_file(fs::symlink_status(entry.path() / "manifest.json"))) {
+                    it.disable_recursion_pending();
                     add(local, entry.path(), false);
-            } else if (entry.path().extension() == ".vulcomp" && entry.is_regular_file()) {
+                }
+            } else if ((entry.path().extension() == ".vulcomp" ||
+                        (single && entry.path().extension() == ".vul")) && entry.is_regular_file()) {
                 add(local, entry.path(), false);
             }
         }
@@ -451,10 +731,41 @@ std::shared_ptr<const Package> Imports::load(const std::string &module, Extracti
         for (size_t i = 1; i < paths.size(); ++i) std::cerr << " " << paths[i].string();
         std::cerr << '\n';
     }
-    auto package = readPackage(paths.front(), extractions);
+    auto package = readPackage(paths.front(), extractions, options.cache);
     if (package->module != module)
         throw VulException("Component module name changed after indexing: " + paths.front().string());
     return package;
+}
+
+void Imports::loadClosure(const std::string &name, Index &packages, Extractions &extractions) const {
+    std::vector<std::string> chain;
+    auto visit = [&](auto &&self, const std::string &module) -> void {
+        if (packages.contains(module)) return;
+        std::string path;
+        for (const auto &node : chain) path += node + " -> ";
+        path += module;
+        if (std::find(chain.begin(), chain.end(), module) != chain.end())
+            throw VulException("E_CYCLE: recursive component dependency " + path);
+        if (!candidates.contains(module))
+            throw VulException("E_DEPENDENCY: missing component " + path);
+        VulErrorContextGuard guard("resolving " + path);
+        auto pkg = std::make_shared<Package>(*load(module, extractions));
+        chain.push_back(module);
+        Json closure{{"self", pkg->digest}};
+        for (const auto &[alias, dep] : pkg->dependencies) {
+            self(self, dep.module);
+            const auto &resolved = *packages.at(dep.module);
+            if (dep.version != resolved.version || (!dep.digest.empty() && dep.digest != resolved.digest))
+                throw VulException("E_DEPENDENCY: " + path + " -> " + alias + " expected " + dep.module + " " +
+                    dep.version + " " + dep.digest + ", selected " + resolved.version + " " + resolved.digest +
+                    " from " + resolved.origin.string());
+            closure["dependencies"][alias] = resolved.closure_digest;
+        }
+        if (!pkg->dependencies.empty()) pkg->closure_digest = digest(closure.dump());
+        packages.emplace(module, std::move(pkg));
+        chain.pop_back();
+    };
+    visit(visit, name);
 }
 
 void Imports::validateTop(const fs::path &top) const {
@@ -464,6 +775,23 @@ void Imports::validateTop(const fs::path &top) const {
     for (auto dir = file.parent_path(); dir != dir.root_path(); dir = dir.parent_path()) {
         if (!directories.contains(dir)) continue;
         const auto manifest = readManifest(dir);
+        if (!manifest.contains("simulation")) {
+            const std::string relative = file.lexically_relative(dir).generic_string();
+            if (manifest.value("sim", "") == relative)
+                throw VulException("Component simulation source cannot be used as the project top: " + top.string());
+            if (manifest.contains("implementations"))
+                for (const auto &impl : manifest.at("implementations")) {
+                    bool listed = impl.value("source", "") == relative;
+                    for (const char *field : {"files", "private_modules"}) {
+                        if (!impl.contains(field)) continue;
+                        for (const auto &entry : impl.at(field))
+                            listed |= entry == relative || (entry.is_object() && entry.value("path","") == relative);
+                    }
+                    if (listed)
+                        throw VulException("Component simulation source cannot be used as the project top: " + top.string());
+                }
+            continue;
+        }
         const auto &sim = manifest.at("simulation");
         const auto module = manifestModule(manifest);
         const auto relative = file.lexically_relative(dir);

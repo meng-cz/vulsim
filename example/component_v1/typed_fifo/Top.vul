@@ -1,0 +1,10 @@
+PARAMETER(LANES, 2);
+ALIAS(Item, DispatchOp);
+MODULE_ALIAS(OpQueue, FIFO, TYPE(T)=Item, PARAM(DEPTH)=2 * LANES);
+CHILD_INSTANCE(OpQueue, pending, PARAM(ENABLE_FLUSH)=WIDE, OPTION(MODE)=NORMAL);
+USE_CHILD_QUERY(pending, count, occupancy, TYPEOF(pending, Count));
+SERVICE(offer, ARG(bool) in_valid, ARG(DispatchOp) data, ARG(bool) out_valid,
+        RESP(bool) in_ready, RESP(bool) out_ready, RESP(DispatchOp) item);
+CONNECT_S_CS(offer, pending, cycle);
+QUERY(used, uint32_t) { return occupancy().to<uint32_t>(); }
+QUERY(capacity, uint32_t) { return VALUEOF(pending, Size); }

@@ -1,0 +1,42 @@
+#include <array>
+#include <cstdlib>
+#include <cstdio>
+#include <random>
+TOP("Top.vul");
+REQUEST(read, dims=[8], ARG(Int<7>) addr, RESP(uint32_t) data);
+REQUEST(write, dims=[4], ARG(Int<7>) addr, ARG(uint32_t) data);
+
+SIMULATION() {
+    const unsigned seed = getenv("VUL_SEED") ? atoi(getenv("VUL_SEED")) : 37;
+    const unsigned cycles = getenv("VUL_CYCLES") ? atoi(getenv("VUL_CYCLES")) : 1000;
+    std::mt19937 random(seed);
+    std::array<uint32_t,128> state{};
+    sim_reset();
+    for (unsigned t = 0; t < cycles; ++t) {
+        std::array<Int<7>,4> wa{};
+        std::array<Int<7>,8> ra{};
+        std::array<uint32_t,4> wd{};
+        std::array<uint32_t,8> rd{};
+        for (unsigned i = 0; i < 4; ++i) {
+            wa[i] = t % 3 == 0 ? 127 : random();
+            wd[i] = random();
+            ra[i] = wa[i];
+            ra[4+i] = random();
+        }
+        write(wa, wd);
+        read(ra, rd);
+        for (unsigned i = 0; i < 8; ++i) {
+            unsigned index = ra[i].to<unsigned>();
+            printf("EVENT root cycle=%u top.rf.read[%u] reset=%u valid=1 ready=1 fire=1 addr=%u data=%u\n",
+                   t, i, t == 0, index, rd[i]);
+            if (rd[i] != state[index]) {
+                printf("E_TIMING RegFile seed=%u cycle=%u top.rf.read[%u] expected=%u\n",
+                       seed, t, i, state[index]);
+                std::exit(1);
+            }
+        }
+        for (int i = 3; i >= 0; --i) state[wa[i].to<unsigned>()] = wd[i];
+        sim_nextcycle();
+    }
+    puts("RegFile PASS");
+}

@@ -153,7 +153,7 @@ vector<ModuleDefinition> groupModuleDefinitions(const shared_ptr<VulStaticModule
     vector<ModuleDefinition> definitions;
     struct Variants {
         // Private children from different implementations may share both path and parameters.
-        std::map<std::tuple<shared_ptr<const vulcomponent::Selection>, VulStaticConfigLib, string>, size_t> by_parameters;
+        std::map<std::tuple<vulcomponent::DefinitionId, string>, size_t> by_parameters;
         size_t next_suffix = 0;
     };
     std::map<vector<string>, Variants> by_path;
@@ -169,7 +169,7 @@ vector<ModuleDefinition> groupModuleDefinitions(const shared_ptr<VulStaticModule
         for (const auto &[name, port] : node->async_ports)
             binding += "|" + name + ":" + port.type.toString() + ":" + std::to_string(port.width);
         auto [entry, inserted] = variants.by_parameters.emplace(
-            std::make_tuple(node->component, node->local_parameters, binding), definitions.size());
+            std::make_tuple(node->definition->id, binding), definitions.size());
         if (inserted) {
             // A sibling can legally be named e.g. "lane__v1". Leave its name
             // and RTL output path available when assigning variant suffixes.

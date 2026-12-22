@@ -128,7 +128,9 @@ TICK_IMPL() {
 
 ## 5. 子模块与连接
 
-- 实例：
+[预制件](10-components.md)和普通模块共用 `CHILD_INSTANCE`。先用 `vulcomp inspect 名称 -C 库目录 --json` 查看参数、导出和端口。类型可传 `TYPE(T)=Int<W+1>` 或项目声明的结构体 `TYPE(T)=DispatchOp`。值和选项可传 `PARAM(DEPTH)=2*LANES`、`PARAM(ENABLE_FLUSH)=W>32`、`OPTION(MODE)=NORMAL`。只读派生量不可覆盖。用 `TYPEOF(inst, Name)` 与 `VALUEOF(inst, Name)` 读取显式导出，数组实例必须写明坐标。可选端口的声明、实现与调用都用相同配置下的 `WHEN` 守护。
+
+`vulcomp test` 和 `diff` 须实例化指定包。`--param`、`--type`、`--option` 默认应用于该包全部实例，可用 `--instance top.pending` 限定。测试台要与配置后的接口匹配，可通过 `TYPEOF(top, Name)` 获取实际类型。`--header` 可补充工程头，`--release` 可验证发布实现。`SERVICE_IMPL` 和 `QUERY_IMPL` 可以继承已声明的接口，握手实现必须提供 ready 条件。使用 [check、test 和 diff](components/04-workflow.md) 分别检查编译、行为和跨后端事件。静态接口可[生成泛型骨架](components/05-stubs.md)，动态接口的骨架只对应指定配置。
 
 ```cpp
 CHILD_INSTANCE(Module, inst, optional_param_overrides...);

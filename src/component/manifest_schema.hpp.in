@@ -1,0 +1,5 @@
+#pragma once
+// Embedded at configure time so the native tools and IDEs accept the same keys.
+namespace vulcomponent::detail {
+inline constexpr char manifestSchema[] = R"manifest(@VUL_MANIFEST_SCHEMA@)manifest";
+}

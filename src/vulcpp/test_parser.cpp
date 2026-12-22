@@ -13,6 +13,8 @@
 // limitations under the License.
 
 #include "test_parser.hpp"
+#include "types/layout.hpp"
+#include "types/specialize.hpp"
 
 #include "common.hpp"
 #include "declaration_args.hpp"
@@ -25,10 +27,32 @@
 using namespace cppparse;
 using namespace stringop;
 
+// Actual arguments in Main share the expression, type and cycle checks
+// used by CHILD_INSTANCE. Keep this scope separate from the DUT so
+// defaults from the DUT cannot affect the caller's expressions.
+static void bindTopArguments(VCPPTestContext &context, vector<MacroEntry> &parameters,
+                             const std::set<string> &global_booleans, bool trace_bindings) {
+    if (parameters.empty()) return;
+    VCPPModuleContext caller;
+    caller.temp.filepath = context.filepath;
+    caller.line_mapping = context.line_mapping;
+    VulArguments empty;
+    VulBindingContext binding{context.config_lib, context.bundle_lib, empty};
+    binding.global_booleans = &global_booleans;
+    binding.trace = trace_bindings;
+    caller.binding = &binding;
+    vulgeneric::specialize(parameters, caller, vulgeneric::Scope::Test);
+    auto &bindings = caller.temp.bindings;
+    context.test.top_arguments = {std::move(bindings.parameters), std::move(bindings.types),
+                                  std::move(bindings.options), std::move(bindings.booleans), std::move(bindings.trace)};
+}
+
 VulStaticTestHarnessModule parseTestModule(
     const string &test_filepath,
     const VulStaticConfigLib &config_lib,
-    const VulStaticBundleLib &bundle_lib
+    const VulStaticBundleLib &bundle_lib,
+    const std::set<string> &global_booleans,
+    bool trace_bindings
 ) {
     vulsource::requireExtension(test_filepath, vulsource::TestExtension, "Test Main");
     VCPPTestContext context;
@@ -86,12 +110,54 @@ VulStaticTestHarnessModule parseTestModule(
     }
 
     vector<MacroEntry> macro_entries = findAllMacroEntries(code_lines);
-    for (const auto &entry : macro_entries) {
+    vector<MacroEntry> parameters;
+    std::set<string> seen;
+    for (auto &entry : macro_entries) {
         VulErrorContextGuard declaration_context{"Declaration at " + context.getOriginalPosition(entry.pos)};
-        VCPPTestHandlerRegistry::instance().run(context, normalizeDeclaration(entry, context.getOriginalPosition(entry.pos)));
+        // A two-argument Main override only selects a name. The module
+        // declaration is authoritative for the allowed set of options.
+        if (entry.name == "OPTION_PARAMETER" && entry.args.size() == 2)
+            entry.args.push_back(entry.args[1]);
+        auto normalized = normalizeDeclaration(entry, context.getOriginalPosition(entry.pos));
+        if (entry.name == "PARAMETER" || entry.name == "BOOL_PARAMETER" ||
+            entry.name == "TYPE_PARAMETER" || entry.name == "OPTION_PARAMETER") {
+            if (entry.has_body || normalized.args.size() < 2)
+                throw VulException("E_ARG: " + entry.name + " requires a name and value");
+            if (!seen.insert(normalized.args[0]).second)
+                throw VulException("E_ARG: duplicate top argument: " + normalized.args[0]);
+            parameters.push_back(std::move(normalized));
+        } else {
+            VCPPTestHandlerRegistry::instance().run(context, normalized);
+        }
     }
-
+    bindTopArguments(context, parameters, global_booleans,trace_bindings);
     return std::move(context.test);
+}
+
+// Main's actual arguments are needed to elaborate Top. The test ports can
+// refer back to Top's public exports only after that elaboration is complete.
+void bindTestPortTypes(VulStaticTestHarnessModule &test, const VulStaticModuleInstance &top,
+                       const VulStaticBundleLib &bundles, const VulStaticConfigLib &config) {
+    auto resolve = [&](VulStaticTypeSignature type) {
+        const auto &name = type.type;
+        if (name.starts_with("TYPEOF(") && name.ends_with(')')) {
+            const auto args = splitTopLevelCsv(name.substr(7,name.size() - 8));
+            if (args.size() != 2 || args.front() != "top" || !top.bindings.exported_types.contains(args[1]))
+                throw VulException("E_BIND: " + name + " in a test signature requires TYPEOF(top, public_type)");
+            type = parseTypeSignature(top.bindings.exported_types.at(args[1]), config);
+        }
+        return vulgeneric::canonicalType(type, bundles);
+    };
+    auto canonicalize = [&](auto &ports) {
+        for (auto &[_, port] : ports) {
+            for (auto *fields : {&port.args, &port.rets})
+                for (auto &[type, name] : *fields)
+                    type = resolve({type, 0}).toString();
+        }
+    };
+    canonicalize(test.requests);
+    canonicalize(test.services);
+    for (auto &[_, query] : test.queries) query.ret_type = resolve(query.ret_type);
 }
 
 std::pair<string, string> scanTestModuleBindingPaths(const string &test_filepath) {

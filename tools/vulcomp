@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Manage, inspect and verify VUL components."""
+import argparse
+import copy
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import sys
+import tempfile
+import zipfile
+
+sys.dont_write_bytecode = True
+import vulcomp_config as config
+from vulcomp_common import core, Failure, LEVELS, write_json
+
+
+def pack(args):
+    candidates = core(args, "list")
+    info = core(args, "inventory")
+    root = Path(info["source"])
+    dest = args.out or Path(info["module"] + ".vulcomp")
+    if dest.resolve().is_relative_to(root):
+        raise Failure("E_ARG", "archive destination overlaps its package")
+    if args.report and args.report.resolve().is_relative_to(root):
+        args.report = None
+        raise Failure("E_ARG", "put the report outside the package to keep its digest stable")
+    result = {"archive": str(dest), **info, "dry_run": args.dry_run}
+    if not args.dry_run:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.work if args.dry_run else dest.parent) as work:
+        tmp = Path(work) / "package.vulcomp"
+        with zipfile.ZipFile(tmp, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+            for name in info["files"]:
+                source = root / name
+                if source.is_symlink() or not source.is_file():
+                    raise Failure("E_DEPENDENCY", f"package file changed during packing: {source}")
+                item = zipfile.ZipInfo(name)
+                item.external_attr = 0o100644 << 16
+                item.compress_type = zipfile.ZIP_DEFLATED
+                with source.open("rb") as inp, archive.open(item, "w") as out:
+                    shutil.copyfileobj(inp, out)
+        # Read the archive using the consumer's loader, without the original
+        # package or any search roots that could shadow the file being checked.
+        probe = copy.copy(args)
+        probe.component = [str(tmp)] + [row["source"] for row in candidates
+                                        if row["module"] != args.name]
+        probe.component_lib = []
+        archived = core(probe, "info")
+        if archived["digest"] != info["digest"]:
+            raise Failure("E_DEPENDENCY", "archive digest differs from input, package changed during packing")
+        result["verified_digest"] = archived["digest"]
+        if args.verify:
+            from vulcomp_run import run
+            probe.level = "compile"
+            # The read-back digest has already been checked. A reviewed
+            # source directory authorizes this exact archive for verification.
+            for token in args.trust:
+                trusted = Path(token)
+                if trusted.is_dir() and root.is_relative_to(trusted.resolve()):
+                    probe.trust = args.trust + ["sha256:" + info["digest"]]
+                    break
+            result["verification"] = run(probe)
+        if not args.dry_run:
+            os.link(tmp, dest)
+    return result
+
+
+def validate_flags(args):
+    if args.backend and args.backend not in ("sim", "rtl"):
+        raise Failure("E_PROVIDER", "--backend expects sim or rtl")
+    if args.circt and (args.no_circt or args.backend == "sim"):
+        raise Failure("E_PROVIDER", "--circt conflicts with --backend sim or --no-circt")
+    if args.circt:
+        args.backend = "rtl"
+    if args.jobs < 1 or args.cycles <= 0 or not 0 <= args.seed < 2**64:
+        raise Failure("E_ARG", "expected positive --jobs and --cycles and an unsigned 64-bit --seed")
+    if (args.compile or args.level) and args.action not in ("validate", "check"):
+        raise Failure("E_ARG", "--compile and --level require check or validate")
+    if args.all_backends and args.action not in ("validate", "check", "test"):
+        raise Failure("E_ARG", "--all-backends requires check, validate or test")
+    if args.action == "diff":
+        args.level = "equivalence"
+    if args.action == "test":
+        args.level = "behavior"
+    if args.action in ("validate", "check"):
+        if args.compile and args.level not in (None, "compile"):
+            raise Failure("E_ARG", "--compile conflicts with --level")
+        args.level = args.level or ("compile" if args.compile or args.action == "check" else "elaboration")
+    if args.backend and (args.all_backends or args.level == "equivalence"):
+        raise Failure("E_PROVIDER", "choose one backend or compare multiple backends")
+    if (args.dry_run or args.verify) and args.action != "pack":
+        raise Failure("E_ARG", "--dry-run and --verify require pack")
+    runner = args.action in ("test", "diff", "validate", "check")
+    if args.matrix and not runner:
+        raise Failure("E_ARG", "--matrix requires test, diff, validate or check")
+    if args.level == "schema" and (args.instance or args.main):
+        raise Failure("E_ARG", "a concrete test instance requires --level elaboration or higher")
+    if args.instance and not (runner or args.action in ("configure", "explain")):
+        raise Failure("E_ARG", "--instance requires a test harness")
+    if args.main and not (runner or args.action in ("explain", "configure", "pack")):
+        raise Failure("E_ARG", "--main requires a test, check, validation, pack, explain or configure command")
+
+
+def dispatch(args):
+    action = args.action
+    if action != "stub" and (args.check or args.diff or args.update):
+        raise Failure("E_ARG", "--check, --diff and --update require stub")
+    if action != "new" and (args.template or args.single):
+        raise Failure("E_ARG", "--template and --single require new")
+    if action == "new":
+        from vulcomp_new import create
+        return create(args, core, Failure)
+    if action == "replay" and (args.backend not in (None, "sim", "rtl")
+                               or args.circt and (args.backend == "sim" or args.no_circt)):
+        raise Failure("E_PROVIDER", "inconsistent replay target")
+    if action == "replay" or (action == "ide" and args.ide_mode == "config" and not args.name):
+        from vulcomp_dev import dispatch as dev
+        return dev(args, core, Failure)
+    if args.name and Path(args.name).exists() and (action in ("pack", "unpack") or
+            not (args.component or args.component_lib) or "/" in args.name):
+        args.component.append(str(Path(args.name).resolve()))
+        args.name = None
+    if not args.name and action != "list":
+        if not args.component:
+            raise Failure("E_ARG", "module name or -c package required")
+        try:
+            candidates = core(args, "list")
+        except Failure as exc:
+            if action != "ide" or args.ide_mode != "diagnose":
+                raise
+            from vulcomp_dev import diagnostic_report
+            return diagnostic_report(args, "list", exc)
+        source = Path(args.component[-1]).resolve()
+        args.name = next((i["module"] for i in candidates if Path(i["source"]) == source), None)
+        if not args.name:
+            raise Failure("E_ARG", f"no component at {source}")
+    config.load(args)
+    validate_flags(args)
+    if action == "pack":
+        return pack(args)
+    if action == "stub":
+        from vulcomp_stub import stub
+        return stub(args, core, Failure)
+    if action in ("compat", "migrate", "ide"):
+        from vulcomp_dev import dispatch as dev
+        return dev(args, core, Failure)
+    if action in ("test", "diff", "validate", "check") or (
+            action in ("explain", "configure") and (args.main or args.instance)):
+        from vulcomp_run import run
+        result = run(args)
+    else:
+        if action == "unpack" and not args.out:
+            args.out = Path(args.name)
+        result = core(args, action, output=args.out if action in ("unpack", "generate") else None)
+    if isinstance(result, dict):
+        config.annotate(args, result)
+    if action == "configure" and args.out:
+        config.save(args)
+        result["config"] = str(args.out)
+    return result
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Failure("E_ARG", message, stage="arguments")
+
+
+def parser():
+    p = Parser(description=__doc__, allow_abbrev=False)
+    p.add_argument("action", choices=("list info inspect explain configure validate check generate new "
+                                      "stub pack unpack test diff replay compat migrate ide").split())
+    p.add_argument("name", nargs="?")
+    p.add_argument("-c", "--component", action="append", default=[])
+    p.add_argument("-C", "--component-lib", action="append", default=[])
+    for name, help_text in {
+        "trust": "authorize a generator directory or package digest",
+        "param": "NAME=expression in the caller's compile-time scope",
+        "type": "NAME=type, including project types and Int<expression>",
+        "option": "NAME=choice or a caller option",
+        "header": "additional project .uh file, repeat in dependency order",
+    }.items():
+        p.add_argument("--" + name, action="append", default=[], help=help_text)
+    for name in ("backend", "vendor", "family", "cache", "instance", "version"):
+        p.add_argument("--" + name)
+    for name in ("report", "main", "against", "script", "config"):
+        p.add_argument("--" + name, type=Path)
+    for name in ("json", "no-circt", "single", "keep-on-failure", "verify", "dry-run", "all-backends", "compile"):
+        p.add_argument("--" + name, action="store_true")
+    p.add_argument("--circt", action="store_true", default=None)
+    p.add_argument("--release", action=argparse.BooleanOptionalAction, default=None)
+    p.add_argument("-o", "--out", type=Path)
+    p.add_argument("--template", choices=("single", "shared", "dual", "cpp-model", "generator"))
+    mode = p.add_mutually_exclusive_group()
+    for key in ("check", "diff", "update"):
+        mode.add_argument("--" + key, action="store_true")
+    p.add_argument("--level", choices=LEVELS)
+    p.add_argument("--timeout", type=int)
+    p.add_argument("--seed", type=int)
+    p.add_argument("--cycles", type=int)
+    p.add_argument("--jobs", "-j", type=int, default=1)
+    p.add_argument("--matrix", "--matrix-file", nargs="?", const=True, type=Path,
+                   help="run tests/matrix.json or a specified JSON matrix")
+    p.add_argument("--ide-mode", choices=("diagnose", "complete", "config"), default="diagnose")
+    return p
+
+
+def main():
+    args = None
+    work = None
+    failed = False
+    report = None
+    try:
+        try:
+            args = parser().parse_args()
+            args.seed_override = args.seed is not None
+            args.cycles_override = args.cycles is not None
+            if not args.seed_override:
+                args.seed = 37
+            if not args.cycles_override:
+                args.cycles = 1000
+            report = args.report
+            inputs = [args.out, args.config, args.main, args.script, args.against, *args.header, *args.component]
+            if args.name:
+                inputs.append(args.name)
+            if isinstance(args.matrix, Path):
+                inputs.append(args.matrix)
+            if report and any(x and report.resolve() == Path(x).resolve() for x in inputs):
+                args.report = None
+                raise Failure("E_ARG", "report must be a separate file")
+            work = args.work = Path(tempfile.mkdtemp(prefix="vulcomp-" + args.action + "-"))
+            result = dispatch(args)
+            if isinstance(result, dict):
+                failed = (result.get("compatible") is False or result.get("status") == "FAIL" or
+                          (args.action == "ide" and args.ide_mode == "diagnose" and bool(result.get("diagnostics"))))
+                if failed:
+                    result["status"] = "FAIL"
+        except (Failure, ValueError, OSError, zipfile.BadZipFile) as error:
+            failed = True
+            result = {"status": "FAIL", "action": args.action if args else "arguments",
+                      "error": {"code": getattr(error, "code", "E_ARG"), "message": str(error)},
+                      **getattr(error, "details", {})}
+            if args is None:
+                for i, token in enumerate(sys.argv):
+                    if token.startswith("--report="):
+                        report = Path(token.partition("=")[2])
+                    if token == "--report" and i+1 < len(sys.argv):
+                        report = Path(sys.argv[i+1])
+            result.setdefault("stage", result["action"])
+            if result["stage"] in ("list", "inventory", "info") and result["action"] in ("check", "validate", "pack", "test", "diff"):
+                from vulcomp_run import validation
+                result.update(stage="schema", validation=validation(failed="schema"))
+        if failed:
+            result["command"] = shlex.join(sys.argv)
+            if args and args.keep_on_failure and work:
+                result["work_dir"] = str(work)
+                write_json(work / "failure.json", result)
+        report = args.report if args else report
+        if report:
+            write_json(report, result)
+    except OSError as error:
+        failed = True
+        result = {"status": "FAIL", "error": {"code": "E_IO", "message": str(error)}}
+    finally:
+        if work and not (failed and args.keep_on_failure):
+            shutil.rmtree(work, ignore_errors=True)
+    if "--json" in sys.argv:
+        print(json.dumps(result, ensure_ascii=False))
+    elif args and args.action == "stub" and args.diff and not failed:
+        print(result["diff"], end="")
+        for conflict in result.get("conflicts", []):
+            print(conflict, file=sys.stderr)
+    elif args and args.action in ("check", "validate", "diff", "test") and ("cases" in result or not failed):
+        if "cases" in result:
+            for row in result["cases"]:
+                print(row["status"], row["name"], ",".join(row["backends"]),
+                      json.dumps(row["inputs"], ensure_ascii=False))
+                if row.get("error"):
+                    print(row["error"]["message"], file=sys.stderr)
+            print(result["passed"], "passed,", result["failed"], "failed,", result["builds"], "builds")
+        else:
+            print(result["status"], args.name, args.level,
+                  ", ".join(result.get("backends", result.get("targets", []))) or args.backend or "sim")
+            for route, rows in result.get("instances", {}).items():
+                print(route, len(rows), "instances,", ", ".join(sorted({r["provider"] for r in rows})))
+            if "events" in result:
+                print(result["events"], "events,", result["timing_evidence"])
+        if result.get("work_dir"):
+            print("Workspace", result["work_dir"], file=sys.stderr)
+    elif failed and "error" in result:
+        print(result["error"]["code"], result["error"]["message"], file=sys.stderr)
+        if result.get("work_dir"):
+            print("Workspace", result["work_dir"], file=sys.stderr)
+    else:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
