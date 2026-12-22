@@ -1,0 +1,18 @@
+TYPE_PARAMETER(T, Int<16>);
+PARAMETER(N, 16);
+PARAMETER(L, 2);
+REQUIRE(N > 0 && N <= 1024, "N must be in [1, 1024]");
+REQUIRE(L >= 0 && L <= 64, "L must be in [0, 64]");
+DERIVED(INPUT_WIDTH, N * bitwidth(T));
+DERIVED(SUM_WIDTH, bitwidth(T) + clog2(N));
+EXPORT_TYPE(Result, Int<SUM_WIDTH>);
+EXPORT_VALUE(Latency, L);
+
+WHEN(L == 0) {
+    SERVICE(reduce, ARG(Int<INPUT_WIDTH>) inputs, RESP(Result) value);
+}
+WHEN(L > 0) {
+    SERVICE(reduce, ARG(Int<INPUT_WIDTH>) inputs);
+    QUERY(valid, bool);
+    QUERY(sum, Result);
+}

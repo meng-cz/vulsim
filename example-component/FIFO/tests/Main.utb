@@ -1,0 +1,63 @@
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <cstdio>
+#include <deque>
+#include <random>
+TOP("Top.vul");
+REQUEST(clear, dims=[16]);
+REQUEST(drive, dims=[16], ARG(bool) direct, ARG(bool) push, ARG(uint32_t) value,
+        ARG(bool) pop, RESP(bool) can_push, RESP(bool) can_pop,
+        RESP(uint32_t) result, RESP(uint32_t) used);
+
+SIMULATION() {
+    const unsigned seed = getenv("VUL_SEED") ? atoi(getenv("VUL_SEED")) : 37;
+    const unsigned cycles = getenv("VUL_CYCLES") ? atoi(getenv("VUL_CYCLES")) : 1000;
+    std::mt19937 random(seed);
+    std::deque<uint32_t> reference[16];
+    const unsigned depths[] = {1, 3, 16, 32};
+    // First hit empty bypass, fill every lane, replace at full, drain, then reset.
+    for (unsigned t = 0; t < 88 + cycles; ++t) {
+        const bool reset = !t || t == 87 || t == 88 + cycles / 2;
+        if (reset) {
+            sim_reset();
+            for (auto &q : reference) q.clear();
+        }
+        const bool flush = t == 84 || (t > 87 && random() % 29 == 0);
+        std::array<bool,16> push{}, pop{}, can_push{}, can_pop{}, direct{};
+        std::array<uint32_t,16> value{}, result{}, used{};
+        for (unsigned i = 0; i < 16; ++i) {
+            push[i] = t < 88 ? (t < 42 || t >= 82) : (random() & 1);
+            pop[i] = t < 88 ? (t < 2 || (t >= 38 && t < 82) || t == 84) : (random() & 1);
+            direct[i] = !t || ((push[i] != pop[i]) && (random() & 1));
+            value[i] = random();
+        }
+        if (flush) clear();
+        drive(direct, push, value, pop, can_push, can_pop, result, used);
+        for (unsigned i = 0; i < 16; ++i) {
+            const bool bypass = i & 1, cleared = flush && (i & 2);
+            auto &q = reference[i];
+            const bool available = !q.empty() || (bypass && push[i]);
+            const bool rdy_out = !cleared && available;
+            const bool rdy_in = !cleared && (q.size() < depths[i/4] || (pop[i] && available));
+            const bool enqueue = push[i] && rdy_in, dequeue = pop[i] && rdy_out;
+            const unsigned data = q.empty() ? value[i] : q.front();
+            const bool fire_in = push[i] && can_push[i], fire_out = pop[i] && can_pop[i];
+            printf("EVENT root cycle=%u top.lane[%u].q reset=%u flush=%u enq=%u,%u,%u,%u deq=%u,%u,%u,%u count=%u\n",
+                   t, i, reset, cleared, push[i], can_push[i], fire_in, fire_in ? value[i] : 0,
+                   pop[i], can_pop[i], fire_out, fire_out ? result[i] : 0, used[i]);
+            if (used[i] != q.size() || enqueue != fire_in || dequeue != fire_out ||
+                (!direct[i] && (can_push[i] != rdy_in || can_pop[i] != rdy_out)) ||
+                (dequeue && result[i] != data)) {
+                printf("E_TIMING FIFO seed=%u cycle=%u top.lane[%u].q depth=%u expected count=%zu ready=%u,%u data=%u\n",
+                       seed, t, i, depths[i/4], q.size(), rdy_in, rdy_out, data);
+                std::exit(1);
+            }
+            if (cleared) q.clear();
+            if (enqueue) q.push_back(value[i]);
+            if (dequeue) q.pop_front();
+        }
+        sim_nextcycle();
+    }
+    puts("FIFO PASS");
+}

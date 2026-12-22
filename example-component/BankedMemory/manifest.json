@@ -1,0 +1,17 @@
+{
+  "format_version": 1,
+  "module": "BankedMemory",
+  "version": "1.0.0",
+  "interface": "interface.vul",
+  "test": "tests/Main.utb",
+  "timing": {
+    "ii": 1, "latency": {"issue->responses":"READ_LATENCY"},
+    "ordering":"tagged", "stall":"retry ungranted requests",
+    "arbitration":"round-robin per bank and direction",
+    "collision":"WriteFirst", "reset":"discard in-flight, contents unspecified"
+  },
+  "implementations": [
+    {"id":"interleaved", "backend":["sim","rtl"], "kind":"generator",
+     "source":"generate.py", "produces":["vul"]}
+  ]
+}

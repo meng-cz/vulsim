@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "types/layout.hpp"
 #include "instance_graph.h"
 #include "apiinline/utils.hpp"
 #include "stringop.hpp"
@@ -40,12 +41,10 @@ void staticalizeAsync(InstantiationContext &ctx) {
                                                 std::to_string(max) + "]: " + expr);
         return static_cast<uint32_t>(n);
     };
+    vulgeneric::PackedLayout layout(ctx.local_config_library);
     auto typeOf = [&](const string &type) {
         auto t = parseTypeSignature(type, ctx.local_config_lib);
-        vector<FlatField> fields;
-        uint32_t bits = 0;
-        flatten_type_signature(t, ctx.local_config_library, "value", bits, fields);
-        if (!bits) throw VulException("Invalid ASYNCQUEUE type: " + type);
+        layout.type(t);
         return t;
     };
     for (const auto &p : temp.async_ports) {
@@ -116,13 +115,37 @@ void staticalizeAsync(InstantiationContext &ctx) {
 }
 } // namespace vulmodule::detail
 
+// During elaboration a parent has already frozen its own ports and parsed
+// local queues. Fill only missing facts. Final graph validation below still
+// checks direction, duplicate routes, and conflicts with explicit declarations.
+void bindChildAsyncFacts(VulStaticModuleInstance &child) {
+    if (!child.parent || child.instance_path.empty()) return;
+    const auto &parent = *child.parent;
+    for (const auto &route : parent.async_routes) {
+        if (route.child != child.instance_path.back()) continue;
+        auto found = child.async_ports.find(route.port);
+        if (found == child.async_ports.end() || !found->second.queue.empty())
+            throw VulException("E_BIND: Unknown child ASYNC port: " + route.child + "." + route.port);
+        auto &port = found->second;
+        if (route.queue) {
+            const auto &queue = parent.async_queues.at(route.target);
+            if (port.type.type.empty()) port.type = queue.type;
+            if (!port.width) port.width = route.enq ? queue.enq_width : queue.deq_width;
+        } else {
+            const auto &source = parent.async_ports.at(route.target);
+            if (port.type.type.empty()) port.type = source.type;
+            if (!port.width) port.width = source.width;
+        }
+    }
+}
+
 // Queue types and bus widths flow down the hierarchy, including through
 // forwarding modules with no local caller. No transaction scheduler edge.
-void bindAsyncQueues(VulStaticModuleInstance &m) {
+void bindAsyncQueues(VulStaticModuleInstance &m, bool standalone) {
     VulErrorContextGuard guard("binding ASYNCQUEUE in " + m.concatInstancePath("::", true));
     for (const auto &[name, port] : m.async_ports)
-        if (!port.width || port.type.type.empty() || (!m.parent && port.queue.empty()))
-            throw VulException("Unbound ASYNC port: " + name);
+        if (!port.width || port.type.type.empty() || (!standalone && !m.parent && port.queue.empty()))
+            throw VulException("E_BIND: Unbound ASYNC port: " + name);
     if (m.async_routes.empty() && std::none_of(m.children.begin(), m.children.end(),
             [](const auto &child) { return !child->async_ports.empty(); })) {
         for (auto &child : m.children) bindAsyncQueues(*child);
@@ -149,15 +172,15 @@ void bindAsyncQueues(VulStaticModuleInstance &m) {
         const auto width = r.queue ? (r.enq ? m.async_queues.at(r.target).enq_width :
                                               m.async_queues.at(r.target).deq_width) :
                                      m.async_ports.at(r.target).width;
-        if (!port.type.type.empty() && port.type != type) throw VulException("ASYNC type mismatch: " + label);
-        if (port.width && port.width != width) throw VulException("ASYNC width mismatch: " + label);
+        if (!port.type.type.empty() && port.type != type) throw VulException("E_BIND: ASYNC type mismatch: " + label);
+        if (port.width && port.width != width) throw VulException("E_BIND: ASYNC width mismatch: " + label);
         port.width = width;
         port.type = type;
     }
     for (auto &child : m.children) {
         for (const auto &[name, p] : child->async_ports)
             if (p.queue.empty() && !connected.contains({child->instance_path.back(), name}))
-                throw VulException("Unconnected child ASYNC port: " + child->instance_path.back() + "." + name);
+                throw VulException("E_BIND: Unconnected child ASYNC port: " + child->instance_path.back() + "." + name);
         bindAsyncQueues(*child);
     }
 }

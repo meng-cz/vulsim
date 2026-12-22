@@ -28,7 +28,7 @@ VulStaticReqServ staticalizeReqServ(const VulTempReqServBase &item, const VulSta
     for (const auto &expr : dims) {
         auto dim = calculateConstexprValue(expr, config_lib);
         if (dim <= 0 || uint64_t(dim) > UINT32_MAX / uint64_t(static_req.array_size))
-            throw VulException("Transaction dimensions must be positive and their product must fit uint32_t: " + item.name);
+            throw VulException("E_CONSTRAINT: Transaction dimensions must be positive and their product must fit uint32_t: " + item.name);
         static_req.port_dims.push_back(dim);
         static_req.array_size *= dim;
     }
@@ -141,7 +141,7 @@ void staticalizeTransactions(InstantiationContext &ctx) {
         if (!serv.priority.empty()) {
             priority_value = calculateConstexprValue(serv.priority, local_config_lib);
         }
-        if (serv.is_declaration && !temp.is_opaque_rtl) {
+        if (serv.is_declaration && !temp.interface_only) {
             if (service_declarations.find(serv_name) != service_declarations.end()) {
                 throw VulException("Duplicate SERVICE declaration for '" + serv_name + "'");
             }
@@ -156,16 +156,16 @@ void staticalizeTransactions(InstantiationContext &ctx) {
         if (decl_iter != service_declarations.end()) {
             string reason;
             if (!sameServiceDeclarationSignature(decl_iter->second.signature, static_serv, reason)) {
-                throw VulException("SERVICE implementation for '" + serv_name +
+                throw VulException("E_INTERFACE: SERVICE implementation for '" + serv_name +
                                    "' does not match its forward declaration: " + reason);
             }
             if (decl_iter->second.priority.has_value()) {
                 if (!priority_value.has_value()) {
-                    throw VulException("SERVICE implementation for '" + serv_name +
+                    throw VulException("E_INTERFACE: SERVICE implementation for '" + serv_name +
                                        "' does not match its forward declaration: priority attribute is missing");
                 }
                 if (*decl_iter->second.priority != *priority_value) {
-                    throw VulException("SERVICE implementation for '" + serv_name +
+                    throw VulException("E_INTERFACE: SERVICE implementation for '" + serv_name +
                                        "' does not match its forward declaration: priority value differs");
                 }
             }
@@ -183,7 +183,7 @@ void staticalizeTransactions(InstantiationContext &ctx) {
         }
         lb.codelines = serv.codelines;
         lb.codelines_debug = serv.codelines_debug;
-        if (serv.has_handshake && !temp.is_opaque_rtl) {
+        if (serv.has_handshake && !temp.interface_only) {
             lb.cond_codelines.push_back("return (" + serv.cond + ");\n");
             lb.cond_codelines_debug.push_back(serv.cond_debug);
         }
@@ -212,7 +212,7 @@ void staticalizeTransactions(InstantiationContext &ctx) {
         VulErrorContextGuard _err{"Processing QUERY '" + query.name + "' at " +
                                  query.source_loc.file + ":" + std::to_string(query.source_loc.line)};
         auto signature = staticalizeQuery(query, local_config_lib);
-        if (query.is_declaration && !temp.is_opaque_rtl) {
+        if (query.is_declaration && !temp.interface_only) {
             query_declarations.emplace(query.name, QueryDeclaration{signature, query});
             continue;
         }
@@ -220,9 +220,9 @@ void staticalizeTransactions(InstantiationContext &ctx) {
         if (declaration != query_declarations.end()) {
             const auto &decl = declaration->second;
             if (decl.signature.ret_type != signature.ret_type)
-                throw VulException("QUERY implementation for '" + query.name + "' does not match its forward declaration: return type differs");
+                throw VulException("E_INTERFACE: QUERY implementation for '" + query.name + "' does not match its forward declaration: return type differs");
             if (decl.source.debug && query.debug && decl.source.debug != query.debug)
-                throw VulException("QUERY implementation for '" + query.name + "' does not match its forward declaration: debug differs");
+                throw VulException("E_INTERFACE: QUERY implementation for '" + query.name + "' does not match its forward declaration: debug differs");
             signature.debug = query.debug.value_or(decl.signature.debug);
         }
         query_implementations.insert(query.name);

@@ -127,6 +127,16 @@ void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
     vector<vector<uint64_t>> stage_roots;
     auto scan = [&](const shared_ptr<VulStaticModuleInstance> &inst, uint64_t source,
                     const vector<string> &lines, uint32_t slot, const VulDebugLocs &locations) {
+        if (inst->definition && inst->definition->body != vulcomponent::BodyKind::NativeVul) {
+            auto &edges = logic_block_call_graph[source];
+            const auto caller = (source & 0xFFFFFFFF) ? service_nodes.at(source).port : string("tick");
+            auto it = inst->definition->calls.find(caller);
+            if (it != inst->definition->calls.end())
+                for (const auto &name : it->second)
+                    for (uint32_t i = 0; i < inst->requests.at(name).array_size; ++i)
+                        resolve({inst->instance_id,name,i,false},edges);
+            return;
+        }
         // Expand ports in lexical call order, independent of hash map iteration.
         std::multimap<size_t, uint64_t> ordered;
         auto config = inst->connection_config;
@@ -175,8 +185,14 @@ void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
             // service priority cannot constrain the pipeline or its owner.
             for (auto &[_, roots] : stages) stage_roots.push_back(std::move(roots));
         }
+        const uint64_t source = uint64_t(id) << 32;
+        // External SV has no VUL tick body. Its declared calls still determine
+        // which TestMain callbacks must wait for sim_execute and in what order.
+        if (inst->definition && inst->definition->external()) {
+            scan(inst, source, {}, 0, {});
+            continue;
+        }
         for (const auto &tick : inst->tick_blocks) {
-            const uint64_t source = uint64_t(id) << 32;
             scan(inst, source, tick.codelines, 0, tick.codelines_debug);
             // TestMain's externally callable services have synthetic callers.
             for (const auto &port : tick.external_requests) {
@@ -218,7 +234,7 @@ void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
             if (active.contains(id) || visited.contains(id)) {
                 string diagnostic;
                 for (auto p : path) { if (!diagnostic.empty()) diagnostic += " -> "; diagnostic += debug_lb_name_by_id(p); }
-                throw VulException(string(active.contains(id) ? "Cyclic call" : "Repeated call") + " detected in logic block call graph: " + diagnostic);
+                throw VulException(string(active.contains(id) ? "E_TIMING: Cyclic call" : "Repeated call") + " detected in logic block call graph: " + diagnostic);
             }
             active.insert(id); visited.insert(id);
             if ((id & 0xFFFFFFFF) != 0) {

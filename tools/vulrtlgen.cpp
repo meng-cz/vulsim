@@ -19,6 +19,8 @@
 #include "instance_graph.h"
 #include "debugmap.hpp"
 #include "argparse.hpp"
+#include "component_options.hpp"
+#include "component_debug.hpp"
 #include "config_dir.hpp"
 #include "pipeline_config.hpp"
 #include "vullib.hpp"
@@ -365,8 +367,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
         .help("emit ordinary and pipeline RTL through the CIRCT HW/Comb/Seq backend")
         .default_value(false)
         .implicit_value(true);
-    parser.add_argument("-c", "--component").append().help("import a component directory or .vulcomp");
-    parser.add_argument("-C", "--component-lib").append().help("search a component library recursively (repeatable, first match wins)");
+    componentOptions(parser);
     parser.add_argument("-f", "--force")
         .help("overwrite a non-empty output directory without prompting")
         .default_value(false)
@@ -379,12 +380,14 @@ static int runVulRTLGen(int argc, char * argv[]) {
         return 1;
     }
 
-    const vulcomponent::Imports imports(parser.get<vector<string>>("--component"),
-                                       parser.get<vector<string>>("--component-lib"));
-    const bool release = parser.get<bool>("--release");
+    auto imports = componentImports(parser);
+    const bool release = parser.get<bool>("--release") || imports.target.release;
     const bool use_circt = parser.get<bool>("--circt");
     string top_file = parser.get<std::string>("--top");
     string main_file = parser.get<std::string>("--main");
+    const bool test_driver = !main_file.empty() && (!release || imports.target.release);
+    if (imports.target.release && (main_file.empty() || parser.get<bool>("--release")))
+        throw VulException("E_ARG: --test-release requires --main and cannot be combined with --release");
     string out_dir = parser.get<std::string>("--out");
     string proj_dir = parser.get<std::string>("--project");
     string lib_dir = parser.get<std::string>("--lib");
@@ -398,8 +401,22 @@ static int runVulRTLGen(int argc, char * argv[]) {
         return 1;
     }
     VulErrorContextGuard _err{"generating project from " + proj_dir};
+    imports.target.route = use_circt ? "circt" : "native";
+    imports.target.release = release;
     VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file, imports, VulComponentBackend::RTL);
+    if (release && test_driver) {
+        for (const auto &[name, query] : project.test_harness.queries) {
+            auto port = project.top_module_instance->queries.find(name);
+            if (port != project.top_module_instance->queries.end() && port->second.debug)
+                throw VulException("E_INTERFACE: release RTL omits debug query " + name + " used by TestMain");
+        }
+    }
 
+    if (parser.get<bool>("--report-only")) {
+        if (imports.report.empty()) throw VulException("E_ARG: --report-only requires --report");
+        writeComponentReport(imports,project.component_report);
+        return 0;
+    }
     proj_dir = project.project_dir_path;
 
     // Determine the unique generated modules before launching workers so the
@@ -407,25 +424,9 @@ static int runVulRTLGen(int argc, char * argv[]) {
     std::unordered_set<std::string> copied_resources;
     std::vector<shared_ptr<VulStaticModuleInstance>> modules;
     const auto definitions = groupModuleDefinitions(project.top_module_instance);
-    std::map<std::string, std::filesystem::path> external_modules;
-    for (const auto &definition : definitions) {
-        const auto &selection = definition.instances.front()->component;
-        if (!selection) continue;
-        const auto &impl = selection->implementation;
-        const auto source = selection->package->root / impl.source;
-        auto [existing, inserted] = external_modules.emplace(impl.rtl_module, source);
-        if (!inserted && existing->second != source)
-            throw VulException("Conflicting component RTL module " + impl.rtl_module + " in " +
-                existing->second.string() + " and " + source.string() + ". Set distinct rtl module names");
-    }
     for (const auto &definition : definitions) {
         const auto &mod_instance = definition.instances.front();
-        if (mod_instance->component) continue;
-        if (external_modules.contains(mod_instance->rtlConcreteClassName()))
-            throw VulException("Generated RTL name conflicts with component module at " +
-                mod_instance->concatInstancePath("::"));
-
-        modules.push_back(mod_instance);
+        if (!mod_instance->definition->external()) modules.push_back(mod_instance);
     }
 
     std::filesystem::path out_path(out_dir);
@@ -434,12 +435,17 @@ static int runVulRTLGen(int argc, char * argv[]) {
         return 1;
     }
 
+    writeComponentReport(imports,project.component_report);
+    const ComponentDebugSources debug_sources(project,out_path);
+    if (!project.component_lock.empty() && !release)
+        writeLinesToFile({project.component_lock},(out_path / "components.lock.json").string());
     if (!project.used_components.empty()) {
         VulErrorContextGuard guard("writing component RTL file list");
         vector<string> file_list;
         for (const auto &[name, files] : project.used_components) {
             const auto &package = project.components.at(name);
             package->copyFiles(files, out_path);
+            if (files.sources.empty()) continue;
             file_list.push_back("+incdir+" + package->outputPath().generic_string());
             for (const auto &file : files.sources)
                 file_list.push_back("\"" + (package->outputPath() / file).generic_string() + "\"");
@@ -447,7 +453,8 @@ static int runVulRTLGen(int argc, char * argv[]) {
         if (release) {
             std::cout << "[vulrtlgen] Component compilation order and include paths relative to the output directory:\n";
             for (const auto &line : file_list) std::cout << line << '\n';
-        } else {
+        }
+        if ((!release || test_driver) && !file_list.empty()) {
             writeLinesToFile(file_list, (out_path / "components.f").string());
         }
     }
@@ -467,8 +474,19 @@ static int runVulRTLGen(int argc, char * argv[]) {
             project.global_configlib,
             project.global_bundlelib,
             project.global_helper_codes,
-            release, proj_dir, project.global_helper_debug
+            release, mod_instance->component ? mod_instance->component->package->root.string() : proj_dir, project.global_helper_debug
         );
+        if (!project.component_debug_sources.empty()) {
+            debug_sources.remap(codes.logic_hls_debug);
+            debug_sources.remap(codes.logic_hls_debug_lines);
+            debug_sources.remap(codes.rtl_skeleten_debug);
+            debug_sources.remap(codes.rtl_skeleten_debug_lines);
+            for (auto &unit : codes.pipelines) {
+                debug_sources.remap(unit.declaration_loc);
+                debug_sources.remap(unit.debug);
+            }
+            for (auto &[_,trace] : codes.signal_traces) debug_sources.remap(trace.locations);
+        }
         // Shared resources are copied only by the coordinator, once per path.
         for (const auto& resource : codes.resource_files) {
             if (!copied_resources.insert(resource).second) continue;
@@ -557,11 +575,19 @@ static int runVulRTLGen(int argc, char * argv[]) {
         return 1;
     }
 
+    if (release && !project.component_lock.empty()) {
+        // Keep release trees consumable by HDL-only file collectors.
+        std::ofstream rtl(out_path / project.top_module_instance->rtlSvPath(),std::ios::app);
+        rtl << "\n// VULCOMP_LOCK " << project.component_lock << "\n";
+        if (!rtl) throw VulException("Cannot append component resolution to release RTL");
+    }
     std::cout << "[vulrtlgen] Summary:\n";
 
-    if (!release && !main_file.empty()) {
+    if (test_driver) {
         VulErrorContextGuard _err("generating Verilator TestMain cpp");
-        vector<string> testmain_code = rtlgen::genVerilatorTestMainCpp(project);
+        VulDebugLines driver_map;
+        auto testmain_code = rtlgen::genVerilatorTestMainCpp(project,"",&driver_map);
+        if (!release) vulDebugWriteMapToFile(driver_map,(out_path / "VulTestMain.cpp.dbgmap").string());
         writeLinesToFile(testmain_code, (out_path / "VulTestMain.cpp").string());
     }
 
@@ -571,10 +597,14 @@ static int runVulRTLGen(int argc, char * argv[]) {
         std::cout << "[vulrtlgen] copying vul library files from " << lib_dir << " to " << out_dir << std::endl;
 
         copyVulLibFiles(lib_dir, out_path, VulRTLLibFiles);
-        if (!release) copyVulLibFiles(lib_dir, out_path, VulRTLDriverHeaders);
+        if (!release || test_driver) {
+            copyVulLibFiles(lib_dir, out_path, VulRTLDriverHeaders);
+            if (simgen::usesTestApi(project.test_harness))
+                copyVulLibFiles(lib_dir, out_path, VulTestHeaders);
+        }
     }
 
-    if (!release && !main_file.empty()) {
+    if (test_driver) {
         VulErrorContextGuard _err("generating Verilator run script");
         const std::string top_module_name = project.top_module_instance->simClassName();
         const std::filesystem::path script_path = out_path / "run.sh";
@@ -609,6 +639,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
                   "BUILD_LOG=\"$SCRIPT_DIR/verilator_build.log\"\n"
                   "RUN_LOG=\"$SCRIPT_DIR/simulation.log\"\n"
                   "DRIVER_SOURCE=\"${DRIVER_SOURCES[0]}\"\n"
+                  "if [[ \"${VULCOMP_DRIVER_MODE:-}\" != run ]]; then\n"
                   "echo \"Building Verilator simulation; log: $BUILD_LOG\"\n"
                   "if verilator --cc --exe --build --top-module " << top_module_name
                << " --Mdir obj_dir -CFLAGS '-std=c++20' \"${COMPONENT_ARGS[@]}\" \"${RTL_FILES[@]}\" \"$DRIVER_SOURCE\" >\"$BUILD_LOG\" 2>&1; then\n"
@@ -619,6 +650,8 @@ static int runVulRTLGen(int argc, char * argv[]) {
                   "  cat \"$BUILD_LOG\" >&2\n"
                   "  exit \"$status\"\n"
                   "fi\n"
+                  "fi\n"
+                  "if [[ \"${VULCOMP_DRIVER_MODE:-}\" == build ]]; then exit 0; fi\n"
                   "echo \"Running simulation; log: $RUN_LOG\"\n"
                   "if \"$SCRIPT_DIR/obj_dir/V" << top_module_name
                << "\" \"$@\" >\"$RUN_LOG\" 2>&1; then\n"
@@ -669,14 +702,5 @@ static int runVulRTLGen(int argc, char * argv[]) {
 }
 
 int main(int argc, char * argv[]) {
-    try {
-        return runVulRTLGen(argc, argv);
-    } catch (const VulException &e) {
-        std::cerr << "ERROR: " << e.what() << std::endl;
-    } catch (const std::exception &e) {
-        std::cerr << "ERROR: " << e.what() << std::endl;
-    } catch (...) {
-        std::cerr << "ERROR: Unknown internal error" << std::endl;
-    }
-    return 1;
+    return runComponentGenerator(argc,argv,runVulRTLGen);
 }

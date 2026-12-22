@@ -1,0 +1,30 @@
+PARAMETER(ID, 0);
+DERIVED(LANES, ID < 3 ? 1 : ID < 6 ? 3 : ID < 9 ? 16 : 32);
+DERIVED(LATENCY, ID % 3 == 0 ? 0 : ID % 3 + 1);
+DERIVED(RESULT_BITS, 16 + clog2(LANES));
+CHILD_INSTANCE(ReductionTree, tree, TYPE(T)=Int<16>, PARAM(N)=LANES, PARAM(L)=LATENCY);
+
+WHEN(LATENCY == 0) {
+    USE_CHILD_SERVICE(tree, reduce, submit, ARG(Int<LANES * 16>) inputs,
+                      RESP(Int<RESULT_BITS>) value);
+
+    SERVICE(drive, ARG(bool) launch, ARG(Int<512>) words,
+            RESP(bool) valid, RESP(uint32_t) result) {
+        Int<RESULT_BITS> value = 0;
+        if (launch) submit(Int<LANES * 16>(words), value);
+        valid = launch;
+        result = value.to<uint32_t>();
+    }
+}
+WHEN(LATENCY > 0) {
+    USE_CHILD_SERVICE(tree, reduce, submit, ARG(Int<LANES * 16>) inputs);
+    USE_CHILD_QUERY(tree, valid, available, bool);
+    USE_CHILD_QUERY(tree, sum, total, Int<RESULT_BITS>);
+
+    SERVICE(drive, ARG(bool) launch, ARG(Int<512>) words,
+            RESP(bool) valid, RESP(uint32_t) result) {
+        if (launch) submit(Int<LANES * 16>(words));
+        valid = available();
+        result = total().to<uint32_t>();
+    }
+}

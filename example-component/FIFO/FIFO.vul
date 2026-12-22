@@ -1,0 +1,56 @@
+// The three methods collect accepted transactions. Only the tick commits.
+REGISTER(head, Count);
+REGISTER(tail, Count);
+REGISTER(size, Count);
+REGISTER(words, T, dims=[DEPTH]);
+
+WIRE(clearing, bool) { clearing = false; }
+WIRE(joint, bool) { joint = false; }
+WIRE(push, bool) { push = false; }
+WIRE(pop, bool) { pop = false; }
+WIRE(incoming, T) { incoming = T{}; }
+
+WHEN(ENABLE_FLUSH) {
+    SERVICE(flush, priority=4) { clearing = true; }
+}
+
+SERVICE(cycle, priority=3, ARG(bool) in_valid, ARG(T) data, ARG(bool) out_valid,
+        RESP(bool) in_ready, RESP(bool) out_ready, RESP(T) item) {
+    joint = true;
+    out_ready = !clearing && (size.get() != 0 || (BYPASS && in_valid));
+    pop = out_valid && out_ready;
+    in_ready = !clearing && (size.get() != DEPTH || pop);
+    push = in_valid && in_ready;
+    incoming = data;
+    uint32_t index = head.get().to<uint32_t>();
+    item = size.get() == 0 ? data : words[index];
+}
+
+SERVICE(enq, priority=2, ready=(!clearing && !joint && size.get() != DEPTH), ARG(T) data) {
+    incoming = data;
+    push = true;
+}
+SERVICE(deq, priority=1,
+        ready=(!clearing && !joint && (size.get() != 0 || (BYPASS && push))),
+        RESP(T) data) {
+    pop = true;
+    uint32_t index = head.get().to<uint32_t>();
+    data = size.get() == 0 ? incoming : words[index];
+}
+
+TICK_IMPL() {
+    if (clearing) {
+        head.setnext(0);
+        tail.setnext(0);
+        size.setnext(0);
+    } else if (!(push && pop && size.get() == 0)) {
+        if (pop) head.setnext(head.get() == DEPTH-1 ? Count(0) : head.get() + 1);
+        if (push) {
+            words.setnext(tail.get().to<uint32_t>(), incoming);
+            tail.setnext(tail.get() == DEPTH-1 ? Count(0) : tail.get() + 1);
+        }
+        if (push != pop) size.setnext(push ? size.get() + 1 : size.get() - 1);
+    }
+}
+
+QUERY(count, Count) { return size.get(); }

@@ -35,6 +35,14 @@ struct Spec {
 const std::map<string, Spec> specs = {
     {"CONFIG", {{"name", "value"}, 2, {"name", "value"}}},
     {"PARAMETER", {{"name", "value"}, 2, {"name", "value"}}},
+    {"BOOL_PARAMETER", {{"name", "value"}, 2, {"name", "value"}}},
+    {"TYPE_PARAMETER", {{"name", "type"}, 2, {"name"}}},
+    {"DERIVED", {{"name", "value"}, 2, {"name", "value"}}},
+    {"EXPORT_VALUE", {{"name", "value"}, 2, {"name", "value"}}},
+    {"EXPORT_TYPE", {{"name", "type"}, 2, {"name", "type"}}},
+    {"REQUIRE", {{"expr", "message"}, 2, {"expr", "message"}}},
+    {"WHEN", {{"expr"}, 1, {"expr"}}},
+    {"MODULE_ALIAS", {{"name", "module"}, 2, {"name", "module"}, false, true}},
     {"STRUCT", {{"name"}, 1, {"name"}}},
     {"ENUM", {{"name"}, 1, {"name"}}},
     {"ALIAS", {{"name", "type", "dims"}, 2, {"name", "type"}}},
@@ -49,6 +57,8 @@ const std::map<string, Spec> specs = {
     {"REQUEST", {{"name", "handshake", "dims"}, 1, {"name"}, true}},
     {"SERVICE", {{"name", "handshake", "dims", "priority", "ready"}, 1, {"name"}, true}},
     {"QUERY", {{"name", "type", "debug"}, 3, {"name", "type"}}},
+    {"SERVICE_IMPL", {{"name", "ready"}, 1, {"name"}}},
+    {"QUERY_IMPL", {{"name"}, 1, {"name"}}},
     {"ASYNCENQ", {{"name", "type", "width"}, 1, {"name"}}},
     {"ASYNCDEQ", {{"name", "type", "width"}, 1, {"name"}}},
     {"ASYNCQUEUE", {{"name", "type", "depth", "enq_width", "deq_width", "enq", "deq", "enq_alias", "deq_alias"}, 3, {"name", "type", "depth"}}},
@@ -153,6 +163,20 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
             : location;
         throw VulException((entry.name == "PIPELINE_ATTR" ? string("PIPELINE") : entry.name) + " " + message + " at " + position);
     };
+    if (entry.name == "MODULE_PARAMETER")
+        fail("E_ARG: module arguments are reserved and not yet supported");
+    if ((entry.name == "SERVICE_IMPL" || entry.name == "QUERY_IMPL") && !entry.has_body)
+        fail("E_INTERFACE: requires an implementation block");
+    if (entry.name == "OPTION_PARAMETER") {
+        if (entry.has_body || entry.args.size() < 3) fail("E_ARG: expected (name, default, item, ...)");
+        if (!isValidIdentifier(entry.args[0])) fail("E_ARG: invalid option name " + entry.args[0]);
+        std::set<string> items;
+        for (size_t i = 2; i < entry.args.size(); ++i)
+            if (!isValidIdentifier(entry.args[i]) || !items.insert(entry.args[i]).second)
+                fail("E_ARG: invalid or repeated option " + entry.args[i]);
+        if (!items.contains(entry.args[1])) fail("E_ARG: invalid default option " + entry.args[1]);
+        return entry;
+    }
     if (auto old = removed.find(entry.name); old != removed.end())
         fail("has been removed; use " + old->second);
     auto found = specs.find(entry.name);
@@ -190,6 +214,16 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
             value = attr->second;
             if (spec.instance && key.starts_with("COORD("))
                 fail("COORD(dim)=name has been removed; use PARAM(name)=COORD(dim)");
+            if (spec.instance && key.starts_with("MODULE("))
+                fail("E_ARG: module arguments are reserved and not yet supported");
+            if (spec.instance && (key.starts_with("TYPE(") || key.starts_with("OPTION(")) && key.back() == ')') {
+                const auto split = key.find('(') + 1;
+                const auto name = trim(key.substr(split, key.size() - split - 1));
+                if (!isValidIdentifier(name) || value.empty()) fail("E_ARG: malformed argument '" + key + "'");
+                if (!instance_keys.insert(name).second) fail("E_ARG: duplicate argument " + name);
+                tail.push_back(key.substr(0, split) + name + ")=" + value);
+                continue;
+            }
             if (spec.instance && key.starts_with("PARAM(") && key.back() == ')') {
                 pair<string, string> parameter;
                 try {
@@ -200,7 +234,7 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
                 // A parameter has one slot whether its value is a constant or
                 // an instance coordinate. Whitespace cannot bypass uniqueness.
                 if (!instance_keys.insert(parameter.first).second)
-                    fail("attribute '" + key + "' is specified more than once");
+                    fail("E_ARG: attribute '" + key + "' is specified more than once");
                 tail.push_back(key + "=" + parameter.second);
                 continue;
             }
@@ -230,6 +264,13 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
     }
     for (const auto &key : spec.required)
         if (!values.count(key)) fail("requires parameter '" + key + "'");
+    if ((entry.name == "SERVICE_IMPL" || entry.name == "QUERY_IMPL") &&
+        !isValidIdentifier(values.at("name")))
+        fail("E_INTERFACE: invalid inherited port name " + values.at("name"));
+    if ((entry.name == "PARAMETER" || entry.name == "BOOL_PARAMETER" || entry.name == "TYPE_PARAMETER" ||
+         entry.name == "DERIVED" || entry.name == "EXPORT_TYPE" || entry.name == "EXPORT_VALUE" ||
+         entry.name == "MODULE_ALIAS") && !isValidIdentifier(values.at("name")))
+        fail("E_ARG: invalid name " + values.at("name"));
     MacroEntry out = entry;
     out.args.clear();
     for (size_t i = 0; i < spec.keys.size(); ++i) {

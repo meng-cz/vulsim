@@ -1,0 +1,34 @@
+#include <cstdlib>
+#include <cstdio>
+#include <cstdint>
+TOP("Top.vul");
+QUERY(total, uint32_t);
+QUERY(sample, uint32_t);
+QUERY(first, uint32_t);
+QUERY(third, uint32_t);
+
+SIMULATION() {
+    const unsigned seed = getenv("VUL_SEED") ? atoi(getenv("VUL_SEED")) : 37;
+    const unsigned cycles = getenv("VUL_CYCLES") ? atoi(getenv("VUL_CYCLES")) : 1000;
+    uint32_t n = 0;
+    for (unsigned t = 0; t < 8 + cycles; ++t) {
+        const bool reset = !t || t == 4 + seed % (cycles + 1);
+        if (reset) {
+            sim_reset();
+            n = 0;
+        }
+        const uint32_t expected = 4294967263u + 17u * n;
+        printf("EVENT root cycle=%u top.ticks.count reset=%u value=%u\n", t, reset, total());
+        printf("EVENT root cycle=%u top.forecast reset=%u count=%u ahead1=%u ahead3=%u\n",
+               t, reset, sample(), first(), third());
+        if (total() != 2*n || sample() != expected ||
+            first() != expected + 17u || third() != expected + 51u) {
+            printf("E_TIMING GeneratedCounter seed=%u cycle=%u top.forecast expected=%u\n",
+                   seed, t, expected);
+            std::exit(1);
+        }
+        sim_nextcycle();
+        ++n;
+    }
+    puts("GeneratedCounter PASS");
+}

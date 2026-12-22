@@ -1,0 +1,9 @@
+CHILD_INSTANCE(TaggedRegister, dut);
+EXPORT_TYPE(Item, TYPEOF(dut, Value));
+EXPORT_TYPE(Id, TYPEOF(dut, Tag));
+SERVICE(store, ARG(Item) data, ARG(Id) id);
+CONNECT_S_CS(store, dut, write);
+USE_CHILD_QUERY(dut, payload, read_payload, Item);
+USE_CHILD_QUERY(dut, tag, read_id, Id);
+QUERY(value, Item) { return read_payload(); }
+QUERY(key, Id) { return read_id(); }

@@ -480,7 +480,7 @@ SplitBodyLinesWithPosResult splitBodyLinesWithPos(
     return out;
 }
 
-std::vector<MacroEntry> findAllMacroEntriesFromFlatCode(const FlatCode &flat, bool fragment = false) {
+std::vector<MacroEntry> findAllMacroEntriesFromFlatCode(const FlatCode &flat, bool fragment = false, bool preview = false) {
 
     const std::string& s = flat.text;
     const std::vector<LinePosition>& pos = flat.pos;
@@ -569,6 +569,7 @@ std::vector<MacroEntry> findAllMacroEntriesFromFlatCode(const FlatCode &flat, bo
         }
 
         entries.push_back(std::move(entry));
+        if (preview && entries.back().name == "INTERFACE") break;
     }
 
     return entries;
@@ -588,6 +589,10 @@ MacroEntry parseMacroFragment(const std::string &text, LinePosition origin) {
     auto entries = findAllMacroEntriesFromFlatCode(flat, true);
     if (entries.size() != 1) throw VulException("Expected exactly one pipeline endpoint");
     return entries.front();
+}
+
+std::vector<MacroEntry> findPublicMacroEntries(const std::vector<std::string> &code) {
+    return findAllMacroEntriesFromFlatCode(flattenCodeWithoutPreprocessorLines(code), false, true);
 }
 
 std::vector<MacroEntry> findAllMacroEntries(const std::vector<std::string>& code) {

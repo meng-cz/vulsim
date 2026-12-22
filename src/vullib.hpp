@@ -54,6 +54,8 @@ inline constexpr std::array<std::string_view, 2> VulRTLDriverHeaders = {
     "common.h",
 };
 
+inline constexpr std::array<std::string_view, 1> VulTestHeaders = {"vul_test.hpp"};
+
 inline constexpr std::array<std::string_view, 2> VulEscapedHeaders = {
     "defhelper.hpp",
     "run.hpp",

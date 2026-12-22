@@ -53,7 +53,7 @@ echo "[regression] Level: $level | backends: ${backends[*]} | Python: ${#python_
 cmake -S . -B build
 cmake --build build --parallel
 
-if [[ "$level" == lite ]]; then
+if [[ "$level" == lite || -n "${VUL_REGRESSION_JOBS:-}" ]]; then
     status=0
     python3 regression/tools/lite.py "${python_files[@]}" "${main_files[@]}" || status=$?
     if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return "$status"; fi
@@ -78,7 +78,11 @@ for file in "${python_files[@]}"; do
     name=${file##*/}
     echo "[regression] === $name ==="
     status=0
-    python3 "$file" || status=$?
+    options=()
+    if [[ "$name" == generator_components_v1.py ]]; then
+        options+=(--report build/components-full.json)
+    fi
+    python3 "$file" "${options[@]}" || status=$?
     record_result "$name (exit=$status)" "$status"
 done
 

@@ -132,6 +132,7 @@ void VCPPModuleContext::declareLogicName(const string &raw_name, const string &k
         if (state.has_implementation)
             throw VulException(kind + " declaration for '" + name + "' must appear before its implementation at " + position);
         state.has_declaration = true;
+        state.declaration_index = kind == "SERVICE" ? temp.services.size() : temp.queries.size();
     } else {
         if (state.has_implementation)
             throw VulException("Duplicate " + kind + " implementation for '" + name + "' at " + position);

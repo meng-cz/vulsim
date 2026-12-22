@@ -105,7 +105,8 @@ LogicRTLResult appendLogicRTL(
 
 vector<string> genVerilatorTestMainCpp(
     const VulStaticProject &project,
-    const string &top_verilator_class_name = ""
+    const string &top_verilator_class_name = "",
+    VulDebugLines *source_map = nullptr
 );
 
 

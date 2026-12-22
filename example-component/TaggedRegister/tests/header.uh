@@ -1,0 +1,8 @@
+STRUCT(TestHeader) {
+    bool valid;
+    Int<5> lane;
+};
+STRUCT(TestPacket) {
+    TestHeader meta;
+    Int<69> bits;
+};

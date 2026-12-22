@@ -39,7 +39,17 @@ unique_ptr<vector<Token>> tokenizeConfigValueExpression(const string &expr, uint
         // number
         if (std::isdigit(static_cast<unsigned char>(c))) {
             size_t start = i;
-            ConfigRealValue val = 0;
+            uint64_t val = 0;
+            constexpr uint64_t max_magnitude = uint64_t{1} << 63;
+            auto append = [&](uint64_t digit, uint64_t radix) {
+                if (val > (max_magnitude - digit) / radix) {
+                    err = "E_CONSTRAINT: integer literal exceeds signed 64-bit range";
+                    errpos = start;
+                    return false;
+                }
+                val = val * radix + digit;
+                return true;
+            };
             Token t;
             t.pos = start;
             if (c == '0' && i + 1 < n && (expr[i+1] == 'x' || expr[i+1] == 'X')) {
@@ -54,15 +64,26 @@ unique_ptr<vector<Token>> tokenizeConfigValueExpression(const string &expr, uint
                     if (ch >= '0' && ch <= '9') d = ch - '0';
                     else if (ch >= 'a' && ch <= 'f') d = 10 + (ch - 'a');
                     else if (ch >= 'A' && ch <= 'F') d = 10 + (ch - 'A');
-                    val = (val << 4) + d;
+                    if (!append(d, 16)) return nullptr;
                 }
             } else {
                 // decimal
                 while (i < n && std::isdigit(static_cast<unsigned char>(expr[i]))) {
-                    val = val * 10 + (expr[i++] - '0');
+                    if (!append(expr[i++] - '0', 10)) return nullptr;
                 }
             }
-            t.type = TokenType::Number; t.text = expr.substr(start, i - start); t.value = val;
+            if (val == max_magnitude) {
+                if (out->empty() || out->back().type != TokenType::UMinus) {
+                    err = "E_CONSTRAINT: integer literal exceeds signed 64-bit range";
+                    errpos = start;
+                    return nullptr;
+                }
+                start = out->back().pos;
+                out->pop_back();
+                t.value = INT64_MIN;
+            } else t.value = static_cast<ConfigRealValue>(val);
+            t.type = TokenType::Number;
+            t.text = expr.substr(start, i - start);
             // skip U or L suffix if any (e.g. 123U, 0x1AL)
             while (i < n && (expr[i] == 'U' || expr[i] == 'L')) ++i;
             out->push_back(std::move(t));
@@ -174,7 +195,8 @@ unique_ptr<vector<Token>> tokenizeConfigValueExpression(const string &expr, uint
                 out->back().type == TokenType::BOr ||
                 out->back().type == TokenType::LAnd ||
                 out->back().type == TokenType::LOr ||
-                out->back().type == TokenType::Question) {
+                out->back().type == TokenType::Question ||
+                out->back().type == TokenType::Colon) {
                 // unary minus
                 out->push_back(Token{TokenType::UMinus, i, "-", 0});
             } else {
@@ -198,10 +220,6 @@ unique_ptr<vector<Token>> tokenizeConfigValueExpression(const string &expr, uint
     return out;
 }
 
-/**
- * Input tokens donot include Indentifier token type.
- * Identifiers should be resolved to their values before parsing.
- */
 unique_ptr<ASTNode> parseConfigValueExpression(const vector<Token> &tokens, uint32_t &errpos, string &err) {
     err.clear(); errpos = 0;
     size_t idx = 0;
@@ -430,23 +448,30 @@ unique_ptr<ASTNode> parseConfigValueExpression(const vector<Token> &tokens, uint
     return root;
 }
 
-ConfigRealValue evaluateConfigValueExpression(const ASTNode &node, uint32_t &errpos, string &err) {
+ConfigRealValue evaluateConfigValueExpression(const ASTNode &node, uint32_t &errpos, string &err,
+                                             const Lookup &lookup) {
     err.clear(); errpos = 0;
+    auto overflow = [&]() -> ConfigRealValue {
+        errpos = node.pos;
+        err = "E_CONSTRAINT: signed 64-bit expression overflow";
+        return 0;
+    };
     switch (node.type) {
         case NodeType::Number:
             return node.value;
         case NodeType::Identifier: {
+            if (lookup) return lookup(node.name);
             err = string("Undefined identifier: ") + node.name;
             errpos = node.pos;
             return 0;
         }
         case NodeType::UnaryOp: {
-            ConfigRealValue operand = evaluateConfigValueExpression(*node.left, errpos, err);
+            ConfigRealValue operand = evaluateConfigValueExpression(*node.left, errpos, err, lookup);
             if (!err.empty()) return 0;
             switch (node.op) {
                 case TokenType::Log2:
                     if (operand <= 0) {
-                        err = string("Log2 of zero or negative number is undefined");
+                        err = string("E_CONSTRAINT: Log2 of zero or negative number is undefined");
                         errpos = node.pos;
                         return 0;
                     }
@@ -464,6 +489,7 @@ ConfigRealValue evaluateConfigValueExpression(const ASTNode &node, uint32_t &err
                 case TokenType::LNot:
                     return operand == 0 ? 1 : 0;
                 case TokenType::UMinus:
+                    if (operand == INT64_MIN) return overflow();
                     return -operand;
                 default:
                     err = string("Invalid unary operator");
@@ -472,34 +498,45 @@ ConfigRealValue evaluateConfigValueExpression(const ASTNode &node, uint32_t &err
             }
         }
         case NodeType::BinaryOp: {
-            ConfigRealValue left = evaluateConfigValueExpression(*node.left, errpos, err);
+            ConfigRealValue left = evaluateConfigValueExpression(*node.left, errpos, err, lookup);
             if (!err.empty()) return 0;
-            ConfigRealValue right = evaluateConfigValueExpression(*node.right, errpos, err);
+            if (node.op == TokenType::LAnd && left == 0) return 0;
+            if (node.op == TokenType::LOr && left != 0) return 1;
+            ConfigRealValue result;
+            ConfigRealValue right = evaluateConfigValueExpression(*node.right, errpos, err, lookup);
             if (!err.empty()) return 0;
             switch (node.op) {
                 case TokenType::Add:
-                    return left + right;
+                    if (__builtin_add_overflow(left, right, &result)) return overflow();
+                    return result;
                 case TokenType::Sub:
-                    return left - right;
+                    if (__builtin_sub_overflow(left, right, &result)) return overflow();
+                    return result;
                 case TokenType::Mul:
-                    return left * right;
+                    if (__builtin_mul_overflow(left, right, &result)) return overflow();
+                    return result;
                 case TokenType::Div:
                     if (right == 0) {
-                        err = string("Division by zero");
+                        err = string("E_CONSTRAINT: Division by zero");
                         errpos = node.pos;
                         return 0;
                     }
+                    if (left == INT64_MIN && right == -1) return overflow();
                     return left / right;
                 case TokenType::Mod:
                     if (right == 0) {
-                        err = string("Modulo by zero");
+                        err = string("E_CONSTRAINT: Modulo by zero");
                         errpos = node.pos;
                         return 0;
                     }
+                    if (left == INT64_MIN && right == -1) return overflow();
                     return left % right;
                 case TokenType::Shl:
-                    return left << right;
+                    if (right < 0 || right >= 64) return overflow();
+                    if (__builtin_mul_overflow(left, __int128{1} << right, &result)) return overflow();
+                    return result;
                 case TokenType::Shr:
+                    if (right < 0 || right >= 64) return overflow();
                     return left >> right;
                 case TokenType::Lt:
                     return left < right ? 1 : 0;
@@ -530,12 +567,12 @@ ConfigRealValue evaluateConfigValueExpression(const ASTNode &node, uint32_t &err
             }
         }
         case NodeType::Conditional: {
-            ConfigRealValue cond = evaluateConfigValueExpression(*node.cond, errpos, err);
+            ConfigRealValue cond = evaluateConfigValueExpression(*node.cond, errpos, err, lookup);
             if (!err.empty()) return 0;
             if (cond != 0) {
-                return evaluateConfigValueExpression(*node.then_branch, errpos, err);
+                return evaluateConfigValueExpression(*node.then_branch, errpos, err, lookup);
             } else {
-                return evaluateConfigValueExpression(*node.else_branch, errpos, err);
+                return evaluateConfigValueExpression(*node.else_branch, errpos, err, lookup);
             }
         }
         default:

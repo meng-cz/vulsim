@@ -128,7 +128,9 @@ TICK_IMPL() {
 
 ## 5. 子模块与连接
 
-- 实例：
+[预制件](10-components.md)和普通模块共用 `CHILD_INSTANCE`。先用 `vulcomp inspect 名称 -C 库目录 --json` 查看参数、导出和端口。类型可传 `TYPE(T)=Int<W+1>` 或项目声明的结构体 `TYPE(T)=DispatchOp`。值和选项可传 `PARAM(DEPTH)=2*LANES`、`PARAM(ENABLE_FLUSH)=W>32`、`OPTION(MODE)=NORMAL`。只读派生量不可覆盖。用 `TYPEOF(inst, Name)` 与 `VALUEOF(inst, Name)` 读取显式导出，数组实例必须写明坐标。可选端口的声明、实现与调用都用相同配置下的 `WHEN` 守护。
+
+`vulcomp test` 和 `diff` 须实例化指定包。`--param`、`--type`、`--option` 默认应用于该包全部实例，可用 `--instance top.pending` 限定。测试台要与配置后的接口匹配，可通过 `TYPEOF(top, Name)` 获取实际类型。`--header` 可补充工程头，`--release` 可验证发布实现。`SERVICE_IMPL` 和 `QUERY_IMPL` 可以继承已声明的接口，握手实现必须提供 ready 条件。使用 [check、test 和 diff](components/04-workflow.md) 分别检查编译、行为和跨后端事件。静态接口可[生成泛型骨架](components/05-stubs.md)，动态接口的骨架只对应指定配置。
 
 ```cpp
 CHILD_INSTANCE(Module, inst, optional_param_overrides...);
@@ -340,7 +342,7 @@ SIMULATION() {
 
 - `PIPELINE(name, latency, IREG(...), OREG(...), IVALID(...), OVALID(...)) { ... }` 只在模块实现中使用。普通计算流水线至少各有一个 IREG 和 OREG。输入在边沿 k 生效，输出在边沿 k+latency 生效。
 - 在端点前写 `decomp=1` 可让 RTLZZ 尝试拆分宽乘法、加减法和 AddCarry。此配置取 0 或 1，默认 0。它保留 latency、请求级数和 valid 时序，单级流水线不拆分。
-- 用 `vulrtlgen -d DIR` 或 `--config-dir DIR` 读取 [DIR/pipeline-delays.xml](pipeline-delays.md)，缺省使用可执行文件旁的 config。vulsimgen 预留同名选项，当前不读取延迟配置。
+- 用 `vulrtlgen -d DIR` 或 `--config-dir DIR` 读取 [DIR/pipeline-delays.json](pipeline-delays.md)，缺省使用可执行文件旁的 config。vulsimgen 预留同名选项，当前不读取延迟配置。
 - IREG 可设 ports 和复位块，外部只写。OREG 禁止 ports 和复位块，外部只读。均禁止 dims 和数组类型，允许结构体含数组。内部输入只读，OREG 必须在所有路径赋值。仅可使用端点、类型、配置常量、纯帮助函数和本流水线声明的请求。
 - 在模块中声明请求签名，在端点列表用 `REQUEST(name, stage=N)` 引用。每个请求由一条流水线独占。流水线请求不参与模块更新顺序推导，不得依赖流水线与其他服务或 TICK 的相对执行顺序。N 为 1 到 latency 的常量，调用周期从边沿 k+N−1 开始。含请求时可无 IREG 和 OREG。无 OREG、OVALID 时可省略 latency，取最大 N。
 - 请求直接写在流水线函数体内，不能放入局部 lambda。循环中可调用请求，同一端口每周期至多调用一次，握手被拒绝也计数。嵌套调用先求实参，再执行外层请求。每个具体端口只允许一处调用，批量调用占用全部端口，`if constexpr` 舍弃的分支不计。

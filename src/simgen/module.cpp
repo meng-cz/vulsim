@@ -150,6 +150,10 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
         ctx.impl_reg_reset_field.push_back(prefix + "_reset();\n");
     }
 
+    if (mod.definition && mod.definition->body == vulcomponent::BodyKind::CppModel) {
+        ctx.impl_commit_field.push_back("__vul_model_commit();\n");
+        ctx.impl_reg_reset_field.push_back("__vul_model_reset();\n");
+    }
     // helper field
     vulDebugAppendLines(decl_private_field, decl_private_field_debug, mod.helper_codes, mod.helper_codes_debug);
 
@@ -340,8 +344,8 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
     // other function implementations
     vulDebugAppendLines(impl, impl_debug, impl_field, impl_field_debug);
 
-    vulDebugNormalize(decl, decl_debug);
-    vulDebugNormalize(impl, impl_debug);
+    vulDebugSplitLines(decl, decl_debug);
+    vulDebugSplitLines(impl, impl_debug);
     return {decl, decl_debug, vulDebugBuildGeneratedMap(decl_debug), impl, impl_debug, vulDebugBuildGeneratedMap(impl_debug), bram_resources_files};
 }
 

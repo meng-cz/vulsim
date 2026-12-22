@@ -16,7 +16,7 @@
 #include "common.hpp"
 #include "port_shape.h"
 #include "component/package.hpp"
-#include <limits>
+#include "elaboration/definition.hpp"
 #include <map>
 #include <set>
 #include "instance_graph.h"
@@ -101,7 +101,11 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
         emitPorts(child.requests, false);
         emitPorts(child.services, true);
         for (const auto &[queryname, query] : child.queries) {
-            if (!ctx.emitsQuery(query)) continue;
+            if (!ctx.emitsQuery(query)) {
+                if (child.definition->external() && !child.component->package->legacy)
+                    bindings.push_back("." + queryPort(queryname) + "()");
+                continue;
+            }
             const string signal = queryPort(childQuerySignalBase(name, queryname));
             uint32_t width = 0; vector<FlatField> fields;
             flatten_type_signature(query.ret_type, ctx.local_bundlelib, "value", width, fields);
@@ -112,21 +116,13 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
                 ctx.rtl_logicports.push_back("." + signal + "(" + signal + ")");
             }
         }
-        string parameters;
-        if (child.component) {
-            for (const auto &[parameter, value] : child.local_parameters) {
-                if (!parameters.empty()) parameters += ", ";
-                auto literal = std::to_string(value);
-                if (value < std::numeric_limits<int32_t>::min()) {
-                    literal.insert(1, "64'sd");
-                } else if (value > std::numeric_limits<int32_t>::max()) {
-                    literal.insert(0, "64'sd");
-                }
-                parameters += "." + parameter + "(" + literal + ")";
-            }
+        if (child.definition->external()) {
+            auto lines = vulcomponent::svInstance(*child.definition,name,std::move(bindings));
+            ctx.rtl_inst.insert(ctx.rtl_inst.end(), std::make_move_iterator(lines.begin()),
+                               std::make_move_iterator(lines.end()));
+            continue;
         }
-        const auto module_name = child.component ? child.component->implementation.rtl_module : child.rtlConcreteClassName();
-        ctx.rtl_inst.push_back(module_name + (parameters.empty() ? "" : " #(" + parameters + ")") + " " + name + " (\n");
+        ctx.rtl_inst.push_back(child.rtlConcreteClassName() + " " + name + " (\n");
         for (size_t idx = 0; idx < bindings.size(); ++idx) ctx.rtl_inst.push_back("  " + bindings[idx] + (idx + 1 == bindings.size() ? "" : ",") + "\n");
         ctx.rtl_inst.push_back(");\n");
     }

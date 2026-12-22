@@ -437,6 +437,26 @@ SIMULATION() {
     print("generator trace PASS: indexed forwarding, shared instances and clock gaps", flush=True)
 
 
+def component_case(root):
+    # Compare the same response on both sides of a specialized C++ FIFO.
+    out = root / "typed-fifo"
+    main = ROOT / "example/component_v1/typed_fifo/Main.utb"
+    run([SIMGEN, "-m", main, "-C", ROOT / "example-component", "-o", out,
+         "--trace", "top::pending.cycle.item.tag.lane,top::pending.cycle.item.payload,top.offer.item.payload",
+         "--break", "top::pending.cycle.item.tag.lane == 3 && top.offer.item.payload == 0x1000000003",
+         "--breakcycles", "8"])
+    log = run([out / "run.sh"], cwd=out, stdin="d\nwindow.vcd\nc\n")
+    if re.findall(r"Hit at cycle (\d+)", log) != ["8"]:
+        raise AssertionError(log)
+    payload = (37, [0]*4 + [(1 << 36) + i for i in range(4)])
+    check_timeline(out / "window.vcd", {
+        "top.pending.cycle.item.tag.lane": (5, [0]*4 + list(range(4))),
+        "top.pending.cycle.item.payload": payload,
+        "top.offer.item.payload": payload,
+    })
+    print("generator trace PASS: typed FIFO response fields and breakpoint", flush=True)
+
+
 def main():
     if not SIMGEN.is_file():
         raise RuntimeError(f"build vulsimgen first: {SIMGEN}")
@@ -446,6 +466,7 @@ def main():
         transaction_case(directory, full)
         if full:
             array_case(directory)
+            component_case(directory)
             generated_case(directory, "filtered", "top.*,top::lanes[1].value")
             generated_case(directory, "wildcard", "top.*,top::lanes[*].value")
             generated_case(directory, "disabled", None)

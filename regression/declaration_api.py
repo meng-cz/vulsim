@@ -34,6 +34,15 @@ int main() {
     equivalent("CONFIG(width, (4 < 5 ? 8 : 16));", "CONFIG(value=(4 < 5 ? 8 : 16), name=width);");
     equivalent("CONFIG(width, 2<3);", "CONFIG(name=width, value=2<3);");
     equivalent("PARAMETER(N, 2);", "PARAMETER(value=2, name=N);");
+    equivalent("TYPE_PARAMETER(T, Int<37>);", "TYPE_PARAMETER(type=Int<37>, name=T);");
+    equivalent("BOOL_PARAMETER(S, false);", "BOOL_PARAMETER(value=false, name=S);");
+    equivalent("DERIVED(M, bitwidth(T));", "DERIVED(value=bitwidth(T), name=M);");
+    equivalent("EXPORT_VALUE(Size, N);", "EXPORT_VALUE(value=N, name=Size);");
+    equivalent("EXPORT_TYPE(Word, T);", "EXPORT_TYPE(type=T, name=Word);");
+    equivalent("MODULE_ALIAS(B, A, TYPE(T)=Int<5>);", "MODULE_ALIAS(module=A, name=B, TYPE(T)=Int<5>);");
+    rejected("CHILD_INSTANCE(M, n, TYPE(W)=int, PARAM(W)=2);", "E_ARG");
+    rejected("OPTION_PARAMETER(MODE, MISSING, NORMAL);", "E_ARG");
+    rejected("MODULE_PARAMETER(M);", "E_ARG");
     equivalent("STRUCT(Tag) { bool flag; };", "STRUCT(name=Tag) { bool flag; };");
     equivalent("ENUM(State) { Idle, Busy };", "ENUM(name=State) { Idle, Busy };");
     equivalent("WIRE(w, Word) {}", "WIRE(type=Word, name=w) {}");
@@ -154,6 +163,14 @@ EDITOR_SOURCE = r'''
 #include <type_traits>
 CONFIG(N, 8);
 PARAMETER(W, 32);
+TYPE_PARAMETER(Payload, Int<37>);
+TYPE_PARAMETER(Required);
+BOOL_PARAMETER(Enabled, true);
+OPTION_PARAMETER(Mode, ShortPath, ShortPath, LongPath);
+OPTION_PARAMETER(MainMode, SelectedInDut);
+DERIVED(FastPath, Enabled && Mode == ShortPath);
+static_assert(FastPath && std::is_same_v<Payload, Int<37>> && std::is_same_v<Required, uint32_t>);
+static_assert(std::is_integral_v<decltype(MainMode)>);
 STRUCT(Packet) { uint32_t data; bool valid; };
 ENUM(State) { Idle, Busy };
 ALIAS(Word, uint32_t);
@@ -224,7 +241,7 @@ with tempfile.TemporaryDirectory(prefix="vul-declarations-") as directory:
     compiler = shlex.split(os.environ.get("CXX", "c++"))
     source = path / "declarations.cpp"
     source.write_text(SOURCE)
-    sources = ["vulcpp/declaration_args.cpp", "vulcpp/common.cpp", "errormsg.cpp",
+    sources = ["vulcpp/declaration_args.cpp", "vulcpp/common.cpp", "errormsg.cpp", "type.cpp",
                "cppparse/source.cpp", "cppparse/scanning.cpp", "cppparse/macro_entries.cpp"]
     executable = path / "declarations"
     subprocess.run(compiler + ["-std=c++20", "-I", str(ROOT / "src"), str(source)]

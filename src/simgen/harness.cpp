@@ -232,7 +232,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     out_lines.push_back("};\n");
     out_lines.push_back("\n");
 
-    vulDebugNormalize(out_lines, out_debug);
+    vulDebugSplitLines(out_lines, out_debug);
     return {out_lines, out_debug, vulDebugBuildGeneratedMap(out_debug)};
 }
 

@@ -70,6 +70,9 @@ struct MacroEntry {
 MacroEntry parseMacroFragment(const std::string& text, LinePosition origin);
 
 std::vector<MacroEntry> findAllMacroEntries(const std::vector<std::string>& code);
+// Stop after an embedded INTERFACE block. A file without one is a flat
+// declaration list, so the scanner must still read it to the end.
+std::vector<MacroEntry> findPublicMacroEntries(const std::vector<std::string> &code);
 std::vector<MacroEntry> findAllMacroEntriesPreservingLinePositions(
     const std::vector<std::string>& code,
     const std::vector<LinePosition>& line_positions

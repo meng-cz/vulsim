@@ -44,7 +44,7 @@
 
 [生成路径检查](smoke_paths.py) 检查多文件头的依赖顺序、循环包含诊断和实现版本选择。它还用阵列工程检查坐标绑定、通配连接和跟踪代码，用 DMA 工程检查事务调度和请求转发，并对含预制件的发布版 RTL 运行 Verilator lint。
 
-[预制件专项](generator_components.py) 在三条路径运行 [AsyncRelay](../example/component_async/Main.utb)，检查独立时钟域的双向传输、背压、暂停、复位及错误接口。full 另验证省略类型和宽度的接口，并检查两种发布版 RTL。该专项的 lite 路径检查参数匹配、同名私有模块与 ROM 隔离、文件去重和 RTL 编译顺序，并运行多实现 VUL 仿真。full 路径还会对多实现数组运行原生 RTL 与 CIRCT 的 Verilator 仿真。
+[预制件专项](generator_components.py) 在三条路径运行 [AsyncRelay](../example/component_async/Main.utb)，检查独立时钟域的双向传输、背压、暂停、复位及错误接口。full 另验证省略类型和宽度的接口，并检查两种发布版 RTL。该专项的 lite 路径检查参数匹配、同名私有模块与 ROM 隔离、文件去重和 RTL 编译顺序，并运行多实现 VUL 仿真。full 路径还会对多实现数组运行原生 RTL 与 CIRCT 的 Verilator 仿真。旧版清单的入口优先级由 full 的 `test_manifest_precedence` 验证。该用例改名后通过 `simulation.source` 和 `rtl.source` 分别指定入口，运行目录包的 VUL 仿真和归档包的原生 RTL 仿真。
 
 [RTL 发布检查](generator_release.py) 检查发布目录的文件类型，使用普通模式生成的外部驱动仿真发布版 RTL。`lite` 验证 8 位 ROM 的稀疏地址、重复写入和位宽截断。`full` 增加 72 位卷积核 ROM，并在原生和 CIRCT 后端上运行这两组用例。
 
@@ -93,7 +93,7 @@
 
 [拆分专项](generator_pipeline_decomp.py) 在两个级别下都检查缺省、显式关闭、非法配置、单级回退和多级拆分。它对[混合符号乘加](../example/pipeline_decomp/README.md)检查实际乘号数、分段、最长级估算并运行三个后端。`full` 另运行关闭拆分及单级配置，并在两个 RTL 后端逐周期核对第 2 级输入请求、第 4 级输出请求。
 
-[延迟配置专项](generator_pipeline_delays.py) 检查构建和打包后的配置、两个生成器的长短参数、非法 XML 的诊断及原有输出保护。它对照默认配置、固定乘法代价和按位宽估算的配置，检查实际 RTL 中的乘法数、非对称加法分段、放宽比例和关闭拆分时的基准延迟。`full` 还编译运行自定义配置下的仿真、原生及 CIRCT RTL。
+[延迟配置专项](generator_pipeline_delays.py) 检查构建和打包后的配置、两个生成器的长短参数、非法 JSON 的诊断及原有输出保护。它对照默认配置、固定乘法代价和按位宽估算的配置，检查实际 RTL 中的乘法数、非对称加法分段、放宽比例和关闭拆分时的基准延迟。`full` 还编译运行自定义配置下的仿真、原生及 CIRCT RTL。
 
 [宽算术工程](pipeline_decomp/Main.utb) 用原生 128 位无符号运算检查 127 位加减、带进位加法、双有符号乘法和低位截断。每轮 `lite` 运行 256 拍，`full` 运行 30,000 拍，均在三个后端执行两轮并检查复位。
 
@@ -109,10 +109,62 @@
 
 默认工程使用 8 级配置，[请求专项](generator_pipeline_requests.py) 另外生成 1 级和 12 级配置。测试要求 `probe`、`reserve` 和 `mix` 覆盖全部 8 种执行组合。对同时尝试 `reserve` 和 `verify` 的输入，还要求两次握手的 4 种结果分别覆盖前后相邻输入有效或为空泡的 4 种组合。只有实际完成写回的输入计入这些覆盖检查。
 
+### 泛型和预制件验收
+
+[预制件验收驱动](generator_components_v1.py) 和旧格式专项一起加入两个级别。默认单独运行采用 full。按阶段选择时会累积之前所有阶段，按 ID 选择只运行该项。测试在临时目录生成工程，显式指定的报告在每项完成后更新。
+
+```bash
+VUL_REGRESSION_LEVEL=lite python3 regression/generator_components_v1.py --list
+python3 regression/generator_components_v1.py --list
+python3 regression/generator_components_v1.py --phase P1 --report build/components-p1.json
+python3 regression/generator_components_v1.py --phase P6 --report build/components-full.json
+python3 regression/generator_components_v1.py --case A42 --seed 37
+```
+
+| 阶段 | ID | 覆盖内容 |
+| --- | --- | --- |
+| P0 | B01–B04 | 旧目录包、归档、库优先级、私有模块、异步端口、性能基准与故障诊断 |
+| P1 | A11–A15 | 公开头、定义分组、资源、共享 VUL、路径隔离和外部 SV 编译顺序 |
+| P2 | A21–A26 | 参数、布局、可选端口、导出、约束、别名、坐标和 ASYNC 推导 |
+| P3 | A31–A36 | 动态接口、归约树、依赖、1024 实例、并发缓存、授权、协议反例和外部模型签名 |
+| P4 | A41–A45 | FIFO、BankedMemory、跨实例依赖、有效时钟沿、差分故障注入、发布和性能 |
+| P5 | A51–A56 | 独立消费、泛型骨架、配置预览、打包、安装内容、专题编号与文档链接（源码、构建和安装目录）、目标实例校验与发布差分 |
+| P6 | A61–A65 | 作者开发流程、绑定追踪、SDK 与版本工具、发布和测试矩阵 |
+
+两个级别均执行全部 37 个 ID。`--list` 和 JSON 报告中的 `backends` 表示该项检查针对的后端，包含生成、校验和预期失败的检查。是否编译、仿真及比较事件，可从每项的 `commands` 和 `metrics` 核实。
+
+| ID | lite 的主要检查 | full 增加的检查 |
+| --- | --- | --- |
+| B02、B03、A15、A43、A45 | StepCounter 的实现选择和共享 SV 去重、AsyncRelay 仿真、SimCounter 缺少 RTL 的诊断、组合环和独立发布检查。旧格式专项另跑三路异步端口仿真 | 逐项运行完整旧包夹具、发布检查和 200 万拍吞吐测试。A43 对照 VUL 和外部 SV 的 Tick 请求，检查回调时机及先读后写顺序 |
+| A12、A13、A22–A24 | 共享 VUL 三路生成并比较签名，仿真验证行为。检查类型、端口与导出，嵌套传参同时跑仿真和原生 RTL | 共享 VUL、用户类型、RegFile 增加两条 RTL 仿真，导出与条件端口增加原生 RTL |
+| A32 | ReductionTree 的 12 种配置对比生成的 VUL 仿真和生成的 SV 原生 RTL | 生成的 VUL 走两条 RTL 路径，生成的 SV 增加 CIRCT |
+| A41 | FIFO 的 16 种配置比较 C++ 模型、共享 VUL 仿真和外部 SV 原生 RTL | 共享 VUL 走两条 RTL 路径，外部 SV 增加 CIRCT |
+| A42、A44 | BankedMemory 和 DelayLine 三路逐拍比较，另跑动态计数器仿真和两种故障注入 | 增加动态计数器三路差分和长随机序列 |
+| A52 | 检查泛型骨架、条件端口、握手、类型变化、动态接口特化和文件保护 | 同一工程实例化两种 FIFO 骨架配置，执行三路差分 |
+| A54、A56 | FIFO 归档及随包测试，GeneratedCounter 的 CLI 差分和嵌套结构体 FIFO 发布差分均跑仿真与原生 RTL | CLI 差分使用 BankedMemory，发布差分增加 CIRCT |
+
+A32、A41、A42、A44 在各自的 UTB 中用独立记分板检查行为，并对照各实现的 `EVENT` 序列。两个级别都保留定向边界。lite 使用一个种子和 48 拍随机段，full 使用三个连续种子，每组 1000 拍，每个配置只编译一次。full 还将 A32、A41、A42 的发布工程移到新目录独立检查。A44 在测试台中注入延迟和仲裁错误，必须命中首个偏差的周期、实例和端口。复现失败时用报告中的种子和 ID，独立命令会重新建立临时文件。
+
+新增的作者工具验收归入 P6，保留原有 P0–P5 的编号。可用 `python3 regression/generator_components_v1.py --case A65` 单独执行矩阵测试。
+
+| ID | lite 的主要检查 | full 增加的检查 |
+| --- | --- | --- |
+| [A61](tools/component_author.py) | 五种模板、接口继承、条件语法、共享与双实现骨架的检查、合并和冲突保护 | 自定义结构体与枚举的跨后端事件比较 |
+| [A62](tools/component_bindings.py) | 只覆盖嵌套数组里的一个元素，检查调用点、坐标、表达式与导出值，运行 sim 和原生 RTL | CIRCT 实例覆盖与行为对齐 |
+| [A63](tools/component_dev.py) | 清单未知字段、SDK 文本兼容、对象式接口与实现、结构体实参、条件端口、生成器回放、IDE 诊断与补全、迁移及兼容性 | 增加生成实现的 RTL 校验和版本兼容分支 |
+| [A64](tools/component_workflow.py) | 归档摘要和缓存排除、分层状态、失败报告和工作目录、嵌套模型与行为源码行号 | 同一组发布和编译负例 |
+| [A65](tools/component_workflow.py) | 配置优先级、保存表达式、单实例覆盖、跨种子复用编译、矩阵去重和失败归集 | [TaggedRegister](../example-component/TaggedRegister/README.md) 宽整数和结构体三路差分 |
+
+A22 检查从测试入口开始多层传递表达式、布尔值、选项、局部类型和数组别名。A36 编译同一工程内多个配置生成的同名 C++ 模型及辅助文件。A56 对[嵌套结构体 FIFO](../example/component_v1/typed_fifo/Top.vul)运行发布差分，检查缺少目标实例会失败、CLI 覆盖后参数和布局与独立预览一致、生成器看到准确的类型表与目标。可通过 `python3 regression/generator_components_v1.py --case A56` 单独复现。
+
+`regression.sh` 分别写入 `build/components-lite.json` 和 `build/components-full.json`，记录源码版本、后端、种子、命令、预期、退出码、用时、日志尾部及测量值。缺少所需工具时记录 BLOCKED，断言不符记录 FAIL，两者均返回非零。使用 `--no-circt` 只验证所选后端。独立驱动通过 `--jobs` 或 `VUL_COMPONENT_JOBS` 控制并发，默认 4。测量时间时可单独运行 A45，避免与其它编译任务争用 CPU。若已准备一个同机编译、含 `build/vulsimgen` 的基线源码目录，可用 `python3 regression/tools/compare_component_sim.py 基线源码目录` 交替运行基线和本版本，比较吞吐与机器码摘要。
+
 ## 3. 查看结果与复现
 
-- `lite` 按 Python 脚本和工程后端分别计数。默认最多并行运行 12 项，且不超过检测到的 CPU 数。可以用 `VUL_REGRESSION_JOBS=4 bash regression.sh` 调低并行数。每项的命令和输出保存在 `build/regression/lite/<名称>.log`，例如 `build/regression/lite/maps_mp-rtl.log`。
+- `lite` 按 Python 脚本和工程后端分别计数。默认最多并行运行 12 项，且不超过检测到的 CPU 数。可以用 `VUL_REGRESSION_JOBS=4 bash regression.sh` 调低并行数。短仿真优先节省编译时间。未设置 `MAKEFLAGS` 时，回归驱动为 Verilator 的模型和运行库设置 `OPT_FAST=-O0 OPT_GLOBAL=-O0`。用户指定的 `MAKEFLAGS` 和 `full` 的编译选项保持原样。每项的命令和输出保存在 `build/regression/lite/<名称>.log`，例如 `build/regression/lite/maps_mp-rtl.log`。
 - `full` 按 Python 脚本和工程计数。每个工程内的后端并行运行，全部选中后端成功才算通过。Python 诊断直接显示在终端，工程日志保存在 `build/<工程名>-sim.log`、`build/<工程名>-rtl.log` 和 `build/<工程名>-circt.log`。
+
+full 默认逐项执行 Python 专项并逐工程启动三个后端。指定 `VUL_REGRESSION_JOBS=10 bash regression.sh full` 则并行分发独立任务，Python 日志写入 `build/regression/full/`，同时汇总任务数与工程数。
 
 两个级别的计数单位不同。测试失败后脚本会继续执行其余项目，最后汇总失败项并返回非零值。两个级别共用工程输出目录，请依次运行。要进一步验证某个工程的行为，可在 `lite` 结束后直接运行生成的脚本，例如 `build/maps_mp-rtl/run.sh`。
 

@@ -1,0 +1,5 @@
+STRUCT(MicroOp) {
+    uint32_t pc;
+    Int<37> payload;
+    bool branch;
+};

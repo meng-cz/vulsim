@@ -7,7 +7,7 @@
 
 ## 3.1 通用参数约定
 
-每个宏都有固定参数顺序，也支持显式 `key=value`，完整列表见 [声明 API 参数表](0-declarations.md)。位置参数必须在命名参数之前；命名参数可以按任意顺序填写。省略可选参数使用默认值，跳过中间参数时应显式命名后续参数。
+固定参数支持显式 `key=value`，完整列表见 [声明 API 参数表](0-declarations.md)。位置参数必须在命名参数之前；命名参数可以按任意顺序填写。省略可选参数使用默认值，跳过中间参数时应显式命名后续参数。
 
 ```cpp
 REGISTER(counter, uint32_t, 2);
@@ -43,7 +43,7 @@ VERSION(other_version) {
 
 除文件级 `PROJECT` 外，`INTERFACE()` 必须是模块中的第一个顶层宏，并且必须位于所有实现代码之前。`USE_VERSION(name);` 用于选择当前实际使用的实现版本；如果使用 `USE_VERSION`，它必须紧跟在 `INTERFACE()` 之后，后面必须定义至少一个 `VERSION(name) { ... }`，并且被 `USE_VERSION` 选中的版本必须存在。
 
-`INTERFACE()` 中只允许出现 `PARAMETER`、`REQUEST`、`ASYNCENQ`、`ASYNCDEQ` 和不带代码块的 `SERVICE`、`QUERY` 声明：
+`INTERFACE()` 中可声明数值、布尔、类型及选项参数、约束、派生量、公开导出，以及 `REQUEST`、`ASYNCENQ`、`ASYNCDEQ` 和不带行为代码块的 `SERVICE`、`QUERY`。可用 `WHEN` 控制声明是否生效。
 
 ```cpp
 INTERFACE() {
@@ -55,6 +55,18 @@ INTERFACE() {
 ```
 
 `INTERFACE` 中的 `SERVICE` 和 `QUERY` 仅为前置声明（参考后续 SERVICE 定义），不提供实现代码块。
+
+实现块可以省去签名，直接使用 `SERVICE_IMPL(name)` 或 `QUERY_IMPL(name)`。握手服务写成 `SERVICE_IMPL(name, ready=条件)`。工具在选择版本和求值 `WHEN` 后查找前置声明，继承参数的名称、类型、方向和顺序，以及数组维度、优先级、查询调试属性。没有握手的服务不能指定 `ready`。没有 `INTERFACE()` 的普通模块也能继承前面已声明的服务和查询。
+
+```cpp
+INTERFACE() {
+    SERVICE(store, handshake=true, ARG(uint32_t) data);
+    QUERY(load, uint32_t);
+}
+REGISTER(word, uint32_t);
+SERVICE_IMPL(store, ready=true) { word.setnext(data); }
+QUERY_IMPL(load) { return word.get(); }
+```
 
 如果定义了 `INTERFACE()` 但没有定义 `USE_VERSION(...)`，这是合法的；此时不能再定义任何 `VERSION(...)`，`INTERFACE()` 后面的顶层宏整体构成默认实现版本。
 
@@ -115,7 +127,7 @@ VERSION(selected) {
 
 ## 3.3 Header / 类型定义
 
-以下宏既可以出现在项目 `header.uh` / `header/` 中，也可以出现在模块文件中。不同之处是：项目 header 中定义的是全局可见名字，模块文件中定义的是模块局部名字。
+`CONFIG`、`STRUCT`、`ENUM` 和 `ALIAS` 可以出现在项目 `header.uh` / `header/` 中或模块文件中。项目头中的名字全局可见，模块中的名字只在该模块内可见。泛型形参属于模块。
 
 ### CONFIG(name, value)
 
@@ -137,6 +149,91 @@ PARAMETER(WIDTH, 32);
 ```
 
 实例化模块时可以通过 `CHILD_INSTANCE(..., PARAM(WIDTH)=64)` 覆盖默认值。`PARAMETER` 的值同样按常量表达式处理。
+
+### 模块的泛型参数与导出
+
+泛型声明既能放在普通模块里，也能放在独立的包接口中。模块有 `INTERFACE()` 时，公开参数、导出和端口写在接口块中。以下例子摘自 [RegFile](../../example-component/RegFile.vul)，按默认配置有 128 行，地址为 7 位。
+
+```cpp
+INTERFACE() {
+    TYPE_PARAMETER(T, uint32_t);
+    PARAMETER(DEPTH, 128);
+    PARAMETER(READ_PORTS, 8);
+    PARAMETER(WRITE_PORTS, 4);
+    REQUIRE(DEPTH > 1 && (DEPTH & (DEPTH - 1)) == 0,
+            "DEPTH must be a power of two >= 2");
+    DERIVED(ADDR_WIDTH, clog2(DEPTH));
+    EXPORT_TYPE(Address, Int<ADDR_WIDTH>);
+    EXPORT_VALUE(Size, DEPTH);
+    SERVICE(read, dims=[READ_PORTS], ARG(Address) addr, RESP(T) data);
+    SERVICE(write, dims=[WRITE_PORTS], ARG(Address) addr, ARG(T) data);
+}
+```
+
+- `TYPE_PARAMETER(T)` 要求调用方提供 `TYPE(T)=实际类型`。有第二项时使用该默认类型。实参可以是原生整数、`Int<N>`、`STRUCT`、`ENUM` 或 `ALIAS`。父模块局部声明的类型也可以传给子模块。类型参数在行为代码里可直接用作类型名。
+- `BOOL_PARAMETER(ENABLE_FLUSH, false)` 用 `PARAM(ENABLE_FLUSH)=true` 或布尔表达式覆盖。整数常量即使等于 1 也不隐式转为布尔参数。
+- `OPTION_PARAMETER(MODE, NORMAL, NORMAL, FALL_THROUGH)` 的第二项是默认值，从第三项开始列出可选值。调用方使用 `OPTION(MODE)=FALL_THROUGH`，实现中可写 `MODE == FALL_THROUGH`。多个选项可共用候选名，列举顺序可以不同。只保证按名字比较，请勿依赖候选项的内部整数编码。
+- `REQUIRE(表达式, "原因")` 在构建时检查约束。工具按依赖关系优先检查有效域，例如计算 `128/BANKS` 前先检查 `BANKS > 0`。`DERIVED` 只读，`EXPORT_TYPE` 和 `EXPORT_VALUE` 仅向调用方开放指定名称。派生量和导出值保留表达式的布尔或整数类型。
+- 显式实参按调用方作用域求值，默认值按定义处作用域求值。显式覆盖后跳过对应默认表达式。编译期表达式中的 `&&`、`||` 和 `?:` 采取短路求值，未选分支不会触发子实例导出查询或类型绑定。参数、局部常量和导出按依赖关系计算。引用环报告 `E_CYCLE`。当前不接受以模块作为实参。
+
+以下父模块用别名固定元素类型和深度，再给两个实例分别绑定读端口数。每个实例有独立状态。
+
+```cpp
+MODULE_ALIAS(Buffer, RegFile, TYPE(T)=Int<37>, PARAM(DEPTH)=64);
+CHILD_INSTANCE(Buffer, front, PARAM(READ_PORTS)=2);
+CHILD_INSTANCE(Buffer, back, PARAM(READ_PORTS)=4);
+ALIAS(Index, TYPEOF(front, Address));
+CONFIG(CAPACITY, VALUEOF(front, Size));
+REGISTER(last_address, Index);
+```
+
+`MODULE_ALIAS` 不创建实例。可以先绑定部分参数，其余参数留到 `CHILD_INSTANCE`，已绑定项不能再次指定。`TYPEOF(front, Address)` 在这里得到 `Int<6>`，`VALUEOF(front, Size)` 得到 64。数组实例须给出全部坐标，如 `TYPEOF(lanes[1], Count)`，不能写 `lanes[*]`。当父模块的某个实参又依赖同一个子实例的导出时，工具会报告依赖环。
+
+### 多层传参
+
+普通模块、单文件预制件和目录包的 VUL 实现都能向下一层转发实参。下例在父模块中把已有类型 `P` 封入局部结构体，并计算子模块的数值、布尔和选项参数。
+
+```cpp
+TYPE_PARAMETER(P);
+PARAMETER(SCALE, 3);
+BOOL_PARAMETER(ENABLED, true);
+OPTION_PARAMETER(MODE, SLOW, SLOW, FAST);
+DERIVED(FLAG, ENABLED && MODE == FAST);
+STRUCT(Envelope) { P payload; Int<SCALE+4> tag; };
+CHILD_INSTANCE(Bridge, first, TYPE(T)=Envelope, PARAM(N)=SCALE*2+1,
+               PARAM(ON)=FLAG, OPTION(MODE)=MODE);
+```
+
+如果 `Bridge` 再写 `PARAM(N)=N+2`，其中右侧的 `N` 来自 `Bridge` 的已绑定参数。按上例默认值，第一层得到 7，下一层得到 9。下一层写 `TYPE(T)=T` 时会继续使用原结构体，保留其声明来源、字段和数组维度。传递同一类型时无需在中间层重新声明结构体。
+
+### 条件声明
+
+`WHEN(常量表达式) { ... }` 在展开期选择声明。未启用分支仍检查声明语法，其中的名字、连接和子模块不会加入实例。端口可选时，应在声明、实现与父级调用三个位置使用一致的条件。下面是 [FIFO](../../example-component/FIFO/interface.vul) 的一个可选端口及父模块的接法。
+
+```cpp
+// FIFO 接口
+BOOL_PARAMETER(ENABLE_FLUSH, false);
+WHEN(ENABLE_FLUSH) { SERVICE(flush); }
+```
+
+```cpp
+// FIFO 行为
+WHEN(ENABLE_FLUSH) {
+    SERVICE(flush, priority=4) { clearing = true; }
+}
+```
+
+```cpp
+// 父模块
+BOOL_PARAMETER(CAN_CLEAR, true);
+CHILD_INSTANCE(FIFO, q, PARAM(ENABLE_FLUSH)=CAN_CLEAR);
+WHEN(CAN_CLEAR) {
+    SERVICE(clear);
+    CONNECT_S_CS(clear, q, flush);
+}
+```
+
+禁用时，接口上没有 `flush`。如需保留标量端口，可省略 `dims` 或写 `dims=[]`。`dims=[1]` 表示长度为一的数组，`dims=[0]` 是非法维度。可在调用工具前用 [vulcomp inspect](components/02-usage.md#查询和配置) 查看展开后的签名。
 
 ### ALIAS(name, type, dims=[...])
 
@@ -516,7 +613,7 @@ CHILD_INSTANCE(DiagNode, mesh, dims=[HEI, WID], PARAM(WIDTH)=32);
 
 参数说明：
 
-- `module`：子模块类型名称，对应项目中的 `module.vul` 文件或已导入的[预制件](10-components.md#在工程中使用)模块名。
+- `module`：子模块类型名称，可使用局部 `MODULE_ALIAS`、项目中的 `module.vul` 文件或已导入的[预制件](components/02-usage.md#在工程中使用)模块名。
 - `name`：子实例名称。
 - `dims`：子实例数组维度。省略时为标量子实例。
 - `clock_domain` 选择独立的顶层时钟源。默认继承父时钟。显式选择时只能声明 QUERY、ASYNCENQ、ASYNCDEQ 端口。
@@ -524,10 +621,10 @@ CHILD_INSTANCE(DiagNode, mesh, dims=[HEI, WID], PARAM(WIDTH)=32);
 - `clock_phase` 指定分频相位，默认 0，满足 `0 <= clock_phase < clock_div`。例如三分频中，相位 1 对应上游第 1、4、7 拍，相位 2 对应第 2、5、8 拍。
 
 显式指定 `clock_domain` 或设置 `clock_div > 1` 时，全局时钟直接驱动子实例的计算和提交。父模块只排列本地 Tick 和继承时钟的普通子实例。服务优先级、调用环和重复调用仍在每个时钟边界内独立检查。
-- `PARAM(param)=value`：覆盖子模块中的 `PARAMETER`。
+- `PARAM(param)=value` 覆盖整数或布尔参数。使用 `TYPE(T)=Payload` 绑定类型，用 `OPTION(MODE)=NORMAL` 绑定枚举选项。
 - `PARAM(param)=COORD(dim)`：将本级数组坐标绑定到子模块已有 `PARAMETER`；可只绑定部分维度，同一 `PARAM(param)` 只能赋值一次，常量赋值与坐标绑定互斥。绑定参数可显式下传，内部坐标不自动成为下级普通参数。详见第 8 章。
 
-当子模块是预制件时，生成器用每个实例求值后的公开参数[选择仿真或 RTL 实现](10-components.md#按实例参数选择实现)。同一数组中的元素可以通过 `COORD` 选中不同实现。
+当子模块是预制件时，生成器用每个实例求值后的公开参数[选择仿真或 RTL 实现](components/07-packages.md#按实例参数选择实现)。同一数组中的元素可以通过 `COORD` 选中不同实现。
 
 ### USE_CHILD_SERVICE(instance, service, alias, dims=[N], ARG(...), RESP(...))
 
@@ -541,6 +638,8 @@ TICK_IMPL() {
     cons_recv(1);
 }
 ```
+
+可以省略整个业务参数列表，由工具从子服务推断。显式写出时，`ARG`、`RESP` 的方向、顺序和具体类型必须逐一匹配，形参名可不同。握手属性由子服务提供。
 
 阵列化子实例可以使用具体索引或一个 `*` 通配维度：
 

@@ -12,6 +12,17 @@ PARAMETER(name=WIDTH, value=32);
 
 路径相对于 Main 文件所在目录解析。`TOP` 和 `PROJECT` 各只能声明一次；两者也可使用位置参数，如 `TOP("./Top.vul")`。Main 中的 `PARAMETER` 覆盖顶层同名模块参数。
 
+Main 也可以设置[顶层泛型参数](3-module.md#多层传参)。假设项目头文件声明了 `Packet` 和布尔常量 `WIDE`，可以在 Main 中写：
+
+```cpp
+TYPE_PARAMETER(P, Packet);
+PARAMETER(SCALE, 3);
+BOOL_PARAMETER(ENABLED, WIDE && bitwidth(P) > 16);
+OPTION_PARAMETER(MODE, FAST);
+```
+
+表达式可引用头文件常量、类型以及 Main 显式给出的其他实参。未提供的参数由顶层模块按自己的默认声明求值。`OPTION_PARAMETER` 在 Main 中只需给出一个候选名，允许集合由顶层模块定义。Main 的端口和仿真代码使用项目头文件中的实际类型，例如 `ARG(Packet)`。
+
 `defhelper.hpp` 和 `run.hpp` 用于编辑期声明，不进入最终生成代码。项目全局类型与配置由项目 header 提供。标准库头文件可用于仿真代码。
 
 ## 发布硬件 RTL
@@ -62,6 +73,15 @@ QUERY(name=status, type=Status);
 ```
 
 生成代码将 `status()` 转发到顶层实例的同名查询函数。顶层模块中标记了 `debug=true` 的查询也可在 Main 中照常声明和调用，无需重复标记。发布 RTL 时是否省略该查询由模块定义决定。
+
+Main 的 `ARG`、`RESP` 和 `QUERY` 签名可以通过 `TYPEOF(top, 名字)` 引用顶层模块公开导出的类型。编译器在顶层参数绑定和实例展开之后解析这些引用。这里的 `top` 固定指顶层实例，导出项须由顶层模块声明。要引用子实例的类型，可在顶层用 `EXPORT_TYPE(VulTestPayload, TYPEOF(dut, VulDataType))` 转发，再在 Main 中按如下方式使用。
+
+```cpp
+REQUEST(push, ARG(TYPEOF(top, VulTestPayload)) data);
+QUERY(value, TYPEOF(top, VulTestPayload));
+```
+
+在测试代码中可用 `decltype(value())` 推导样本类型。完整示例见[预制件泛型测试台](components/05-stubs.md)。
 
 ## GLOBAL 与 SIMULATION
 

@@ -1,0 +1,9 @@
+REGISTER(saved, T);
+REGISTER(saved_id, Tag);
+
+SERVICE_IMPL(write) {
+    saved.setnext(data);
+    saved_id.setnext(id);
+}
+QUERY_IMPL(payload) { return saved.get(); }
+QUERY_IMPL(tag) { return saved_id.get(); }

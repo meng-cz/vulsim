@@ -18,6 +18,8 @@
 #include "configlib.h"
 #include "configexpr.hpp"
 #include "bundlelib.h"
+#include "elaboration/definition.hpp"
+#include "types/binding.hpp"
 
 #include <algorithm>
 #include <map>
@@ -262,6 +264,8 @@ using VulTempTickBlock = vector<string>;
 using VulTempTickBlockDebug = VulDebugLocs;
 
 struct VulTempInstance {
+    VulArguments arguments;
+    std::shared_ptr<const VulElementBinding> element_binding;
     string clock_phase;
     string clock_domain;
     string clock_div;
@@ -278,6 +282,7 @@ struct VulTempChildServiceUse {
     string alias_name;
     vector<string> dims;
     bool has_dims = false;
+    VulTempReqServBase signature{};
 };
 
 struct VulTempChildQueryUse {
@@ -354,11 +359,14 @@ struct VulTempAsyncQueue : VulTempQueue {
 };
 
 struct VulTempModule {
+    bool is_bound = false;
+    VulBindings bindings;
+    VulStaticConfigLib bound_constants;
     vector<VulTempAsyncPort> async_ports;
     vector<VulTempAsyncQueue> async_queues;
     vector<pair<string, string>> async_connections;
     vector<string> simulation_headers;
-    bool is_opaque_rtl = false;
+    bool interface_only = false;
     string name;
     string filepath;
     vector<VulTempConfig> configs;
@@ -403,7 +411,7 @@ struct VulLogicBlock {
     VulDebugLocs codelines_debug;
     VulDebugLocs cond_codelines_debug;
     VulLogicBlockID block_id; // instance-unique block id, assigned during module tree construction
-    int32_t priority; // only for service logic block, larger value means higher priority, default 0
+    int32_t priority = 0; // only for service logic block, larger value means higher priority, default 0
     bool with_priority = false; // whether the priority is specified by user
 };
 
@@ -415,6 +423,8 @@ struct VulTickBlock {
 };
 
 struct VulStaticInstanceDecl {
+    VulArguments arguments;
+    std::shared_ptr<const VulElementBinding> element_binding;
     uint32_t clock_phase = 0;
     string clock_domain;
     uint32_t clock_div = 1;
@@ -664,6 +674,7 @@ struct VulQueueClocks {
 };
 
 struct VulStaticModuleInstance {
+    VulBindings bindings;
     uint32_t clock_phase = 0;
     string clock_domain;
     bool clockBoundary() const { return clock_div > 1 || !clock_domain.empty(); }
@@ -676,8 +687,10 @@ struct VulStaticModuleInstance {
     map<string, VulStaticQueue> async_queues;
     vector<VulAsyncRoute> async_routes;
     shared_ptr<const vulcomponent::Selection> component;
+    shared_ptr<const vulcomponent::Definition> definition;
     vector<string> simulation_headers;
     std::map<string, vector<ConfigRealValue>> child_service_shapes;
+    std::map<string, VulStaticReqServ> child_service_signatures;
     bool child_service_ports_materialized = false;
 
     VulDebugLoc declaration(const string &name) const {
@@ -709,7 +722,7 @@ struct VulStaticModuleInstance {
     shared_ptr<VulStaticModuleInstance> parent;
     vector<shared_ptr<VulStaticModuleInstance>> children;
 
-    VulInstanceID instance_id; // global unique instance id, assigned during module tree construction
+    VulInstanceID instance_id{}; // global unique instance id, assigned during module tree construction
 
     vector<InstanceName> instance_path; // full instance path from top
     string filepath; // relative filepath to top module dir
@@ -843,6 +856,8 @@ VulStaticConfigLib resolveModuleParameters(
     const VulTempModule &temp, const VulStaticConfigLib &overrides, VulStaticConfigLib &scope
 );
 
+void bindChildAsyncFacts(VulStaticModuleInstance &child);
+
 void instantiateModule(
     VulStaticModuleInstance &instance,
     const VulTempModule &temp,
@@ -862,7 +877,7 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
 
 struct VulStaticTestHarnessModule {
 
-    VulStaticConfigLib top_config_overrides;
+    VulArguments top_arguments;
     string top_module_path;
     string project_dir_path;
 

@@ -1,0 +1,32 @@
+TOP("Top.vul");
+REQUEST(offer, ARG(bool) in_valid, ARG(DispatchOp) data, ARG(bool) out_valid,
+        RESP(bool) in_ready, RESP(bool) out_ready, RESP(DispatchOp) item);
+QUERY(used, uint32_t);
+QUERY(capacity, uint32_t);
+
+SIMULATION() {
+    sim_reset();
+    const uint32_t depth = capacity();
+    assert(depth > 0);
+    bool accepted = false, available = false;
+    DispatchOp result{};
+    for (uint32_t i = 0; i < depth; ++i) {
+        DispatchOp op{{Int<5>(i), bool(i & 1)}, 0x80000000u + i,
+                      Int<PAYLOAD_BITS>((uint64_t(1) << 36) + i)};
+        offer(true, op, false, accepted, available, result);
+        assert(accepted && used() == i);
+        printf("EVENT root %u pending.push %u %u\n", i, accepted, available);
+        sim_nextcycle();
+    }
+    for (uint32_t i = 0; i < depth; ++i) {
+        offer(false, DispatchOp{}, true, accepted, available, result);
+        assert(available && used() == depth - i);
+        assert(result.tag.lane == Int<5>(i) && result.tag.speculative == bool(i & 1));
+        assert(result.pc == 0x80000000u + i);
+        assert(result.payload.to<uint64_t>() == (uint64_t(1) << 36) + i);
+        printf("EVENT root %u pending.pop %u %u %u %llu\n", depth + i, accepted, available,
+               result.pc, result.payload.to<unsigned long long>());
+        sim_nextcycle();
+    }
+    assert(used() == 0);
+}

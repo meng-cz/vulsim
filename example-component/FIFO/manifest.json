@@ -1,0 +1,25 @@
+{
+  "format_version": 1,
+  "module": "FIFO",
+  "version": "1.0.0",
+  "interface": "interface.vul",
+  "test": "tests/Main.utb",
+  "timing": {
+    "ii": 1, "capacity": "DEPTH", "ordering": "fifo",
+    "query": "committed", "reset": "synchronous active low",
+    "priority": ["reset", "flush", "cycle", "enq", "deq"]
+  },
+  "implementations": [
+    {"id":"shared", "backend":["sim","rtl"], "kind":"vul",
+     "when":"target.vendor == 'nativevul'", "source":"FIFO.vul"},
+    {"id":"fast", "backend":["sim"], "kind":"cpp_model", "source":"sim/FIFO.hpp",
+     "class":"FifoModel", "arbitration":{"port":"cycle"},
+     "dependencies":{"calls":{}, "state":"committed",
+                     "combinational":{"deq":["cycle","enq"],"enq":["cycle"],"cycle":["cycle"]}}},
+    {"id":"flush", "backend":["rtl"], "kind":"sv", "source":"rtl/FIFO.sv", "module":"VulFifo",
+     "when":"ENABLE_FLUSH", "parameters":{"WIDTH":"bitwidth(T)", "DEPTH":"DEPTH", "BYPASS":"BYPASS"}},
+    {"id":"normal", "backend":["rtl"], "kind":"sv", "source":"rtl/FIFO.sv", "module":"VulFifo",
+     "parameters":{"WIDTH":"bitwidth(T)", "DEPTH":"DEPTH", "BYPASS":"BYPASS"},
+     "ports":{"flush__vld__":"1'b0"}}
+  ]
+}

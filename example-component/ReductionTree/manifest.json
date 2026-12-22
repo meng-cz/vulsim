@@ -1,0 +1,15 @@
+{
+  "format_version": 1,
+  "module": "ReductionTree",
+  "version": "1.0.0",
+  "interface": "interface.vul",
+  "test": "tests/Main.utb",
+  "timing": {"ii":1, "latency":{"reduce->sum":"L"}, "ordering":"fifo",
+             "stall":"none", "reset":"discard in-flight"},
+  "implementations": [
+    {"id":"sv", "backend":["rtl"], "kind":"generator", "source":"generate.py",
+     "when":"target.vendor == 'generatedsv'", "produces":["sv"]},
+    {"id":"vul", "backend":["sim","rtl"], "kind":"generator", "source":"generate.py",
+     "produces":["vul"]}
+  ]
+}

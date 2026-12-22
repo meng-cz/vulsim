@@ -1,0 +1,8 @@
+CHILD_INSTANCE(BankedMemory, memory, PARAM(ENTRIES)=2048, PARAM(WIDTH)=512, PARAM(BANKS)=8,
+               PARAM(READ_PORTS)=4, PARAM(WRITE_PORTS)=2, PARAM(READ_LATENCY)=2);
+SERVICE(issue, ARG(Int<4>) rv, ARG(Int<44>) ra, ARG(Int<64>) tags,
+        ARG(Int<2>) wv, ARG(Int<22>) wa, ARG(Int<1024>) wd,
+        RESP(Int<4>) read_grants, RESP(Int<2>) write_grants);
+CONNECT_S_CS(issue, memory, issue);
+USE_CHILD_QUERY(memory, responses, observe, Int<2116>);
+QUERY(responses, Int<2116>) { return observe(); }

@@ -22,12 +22,14 @@
 #include "component/package.hpp"
 
 #include <unordered_map>
+#include <set>
 
 enum class VulComponentBackend { Simulation, RTL };
 
 struct VulStaticProject {
     string                     project_dir_path; // Resolved directory for modules and resources.
     VulStaticConfigLib          global_configlib;
+    std::set<string>            global_booleans;
     VulStaticBundleLib          global_bundlelib;
     vector<string>              global_helper_codes;
     VulDebugLocs                global_helper_debug;
@@ -36,6 +38,9 @@ struct VulStaticProject {
     vulcomponent::Extractions   component_extractions;
     vulcomponent::Index         components;
     std::map<string, vulcomponent::Files> used_components;
+    std::map<string,std::filesystem::path> component_debug_sources; // Temporary source -> stable output path.
+    string component_report; // Written after output directory preparation.
+    string component_lock; // Reproducible resolution and resource list for publication.
 
     VulStaticTestHarnessModule  test_harness;
     shared_ptr<VulStaticModuleInstance> top_module_instance;

@@ -10,7 +10,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build"
-LOGS = BUILD / "regression/lite"
+FULL = os.getenv("VUL_REGRESSION_LEVEL") == "full"
+LEVEL = "full" if FULL else "lite"
+LOGS = BUILD / "regression" / LEVEL
 CXX = shlex.split(os.environ.get("CXX", "c++"))
 
 
@@ -37,18 +39,21 @@ def check_rtl(out, include, log):
 
 def check(source, backend, include):
     name = source.name if not backend else f"{source.parent.name}-{backend}"
-    path = LOGS / f"{name}.log"
+    path = (BUILD if FULL and backend else LOGS) / f"{name}.log"
     start = time.monotonic()
     with path.open("w") as log:
         try:
             if not backend:
-                run([sys.executable, source], log)
+                cmd = [sys.executable, source]
+                if source.name == "generator_components_v1.py":
+                    cmd.extend(["--report", BUILD / f"components-{LEVEL}.json"])
+                run(cmd, log)
             else:
                 out = BUILD / name
                 generator = BUILD / ("vulsimgen" if backend == "sim" else "vulrtlgen")
                 flags = ["--circt"] if backend == "circt" else []
                 run([generator, *flags, "-m", source, "-f", "-o", out], log)
-                if source.parent.name in ("asyncqueue", "cdc", "clock_schedule", "smoke", "pipeline_bubbles", "pipeline_callbacks", "pipeline_decomp"):
+                if FULL or source.parent.name in ("asyncqueue", "cdc", "clock_schedule", "smoke", "pipeline_bubbles", "pipeline_callbacks", "pipeline_decomp"):
                     run([out / "run.sh"], log)
                 elif backend == "sim":
                     # The reference checks are cheap. Avoid optimizing their C++.
@@ -73,30 +78,40 @@ def main():
         backends.append("circt")
     include = Path(subprocess.check_output(["verilator", "--getenv", "VERILATOR_ROOT"],
                                            text=True).strip()) / "include"
+    # These short simulations spend most of their time compiling Verilator's
+    # runtime and model. Keep user-supplied make flags and full builds intact.
+    if not FULL:
+        os.environ.setdefault("MAKEFLAGS", "OPT_FAST=-O0 OPT_GLOBAL=-O0")
     LOGS.mkdir(parents=True, exist_ok=True)
     tasks = []
     for source in map(Path, sys.argv[1:]):
         for backend in ([""] if source.suffix == ".py" else backends):
             tasks.append((source, backend))
     # Start the large designs and the longer standalone tests first.
-    first = {"array", "dma2", "smoke", "pipeline_bubbles", "pipeline_callbacks",
+    first = {"array", "dma2", "smoke", "pipeline_bubbles", "pipeline_callbacks", "pipeline_decomp",
+             "generator_asyncqueue.py", "generator_components.py",
              "generator_pipeline.py", "generator_pipeline_decomp.py", "generator_schedulers.py",
              "generator_pipeline_instances.py", "generator_query_api.py",
-             "generator_array_instances.py", "generator_declaration_api.py"}
+             "generator_components_v1.py", "generator_array_instances.py", "generator_declaration_api.py"}
     tasks.sort(key=lambda t: t[1] == "sim" or
                (t[0].parent.name if t[1] else t[0].name) not in first)
-    print(f"[lite] {len(tasks)} jobs, parallelism {jobs}, logs in {LOGS}", flush=True)
+    print(f"[{LEVEL}] {len(tasks)} jobs, parallelism {jobs}, logs in {LOGS}", flush=True)
     failures = []
+    failed_sources = set()
     with ThreadPoolExecutor(jobs) as pool:
-        pending = [pool.submit(check, src, backend, include) for src, backend in tasks]
+        pending = {pool.submit(check, src, backend, include): src for src, backend in tasks}
         for future in as_completed(pending):
             ok, path, elapsed = future.result()
             print(f"[{'PASS' if ok else 'FAIL'}] {path.stem} ({elapsed:.1f}s)", flush=True)
             if not ok:
+                failed_sources.add(pending[future])
                 failures.append(path)
                 print("\n".join(path.read_text(errors="replace").splitlines()[-20:]), file=sys.stderr)
-    print(f"[lite] {len(tasks) - len(failures)} passed, {len(failures)} failed "
+    print(f"[{LEVEL}] {len(tasks) - len(failures)} passed, {len(failures)} failed "
           f"in {time.monotonic() - start:.1f}s")
+    if FULL:
+        print(f"[regression] Results: {len(sys.argv)-1-len(failed_sources)} passed, "
+              f"{len(failed_sources)} failed (full)")
     for path in failures:
         print(f"  {path}")
     return int(bool(failures))

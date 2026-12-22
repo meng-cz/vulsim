@@ -1,6 +1,6 @@
 # 流水线操作延迟配置
 
-`vulrtlgen` 读取配置目录中的 `pipeline-delays.xml`。同一次生成的所有 PIPELINE 共用这份配置。原生 RTL 和 `--circt` 使用同一个调度器。延迟值采用相对单位，适合在同一份配置下比较方案。实际时钟周期还要结合目标器件的综合与静态时序报告判断。
+`vulrtlgen` 读取配置目录中的 `pipeline-delays.json`。同一次生成的所有 PIPELINE 共用这份配置。原生 RTL 和 `--circt` 使用同一个调度器。延迟值采用相对单位，适合在同一份配置下比较方案。实际时钟周期还要结合目标器件的综合与静态时序报告判断。
 
 ## 选择配置目录
 
@@ -10,35 +10,38 @@
 
 ```bash
 cfg=$(mktemp -d)
-cp config/pipeline-delays.xml "$cfg/"
-# 编辑 "$cfg/pipeline-delays.xml" 后生成四级乘加
+cp config/pipeline-delays.json "$cfg/"
+# 编辑 "$cfg/pipeline-delays.json" 后生成四级乘加
 build/vulrtlgen -d "$cfg" -m example/pipeline_decomp/Main.utb -o build/mac-custom -f
 grep '^pipeline ' build/mac-custom/sim/top.sv.dbg
 build/vulsimgen --config-dir "$cfg" -m example/pipeline_decomp/Main.utb -o build/mac-sim -f
 ```
 
-`vulrtlgen` 在清理输出目录和并行生成模块前读取并校验 XML，出错时报告配置路径。`vulsimgen` 预留同名参数，仅检查显式指定的目录存在，当前不读取 XML。两者均拒绝用配置目录或其上级目录作为输出目录。
+`vulrtlgen` 在清理输出目录和并行生成模块前读取并校验 JSON，出错时报告配置路径。`vulsimgen` 预留同名参数，仅检查显式指定的目录存在，当前不读取延迟配置。两者均拒绝用配置目录或其上级目录作为输出目录。
 
-## XML 结构
+## JSON 结构
 
-下面是一份可直接使用的简化配置。完整的 46 个操作名及推荐起始系数见源码树的 `config/pipeline-delays.xml`。
+下面是一份可直接使用的简化配置。完整的 46 个操作名及推荐起始系数见源码树的 `config/pipeline-delays.json`。
 
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<pipeline-delays version="1" timing_relaxation_ratio="0.05">
-  <default base="1"/>
-  <operation name="Assign"/>
-  <operation name="Add" minimum="0.25" base="0.0625"
-             per_bit="0.013671875" per_level="0.03125"/>
-  <operation name="Multiply" minimum="1" base="0.15"
-             per_root_product="0.075" per_compressor_level="0.125"
-             per_fanout_level="0.025"/>
-</pipeline-delays>
+```json
+{
+  "version": 1,
+  "timing_relaxation_ratio": 0.05,
+  "default": {"base": 1},
+  "operations": {
+    "Assign": {},
+    "Add": {"minimum": 0.25, "base": 0.0625, "per_bit": 0.013671875, "per_level": 0.03125},
+    "Multiply": {
+      "minimum": 1, "base": 0.15, "per_root_product": 0.075,
+      "per_compressor_level": 0.125, "per_fanout_level": 0.025
+    }
+  }
+}
 ```
 
-- 根元素必须指定 `version="1"`。`timing_relaxation_ratio` 可省略，默认值 0.05 允许寄存器优化阶段将最长级延迟增加至基准的 105%。填 0 时不允许增加。
-- `default` 最多一个，适用于所有未列出的操作。省略它时必须列出全部操作。每条 `operation` 独立定义完整规则，省略的系数均为 0。因此上例中 Assign 的代价为 0，Subtract 的代价为 1。
-- 名称区分大小写。系数和放宽比例均为有限的非负数，支持科学计数法，不带单位。文件大小上限为 1 MiB。解析器拒绝未知字段、重复规则、未知操作名、嵌套规则、命名空间和 DOCTYPE。
+- 根对象的 `version` 必须为整数 `1`。`timing_relaxation_ratio` 可省略，默认值 0.05 允许寄存器优化阶段将最长级延迟增加至基准的 105%。填 0 时不允许增加。
+- `default` 适用于 `operations` 中未列出的操作。省略 `default` 时必须列出全部操作。每个操作独立定义完整规则，省略的系数均为 0。因此上例中 Assign 的代价为 0，Subtract 的代价为 1。
+- 名称区分大小写。系数和放宽比例必须是有限的非负 JSON 数值，支持科学计数法，不带单位。文件大小上限为 1 MiB。解析器拒绝未知字段、重复键、未知操作名、数组和规则内的嵌套对象。
 
 ## 计算节点延迟
 
@@ -74,11 +77,12 @@ delay = max(minimum, logic) + per_fanout_level * L(F)
 - `baseline_delay` 是选定计算图在寄存器优化前的最长级估算。`allowed_delay` 的初始值为 `baseline_delay × (1 + timing_relaxation_ratio)`。实际发生拆分时，上限还受 `intact_delay` 约束。
 - `stage` 从 0 开始，`final_delay` 是优化后各级延迟的最大值。`baseline_register_bits` 和 `register_bits` 记录优化前后的内部寄存器位数。
 
-用默认配置生成上面的四级乘加时，97 × 73 位乘法分为 1 × 4 块，最长级估算从 7.711 降至 4.120。为了验证配置是否生效，可以将自定义目录里的 XML 临时换成下列测试配置，重新生成后检查 `rewrites=0` 和 `final_delay=9.000000`。这里每个部分积和完整乘法一样昂贵，其余操作均免费，拆分无法降低延迟。实际设计建议从完整配置出发，按目标工艺校准参数。
+用默认配置生成上面的四级乘加时，97 × 73 位乘法分为 1 × 4 块，最长级估算从 7.711 降至 4.120。为了验证配置是否生效，可以将自定义目录里的 `pipeline-delays.json` 临时换成下列测试配置，重新生成后检查 `rewrites=0` 和 `final_delay=9.000000`。这里每个部分积和完整乘法一样昂贵，其余操作均免费，拆分无法降低延迟。实际设计建议从完整配置出发，按目标工艺校准参数。
 
-```xml
-<pipeline-delays version="1">
-  <default/>
-  <operation name="Multiply" base="9"/>
-</pipeline-delays>
+```json
+{
+  "version": 1,
+  "default": {},
+  "operations": {"Multiply": {"base": 9}}
+}
 ```

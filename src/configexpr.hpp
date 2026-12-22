@@ -15,6 +15,7 @@
 #pragma once
 
 #include "configlib.h"
+#include <functional>
 
 using std::unique_ptr;
 using std::make_unique;
@@ -100,13 +101,13 @@ typedef struct __ASTNode {
     unique_ptr<__ASTNode> else_branch;  // valid if type == Conditional
 } ASTNode;
 
-/**
- * Input tokens donot include Indentifier token type.
- * Identifiers should be resolved to their values before parsing.
- */
+// Identifiers may be replaced in advance, or resolved on demand when
+// evaluating a conditional/default expression in a template environment.
 unique_ptr<ASTNode> parseConfigValueExpression(const vector<Token> &tokens, uint32_t &errpos, string &err);
 
-ConfigRealValue evaluateConfigValueExpression(const ASTNode &node, uint32_t &errpos, string &err);
+using Lookup = std::function<ConfigRealValue(const string &)>;
+ConfigRealValue evaluateConfigValueExpression(const ASTNode &node, uint32_t &errpos, string &err,
+                                             const Lookup &lookup = {});
 
 unique_ptr<vector<ConfigName>> parseReferencedIdentifier(const string &valuestr, uint32_t &errpos, string &err);
 
