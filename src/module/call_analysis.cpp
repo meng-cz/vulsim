@@ -124,6 +124,7 @@ size_t statementEnd(const string &text, size_t position) {
 } // namespace
 
 string activeConstexprCode(string text, const VulStaticConfigLib &config) {
+    if (text.find("constexpr") == string::npos) return text;
     static const std::regex pattern(R"(\bif\s+constexpr\s*\()");
     const string searchable = maskQuotedText(text);
     std::smatch match;

@@ -528,7 +528,8 @@ VulStaticProject parseVcppStaticProjectImpl(
     fake_main->instance_id = instance_count + 1;
     fake_main->tick_blocks.push_back(VulTickBlock());
 
-    shared_ptr<VulStaticModuleInstance> sim_top = std::make_shared<VulStaticModuleInstance>();
+    auto &sim_top = project.sim_top;
+    sim_top = std::make_shared<VulStaticModuleInstance>();
     sim_top->instance_path = {"sim"};
     sim_top->module_name = "SimTop";
     sim_top->filepath = main_file_path;

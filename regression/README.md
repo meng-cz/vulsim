@@ -44,6 +44,10 @@
 
 [生成路径检查](smoke_paths.py) 检查多文件头的依赖顺序、循环包含诊断和实现版本选择。它还用阵列工程检查坐标绑定、通配连接和跟踪代码，用 DMA 工程检查事务调度和请求转发，并对含预制件的发布版 RTL 运行 Verilator lint。
 
+[实例生命周期检查](instance_lifetime.py) 调用同名 CMake 目标，在一个进程内反复解析带测试台的设计、纯 RTL 顶层和缺失子模块的工程，检查每轮结束后实例树的弱引用均已过期。
+
+[仿真增量构建检查](generator_sim_build.py) 记录编译器调用次数，覆盖重复运行、传递头文件、组件源码、编译选项和编译器变更，以及不同模式的缓存隔离。编译失败时不得运行旧程序。
+
 [预制件专项](generator_components.py) 在三条路径运行 [AsyncRelay](../example/component_async/Main.utb)，检查独立时钟域的双向传输、背压、暂停、复位及错误接口。full 另验证省略类型和宽度的接口，并检查两种发布版 RTL。该专项的 lite 路径检查参数匹配、同名私有模块与 ROM 隔离、文件去重和 RTL 编译顺序，并运行多实现 VUL 仿真。full 路径还会对多实现数组运行原生 RTL 与 CIRCT 的 Verilator 仿真。旧版清单的入口优先级由 full 的 `test_manifest_precedence` 验证。该用例改名后通过 `simulation.source` 和 `rtl.source` 分别指定入口，运行目录包的 VUL 仿真和归档包的原生 RTL 仿真。
 
 [RTL 发布检查](generator_release.py) 检查发布目录的文件类型，使用普通模式生成的外部驱动仿真发布版 RTL。`lite` 验证 8 位 ROM 的稀疏地址、重复写入和位宽截断。`full` 增加 72 位卷积核 ROM，并在原生和 CIRCT 后端上运行这两组用例。

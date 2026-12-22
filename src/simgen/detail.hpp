@@ -92,7 +92,7 @@ struct ModuleGenContext {
         : mod(*group.instances.front()), definition(group), trace_table(table),
           mod_class_name(mod.simConcreteClassName()), children(mod) {
         for (const auto &node : group.instances)
-            parent_types.insert(node->parent->simConcreteClassName());
+            parent_types.insert(node->requireParent()->simConcreteClassName());
     }
 };
 

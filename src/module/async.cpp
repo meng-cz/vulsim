@@ -119,20 +119,20 @@ void staticalizeAsync(InstantiationContext &ctx) {
 // local queues. Fill only missing facts. Final graph validation below still
 // checks direction, duplicate routes, and conflicts with explicit declarations.
 void bindChildAsyncFacts(VulStaticModuleInstance &child) {
-    if (!child.parent || child.instance_path.empty()) return;
-    const auto &parent = *child.parent;
-    for (const auto &route : parent.async_routes) {
+    auto parent = child.parent.lock();
+    if (!parent || child.instance_path.empty()) return;
+    for (const auto &route : parent->async_routes) {
         if (route.child != child.instance_path.back()) continue;
         auto found = child.async_ports.find(route.port);
         if (found == child.async_ports.end() || !found->second.queue.empty())
             throw VulException("E_BIND: Unknown child ASYNC port: " + route.child + "." + route.port);
         auto &port = found->second;
         if (route.queue) {
-            const auto &queue = parent.async_queues.at(route.target);
+            const auto &queue = parent->async_queues.at(route.target);
             if (port.type.type.empty()) port.type = queue.type;
             if (!port.width) port.width = route.enq ? queue.enq_width : queue.deq_width;
         } else {
-            const auto &source = parent.async_ports.at(route.target);
+            const auto &source = parent->async_ports.at(route.target);
             if (port.type.type.empty()) port.type = source.type;
             if (!port.width) port.width = source.width;
         }
@@ -144,7 +144,7 @@ void bindChildAsyncFacts(VulStaticModuleInstance &child) {
 void bindAsyncQueues(VulStaticModuleInstance &m, bool standalone) {
     VulErrorContextGuard guard("binding ASYNCQUEUE in " + m.concatInstancePath("::", true));
     for (const auto &[name, port] : m.async_ports)
-        if (!port.width || port.type.type.empty() || (!standalone && !m.parent && port.queue.empty()))
+        if (!port.width || port.type.type.empty() || (!standalone && m.parent.expired() && port.queue.empty()))
             throw VulException("E_BIND: Unbound ASYNC port: " + name);
     if (m.async_routes.empty() && std::none_of(m.children.begin(), m.children.end(),
             [](const auto &child) { return !child->async_ports.empty(); })) {

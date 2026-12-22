@@ -199,7 +199,7 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
     const bool mixed = ctx.parent_types.size() > 1;
     if (mixed) decl.push_back("#include <variant>\n");
     const auto latency = mod.maxRequestPipelineLatency();
-    const bool scheduled = latency > 0;
+    const bool scheduled = latency > 1;
     const bool local_clock = scheduled && mod.clockBoundary();
     if (local_clock) {
         decl_private_field.push_back("vulpipeline::Scheduler __vul_tasks{" +
@@ -227,8 +227,8 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
     }
     if (mixed) parent_type = "std::variant<" + parent_type + ">";
     decl.push_back("class " + mod_class_name + " {\n");
-    const auto *harness = &mod;
-    while (harness->parent) harness = harness->parent.get();
+    auto harness = mod.requireParent();
+    while (auto p = harness->parent.lock()) harness = std::move(p);
     decl.push_back("friend class " + harness->simClassName() + ";\n");
     decl.push_back("private:\n");
     decl.push_back(CodeTab + parent_type + " __parent;\n");

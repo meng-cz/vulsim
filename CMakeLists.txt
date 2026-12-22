@@ -5,8 +5,11 @@ project(VulConsole)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if (NOT DEFINED CMAKE_BUILD_TYPE)
-        set(CMAKE_BUILD_TYPE "Debug")
+# Optimize the default single-config host tools without disabling assertions.
+# Explicit configurations and compiler optimization flags take precedence.
+if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE
+        AND NOT CMAKE_CXX_FLAGS MATCHES "(^|[ \t])-O")
+    add_compile_options("$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-O2>")
 endif()
 
 include_directories( ./src )
@@ -163,6 +166,11 @@ foreach(tool ${TOOL_SOURCES})
         target_link_libraries(${tool_name} ${LIBCLANG_LIBRARY})
     endif()
 endforeach()
+
+# Exercise multiple parses in one process. This test is not part of the install tree.
+add_executable(instance_lifetime regression/instance_lifetime.cpp)
+target_include_directories(instance_lifetime PRIVATE third_party)
+target_link_libraries(instance_lifetime PRIVATE vulcore ${LIBCLANG_LIBRARY})
 
 # Keep the profile beside the tools even for a single-target build.
 add_custom_target(copy_config

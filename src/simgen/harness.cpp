@@ -58,7 +58,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     string child_instptr_name = "__instptr_top";
     string child_class_name = top_module.simClassName();
     const int max_latency = top_module.maxRequestPipelineLatency();
-    const bool scheduled = max_latency > 0;
+    const bool scheduled = max_latency > 1;
 
     member_field.push_back("std::unique_ptr<" + child_class_name + "> " + child_instptr_name + ";\n");
     init_field.push_back(CodeTab + child_instptr_name + " = std::make_unique<" + child_class_name + ">(this);\n");
@@ -173,7 +173,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     }
     out_lines.push_back("\n");
 
-    string class_name = top_module.parent->simClassName();
+    string class_name = top_module.requireParent()->simClassName();
     out_lines.push_back("class " + class_name + " {\n");
 
     out_lines.push_back("protected:\n");
@@ -256,7 +256,8 @@ vector<string> genStaticTestMainHpp(shared_ptr<VulStaticModuleInstance> top_modu
 
     vector<string> out_lines = genHeaderPrelude();
 
-    out_lines.push_back("#include \"" + top_module->parent->simDeclPath() + "\"\n");
+    auto harness = top_module->requireParent();
+    out_lines.push_back("#include \"" + harness->simDeclPath() + "\"\n");
     out_lines.push_back("\n");
 
     // include all instances' impl headers
@@ -276,7 +277,7 @@ vector<string> genStaticTestMainHpp(shared_ptr<VulStaticModuleInstance> top_modu
     out_lines.push_back("\n");
 
     // alias top-sim module's class name to VulTestMain
-    string top_class_name = top_module->parent->simClassName();
+    string top_class_name = harness->simClassName();
     out_lines.push_back("using VulTestMain = " + top_class_name + ";\n");
     out_lines.push_back("\n");
 

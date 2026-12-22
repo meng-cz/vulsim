@@ -43,5 +43,8 @@ struct VulStaticProject {
     string component_lock; // Reproducible resolution and resource list for publication.
 
     VulStaticTestHarnessModule  test_harness;
+    // Only a project with a test harness has a synthetic root. It owns both
+    // TestMain and the DUT, whose parent links are weak.
+    shared_ptr<VulStaticModuleInstance> sim_top;
     shared_ptr<VulStaticModuleInstance> top_module_instance;
 };

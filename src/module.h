@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 
@@ -698,29 +699,36 @@ struct VulStaticModuleInstance {
         return it == declaration_locs.end() ? VulDebugLoc{} : it->second;
     }
 
-    inline vector<string> normalizedInstancePath() const {
-        vector<const VulStaticModuleInstance *> chain;
-        const VulStaticModuleInstance *cur = this;
-        while (cur != nullptr) {
-            chain.push_back(cur);
-            cur = cur->parent.get();
-        }
-        std::reverse(chain.begin(), chain.end());
+    // Ownership runs from the project root to its children, including while
+    // elaboration is incomplete. A retained instance must not keep its tree alive.
+    std::weak_ptr<VulStaticModuleInstance> parent;
+    vector<shared_ptr<VulStaticModuleInstance>> children;
 
-        vector<string> out;
-        out.reserve(chain.size());
-        for (const auto *node : chain) {
-            if (!node->instance_decl_name.empty() && !node->instance_array_indices.empty()) {
-                out.push_back(node->instance_decl_name);
-            } else if (!node->instance_path.empty()) {
-                out.push_back(node->instance_path.back());
-            }
-        }
-        return out;
+    shared_ptr<VulStaticModuleInstance> requireParent() const {
+        auto p = parent.lock();
+        if (!p) throw VulException("Missing parent for module " + module_name);
+        return p;
     }
 
-    shared_ptr<VulStaticModuleInstance> parent;
-    vector<shared_ptr<VulStaticModuleInstance>> children;
+    template<class F>
+    void visitToRoot(F visit) const {
+        visit(*this);
+        for (auto p = parent.lock(); p; p = p->parent.lock()) visit(*p);
+    }
+
+    inline vector<string> normalizedInstancePath() const {
+        vector<string> out;
+        out.reserve(instance_path.size());
+        visitToRoot([&](const auto &node) {
+            if (!node.instance_decl_name.empty() && !node.instance_array_indices.empty()) {
+                out.push_back(node.instance_decl_name);
+            } else if (!node.instance_path.empty()) {
+                out.push_back(node.instance_path.back());
+            }
+        });
+        std::reverse(out.begin(), out.end());
+        return out;
+    }
 
     VulInstanceID instance_id{}; // global unique instance id, assigned during module tree construction
 
@@ -765,12 +773,12 @@ struct VulStaticModuleInstance {
     }
     inline string concatInstancePath(const string &sep, bool include_topsim = false) const {
         auto path = instance_path;
-        for (const auto *node = this; node != nullptr; node = node->parent.get()) {
-            if (node->instance_path.empty()) continue;
-            string segment = node->instance_decl_name.empty() ? node->instance_path.back() : node->instance_decl_name;
-            for (auto index : node->instance_array_indices) segment += "[" + std::to_string(index) + "]";
-            path.at(node->instance_path.size() - 1) = segment;
-        }
+        visitToRoot([&](const auto &node) {
+            if (node.instance_path.empty()) return;
+            string segment = node.instance_decl_name.empty() ? node.instance_path.back() : node.instance_decl_name;
+            for (auto index : node.instance_array_indices) segment += "[" + std::to_string(index) + "]";
+            path.at(node.instance_path.size() - 1) = segment;
+        });
         string out;
         size_t begin = !include_topsim && !path.empty() && path.front() == "sim" ? 1 : 0;
         for (size_t i = begin; i < path.size(); ++i) out += (out.empty() ? "" : sep) + path[i];
@@ -782,7 +790,9 @@ struct VulStaticModuleInstance {
     size_t preorder_index = 0;
 
     bool inArray() const {
-        return !instance_array_indices.empty() || (parent && parent->inArray());
+        if (!instance_array_indices.empty()) return true;
+        auto p = parent.lock();
+        return p && p->inArray();
     }
     string definitionSuffix() const {
         return definition_variant ? "__v" + std::to_string(definition_variant) : "";

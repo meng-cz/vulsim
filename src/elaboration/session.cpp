@@ -281,14 +281,15 @@ const BuildSession::Specialization &BuildSession::specialize(
 }
 
 void BuildSession::expand(Instance &m, const VulArguments &args) {
-    auto src = resolve(m.module_name,m.parent ? m.parent->component : nullptr);
+    auto parent = m.parent.lock();
+    auto src = resolve(m.module_name,parent ? parent->component : nullptr);
     bool selected = src.package && src.name == imports.test_component;
     if (!selector.path.empty()) {
         auto path = m.concatInstancePath(".");
         selected = selected && selector.path == path;
         if (!imports.bindings.empty() && selector.ancestor(path)) src.override_path = std::move(path);
     }
-    for (auto parent = m.parent; parent; parent = parent->parent)
+    for (; parent; parent = parent->parent.lock())
         if (parent->definition->origin == src.identity())
             throw VulException("E_CYCLE: recursive instantiation of " + src.name + " at " + m.concatInstancePath("::",true));
     // Reuse staticized arrays without sharing physical children or mutable
@@ -383,7 +384,8 @@ uint32_t BuildSession::elaborate(const shared_ptr<Instance> &top_instance, const
     while (!todo_queue.empty()) {
         auto [instance_ptr, arguments] = std::move(todo_queue.front());
         todo_queue.pop_front();
-        auto loc = instance_ptr->parent ? instance_ptr->parent->declaration(instance_ptr->instance_decl_name) : VulDebugLoc{};
+        auto parent = instance_ptr->parent.lock();
+        auto loc = parent ? parent->declaration(instance_ptr->instance_decl_name) : VulDebugLoc{};
         VulErrorContextGuard _err{"parsing instance " + instance_ptr->concatInstancePath("::", true) +
             " of module " + instance_ptr->module_name + (loc.valid() ? " at " + loc.file + ":" + std::to_string(loc.line) : "")};
         expand(*instance_ptr,arguments);

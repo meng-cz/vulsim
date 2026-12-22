@@ -176,7 +176,7 @@ vector<ModuleDefinition> groupModuleDefinitions(const shared_ptr<VulStaticModule
             do {
                 node->definition_variant = variants.next_suffix++;
             } while (node->definition_variant &&
-                     node->parent->instances.contains(node->instance_decl_name + node->definitionSuffix()));
+                     node->requireParent()->instances.contains(node->instance_decl_name + node->definitionSuffix()));
             definitions.emplace_back();
         } else {
             node->definition_variant = definitions[entry->second].instances.front()->definition_variant;

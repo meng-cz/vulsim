@@ -71,6 +71,71 @@ inline static void writeLinesToFile(const std::vector<std::string> &lines, const
     file.close();
 }
 
+// Keep compiler flags, component sources and dependency handling identical for
+// direct builds and run.sh. Each mode owns its objects and link record.
+static void writeBuildScript(const std::filesystem::path &out, const string &mode,
+                             const string &target, const string &flags, const string &sources) {
+    const auto path = out / (mode + ".sh");
+    std::ofstream script(path);
+    script << R"SH(#!/bin/bash
+# A sourced script may run in an if/|| context that disables errexit.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then
+    if bash "${BASH_SOURCE[0]}"; then return 0; else return $?; fi
+fi
+set -euo pipefail
+)SH"
+           << "cache=.vulsim-build/" << mode << "\n"
+           << "target=" << shellSingleQuote("./" + target) << "\n"
+           << "flags=(-std=c++20 " << flags << " -I.)\n"
+           << "sources=(" << sources << ")\n"
+           << R"SH(cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+compiler=$(type -P g++) || { echo "g++ not found" >&2; exit 127; }
+if ! command -v flock >/dev/null || [[ $(make --version 2>/dev/null) != "GNU Make "* ]]; then
+    exec "$compiler" "${flags[@]}" "${sources[@]}" -o "$target"
+fi
+mkdir -p "$cache"
+exec 9<"$cache"
+flock 9
+
+# Invalidate all objects if the command, source ordering or compiler changes.
+stamp() { stat -Lc '%d %i %s %y %z' -- "$@"; }
+signature=$(stamp "$compiler" && printf '%q ' "$compiler" "${flags[@]}" "${sources[@]}" \
+    "${CPATH-}" "${CPLUS_INCLUDE_PATH-}" "${LIBRARY_PATH-}" "${COMPILER_PATH-}")
+if [[ ${VULSIM_REBUILD:-0} == 1 || ! -s $cache/command ||
+      "$signature" != "$(<"$cache/command")" ]]; then
+    printf '%s\n' "$signature" > "$cache/command"
+fi
+
+# Let make read the compiler's escaped paths, including transitive headers.
+# The dummy recipe gives make -q an action to report for stale objects.
+objects=()
+for i in "${!sources[@]}"; do
+    obj="$cache/$i.o"
+    dep="$cache/$i.d"
+    objects+=("$obj")
+    if [[ ! -s $dep || $cache/command -nt $obj ]] ||
+       ! make -srRq -f "$dep" --eval="$obj: ; @:" "$obj"; then
+        echo "Compiling ${sources[i]}"
+        "$compiler" "${flags[@]}" -MD -MP -MF "$dep.tmp" -MT "$obj" \
+            -c "${sources[i]}" -o "$obj.tmp"
+        mv "$dep.tmp" "$dep"
+        mv "$obj.tmp" "$obj"
+    fi
+done
+
+# Re-link even if a different program replaced the executable more recently.
+if [[ ! -x $target || ! -s $cache/link ||
+      $(stamp "${objects[@]}" "$target") != "$(<"$cache/link")" ]]; then
+    echo "Linking $target"
+    "$compiler" "${flags[@]}" "${objects[@]}" -o "$cache/program"
+    mv -f "$cache/program" "$target"
+    stamp "${objects[@]}" "$target" > "$cache/link"
+fi
+)SH";
+    script.close();
+    if (!script) throw VulException("Failed to write " + path.string());
+}
+
 struct SimGenArgs {
     std::string top_file;
     std::string main_file;
@@ -242,7 +307,7 @@ int simgenStatic(const SimGenArgs &args) {
             break_specs,
             args.break_cycles
         );
-        const auto harness_path = project.top_module_instance->parent->simDeclPath();
+        const auto harness_path = project.sim_top->simDeclPath();
         writeLinesToFile(testharness_code.codes, (out_path / harness_path).string());
         vulDebugWriteMapToFile(testharness_code.debug_lines, (out_path / (harness_path + ".dbgmap")).string());
     }
@@ -274,21 +339,15 @@ int simgenStatic(const SimGenArgs &args) {
             source_args += " " + shellSingleQuote((package->outputPath() / file).generic_string());
     }
 
-    // generate build script
     const string projname = main_path.stem().string();
     // Release tests use the optimized model but keep TestMain assertions live.
-    string build_cmd = "g++ -std=c++20 " + string(args.imports.target.release ? "-O3 " : "-g -O2 ") +
-                       source_args + " -I. -o " + shellSingleQuote(projname);
-    std::ofstream build_script((out_path / "build.sh").string());
-    if (!build_script.is_open()) {
-        throw VulException("Failed to create build script.");
-    }
-    build_script << "#!/bin/bash\nset -e\necho " << shellSingleQuote("Building " + projname) << "\n";
-    build_script << "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n";
-    build_script << "pushd \"$SCRIPT_DIR\"\n";
-    build_script << build_cmd << "\n";
-    build_script << "popd\n";
-    build_script.close();
+    writeBuildScript(out_path, "build", projname, args.imports.target.release ? "-O3" : "-g -O2", source_args);
+    writeBuildScript(out_path, "release", projname + "_O3", "-O3", source_args);
+    writeBuildScript(out_path, "debug", projname + "_debug",
+        "-g -O1 -fsanitize=address,undefined,leak -fno-omit-frame-pointer "
+        "-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion "
+        "-Wshadow -Wnull-dereference -Wdouble-promotion -Wformat=2 "
+        "-Wundef -Wuninitialized -Werror", source_args);
 
     std::ofstream run_script((out_path / "run.sh").string());
     if (!run_script.is_open()) {
@@ -299,8 +358,7 @@ int simgenStatic(const SimGenArgs &args) {
                   "set -euo pipefail\n"
                   "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n"
                   "cd \"$SCRIPT_DIR\" || return $?\n"
-               << "echo " << shellSingleQuote("Building " + projname) << "\n"
-               << build_cmd << " || return $?\n"
+                  "bash ./build.sh || return $?\n"
                << "exec " << shellSingleQuote("./" + projname) << " \"$@\"\n"
                   ")\n"
                   "__vulsimgen_run_dispatch() {\n"
@@ -325,37 +383,6 @@ int simgenStatic(const SimGenArgs &args) {
             std::filesystem::perms::group_exec | std::filesystem::perms::others_read |
             std::filesystem::perms::others_exec,
         std::filesystem::perm_options::replace);
-
-    string build_cmd_o3 = "g++ -std=c++20 -O3 " + source_args + " -I. -o " + shellSingleQuote(projname + "_O3");
-    std::ofstream build_script_o3((out_path / "release.sh").string());
-    if (!build_script_o3.is_open()) {
-        throw VulException("Failed to create O3 build script.");
-    }
-    build_script_o3 << "#!/bin/bash\nset -e\necho " << shellSingleQuote("Building " + projname + " with O3 optimization") << "\n";
-    build_script_o3 << "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n";
-    build_script_o3 << "pushd \"$SCRIPT_DIR\"\n";
-    build_script_o3 << build_cmd_o3 << "\n";
-    build_script_o3 << "popd\n";
-    build_script_o3.close();
-
-    string debug_cmd =
-        "g++ -std=c++20 -g -O1 "
-        "-fsanitize=address,undefined,leak "
-        "-fno-omit-frame-pointer "
-        "-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion "
-        "-Wshadow -Wnull-dereference -Wdouble-promotion -Wformat=2 "
-        "-Wundef -Wuninitialized -Werror "
-        + source_args + " -I. -o " + shellSingleQuote(projname + "_debug");
-    std::ofstream debug_script((out_path / "debug.sh").string());
-    if (!debug_script.is_open()) {
-        throw VulException("Failed to create debug build script.");
-    }
-    debug_script << "#!/bin/bash\nset -e\necho " << shellSingleQuote("Building " + projname + " for debug with sanitizers") << "\n";
-    debug_script << "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n";
-    debug_script << "pushd \"$SCRIPT_DIR\"\n";
-    debug_script << debug_cmd << "\n";
-    debug_script << "popd\n";
-    debug_script.close();
 
     return 0;
 }

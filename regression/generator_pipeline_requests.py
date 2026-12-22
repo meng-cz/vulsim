@@ -161,18 +161,32 @@ PIPELINE(p, REQUEST(a, stage=2), REQUEST(b, stage=1)) {
         generate(RTL, *flags)
         if not LITE:
             run(out / 'run.sh', error='PIPELINE stage order violation in p')
+
+    # In one module the inferred single-stage heartbeat must run directly
+    # while the other pipeline still suspends until its final request.
+    case = ROOT / 'regression/pipeline_requests'
+    generate(SIM)
+    worker = (out / 'sim/top/worker.decl.hpp').read_text()
+    assert worker.count('vulpipeline::Task compute(') == 1
+    assert 'void compute()' in worker
+
+    # Exercise early return, handshake rejection, invalid inputs and reset
+    # with immediate writeback and no scheduler anywhere in the clock domain.
+    case = work / 'bubbles'
+    shutil.copytree(ROOT / 'regression/pipeline_bubbles', case)
+    variants = [(1, 1, 1, 1, 1)]
     if not LITE:
-        # The default project distributes calls over four different stages.
-        # Stress an entirely combinational chain and a delayed writeback too.
-        case = work / 'bubbles'
-        shutil.copytree(ROOT / 'regression/pipeline_bubbles', case)
-        for stages in [(1, 1, 1, 1, 1), (2, 7, 7, 9, 12)]:
-            (case / 'header.uh').write_text(
-                '#pragma once\nCONFIG(DECODE_STAGE, %d);\nCONFIG(ROUTE_STAGE, %d);\n'
-                'CONFIG(CHECK_STAGE, %d);\nCONFIG(PUBLISH_STAGE, %d);\nCONFIG(DEPTH, %d);\n' % stages)
-            for tool, flags in BACKENDS:
-                generate(tool, *flags)
-                log = run(out / 'run.sh')
-                assert f'PIPELINE BUBBLES PASS depth={stages[-1]} ' in log, log
-            print(f'PASS PIPELINE BUBBLES stages={stages}')
+        variants.append((2, 7, 7, 9, 12))
+    for stages in variants:
+        (case / 'header.uh').write_text(
+            '#pragma once\nCONFIG(DECODE_STAGE, %d);\nCONFIG(ROUTE_STAGE, %d);\n'
+            'CONFIG(CHECK_STAGE, %d);\nCONFIG(PUBLISH_STAGE, %d);\nCONFIG(DEPTH, %d);\n' % stages)
+        for tool, flags in ([(SIM, [])] if LITE else BACKENDS):
+            generate(tool, *flags)
+            if tool == SIM and stages[-1] == 1:
+                assert 'vulpipeline::' not in (out / 'sim/top.decl.hpp').read_text()
+                assert 'vulpipeline::' not in (out / 'sim.decl.hpp').read_text()
+            log = run(out / 'run.sh')
+            assert f'PIPELINE BUBBLES PASS depth={stages[-1]} ' in log, log
+        print(f'PASS PIPELINE BUBBLES stages={stages}')
     print('PASS PIPELINE REQUEST generators and stage diagnostics')

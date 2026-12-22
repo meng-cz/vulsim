@@ -28,10 +28,11 @@ static void validateCppModel(const Instance &m, const VulStaticProject &project,
     };
     write("header.hpp",simgen::genStaticProjectHeaderCode(project.global_configlib,
           project.global_bundlelib,project.global_helper_codes));
+    auto parent = std::make_shared<Instance>();
+    parent->module_name = "VulModelCheck";
+    parent->instance_path = {"sim"};
     auto check = std::make_shared<Instance>(m);
-    check->parent = std::make_shared<Instance>();
-    check->parent->module_name = "VulModelCheck";
-    check->parent->instance_path = {"sim"};
+    check->parent = parent;
     check->instance_path = {"sim","dut"};
     check->instance_decl_name = "dut";
     check->instance_array_indices.clear();
@@ -39,7 +40,7 @@ static void validateCppModel(const Instance &m, const VulStaticProject &project,
     write(check->simDeclPath(),code.decl);
     write(check->simImplPath(),code.impl);
     vector<string> probe = {"#include \"" + check->simDeclPath() + "\"\n",
-                            "class " + check->parent->simConcreteClassName() + " {\npublic:\n"};
+                            "class " + parent->simConcreteClassName() + " {\npublic:\n"};
     for (const auto &[name,port] : check->requests)
         probe.push_back(port.returnType() + " " + simgen::detail::wrapperName(*check,name) +
                         "(" + port.signatureArgOnly() + ");\n");

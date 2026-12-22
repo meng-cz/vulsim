@@ -349,12 +349,12 @@ void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
 
             while (former_depth > latter_depth) {
                 former_last_id = former_ancestor->instance_id;
-                former_ancestor = former_ancestor->parent;
+                former_ancestor = former_ancestor->requireParent();
                 --former_depth;
             }
             while (latter_depth > former_depth) {
                 latter_last_id = latter_ancestor->instance_id;
-                latter_ancestor = latter_ancestor->parent;
+                latter_ancestor = latter_ancestor->requireParent();
                 --latter_depth;
             }
             while (former_ancestor.get() != latter_ancestor.get()) {
@@ -363,23 +363,16 @@ void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
                 }
                 former_last_id = former_ancestor->instance_id;
                 latter_last_id = latter_ancestor->instance_id;
-                former_ancestor = former_ancestor->parent;
-                latter_ancestor = latter_ancestor->parent;
+                former_ancestor = former_ancestor->parent.lock();
+                latter_ancestor = latter_ancestor->parent.lock();
             }
             if (former_ancestor == nullptr) {
                 throw VulException("Cannot find common ancestor for instance IDs " + std::to_string(former_inst_id) + " and " + std::to_string(latter_inst_id));
             }
 
             shared_ptr<VulStaticModuleInstance> common_ancestor = former_ancestor;
-            // An endpoint equal to the LCA denotes that ancestor's local tick.
-            // Otherwise it denotes the direct child subtree containing the endpoint.
-            auto update_node = [&](shared_ptr<VulStaticModuleInstance> endpoint) {
-                if (endpoint == common_ancestor) return endpoint->instance_id;
-                while (endpoint->parent != common_ancestor) endpoint = endpoint->parent;
-                return endpoint->instance_id;
-            };
-            former_last_id = update_node(former_inst_ptr);
-            latter_last_id = update_node(latter_inst_ptr);
+            // The last ID before each climb is the LCA's direct child. An
+            // endpoint already at the LCA retains its own ID for its local tick.
             if (former_last_id != latter_last_id) {
                 child_instance_order_graph[common_ancestor->instance_id][former_last_id].insert(latter_last_id);
             }
@@ -467,7 +460,11 @@ void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
                 auto caller = logic_block_id_to_instance_id.find(id);
                 if (!node.logic->with_priority || caller == logic_block_id_to_instance_id.end()) continue;
                 auto projected = instance_id_map.at(caller->second);
-                while (projected && projected != cur_inst && projected->parent != cur_inst) projected = projected->parent;
+                while (projected && projected != cur_inst) {
+                    auto parent = projected->parent.lock();
+                    if (parent == cur_inst) break;
+                    projected = std::move(parent);
+                }
                 if (!projected || !blocked.contains(projected->instance_id)) continue;
                 calls.push_back(debug_lb_name_by_id(uint64_t(caller->second) << 32) + " -> " + debug_lb_name_by_id(id)
                     + " (priority=" + std::to_string(node.logic->priority) + ")");

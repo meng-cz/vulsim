@@ -6,6 +6,10 @@
 
 子项目各自维护文件级索引，可直接查阅 [rtlzz](rtlzz/index.ai.md)、[fase-rv64](fase-rv64/index.ai.md) 和 [rvcorevul](rvcorevul/index.ai.md)。
 
+## CMakeLists.txt
+
+- [主项目构建](CMakeLists.txt) 用 `vulcore` 对象库共享前端与后端实现，`vulrtlgen` 另行链接 RTLzz。单配置构建未指定构建类型和 C++ 优化级别时，GCC / Clang 默认使用 `-O2` 并保留断言。仿真程序的编译选项由 `tools/vulsimgen.cpp` 生成。
+
 ## src/apiinline/apiinline.cpp
 
 **文件功能**：串联各类 API inline pass，将模块逻辑代码中的 VUL API 调用替换为端口读写代码。
@@ -309,6 +313,7 @@
 - `VulTempModule`：表示宏解析后的临时模块。
 - `concreteInstanceName(...)`：由声明名、维数和坐标构造内部实例名，区分 `arr[0][0]` 与 `arr__0[0]`。
 - `VulStaticModuleInstance` 保存声明路径、参数变体编号、物理实例的先序编号、具体连接和由子请求驱动的端口集合，派生共享类名与 RTL 输出路径。`component` 指向选中的预制件实现，仅显式私有子模块共享所属实现的资源作用域，`definition` 指向本模块的具体定义。
+- `children` 持有子实例，`parent` 为弱引用。允许根节点的路径用 `parent.lock()`，必须存在父节点时用 `requireParent()`。`visitToRoot` 供路径归一化和诊断逐层读取实例。
 - `VulStaticReqServ`：表示静态 request/service 定义。
 - `VulStaticRegister`：表示静态寄存器定义。
 - `VulTempPipeline` / `VulStaticPipeline`：保存流水线名称、延迟、端点、请求名到级数的映射、函数体和源码位置。两个阶段分别保存 `decomp` 的常量表达式和布尔值。
@@ -337,7 +342,7 @@
 | `async.cpp` | `staticalizeAsync` 检查分频接口、队列配置、别名独占和只读上下文。`bindAsyncQueues` 按层级传递类型和宽度，检查方向及端口单一绑定。`planClocks` 按上游源、倍率和相位自顶向下分配时钟，自底向上解析终端时钟和必要的 RTL 布线。`testConstants` 生成两类测试台一致的源掩码。 |
 | `children.cpp` | `staticalizeChildren`；子实例时钟源、分频倍率、相位范围、维度与统一 PARAM 赋值，`PARAM(name)=COORD(dim)` 降低为坐标绑定。 |
 | `connections.cpp` | `concreteChildExpr` 求值具体子实例坐标。`staticalizeConnections` 解析连接索引并检查源侧循环变量绑定，保留目的侧完整表达式供展开时求值，处理通配边界连接与子接口引出；QUERY 支持多通配，记录返回值外层形状与逐实例槽位。 |
-| `call_analysis.cpp` | `joinCode`、`transactionCallIndices`、`activeConstexprCode` 供调度阶段提取静态有效调用并保留诊断偏移。 |
+| `call_analysis.cpp` | `joinCode`、`transactionCallIndices`、`activeConstexprCode` 供调度阶段提取静态有效调用并保留诊断偏移。`activeConstexprCode` 在源码不含 `constexpr` 时直接返回原文，跳过引号屏蔽与正则匹配。 |
 | `scheduling.cpp` | `setupUpdateSequence` 在时钟边界切分子树。`setupLocalSequence` 只为本域建立调用图和更新顺序，按实例、端口名、下标和方向索引连接，按声明顺序保留广播目标，建立事务调用图，诊断调用环、重复调用、多更新源及更新约束环，将 priority 投影到公共祖先。按 Tick 调用顺序排列测试台回调。单独遍历流水线请求及其间接调用的服务，检查调用环与端口冲突，按同级调用顺序排列测试台回调，不产生模块更新顺序约束。 |
 | `detail.hpp` | `vulmodule::detail::InstantiationContext` 与内部阶段声明，含异步端口静态化和具体子实例解析。共享目标实例、临时模块、配置／类型库和逻辑块编号。 |
 
@@ -405,6 +410,7 @@
 
 **主要类型**
 - `VulStaticProject` 保存顶层模块、全局配置、全局 bundle、全局 helper、测试模块和 ZIP 临时目录。`components` 索引全部导入包，`used_components` 按包或生成产物目录保存当前后端合并后的文件清单，`component_lock` 保存解析结果。
+- 解析完成后，`top_module_instance` 指向设计顶层。有测试台时，`src/vulcpp/project_parser.cpp` 额外通过 `sim_top` 持有包含 TestMain 和设计顶层的合成根节点。[生命周期回归](regression/instance_lifetime.py) 调用 [instance_lifetime](regression/instance_lifetime.cpp)，在同一进程检查带测试台、纯 RTL 和展开中途失败三种情形的实例释放。
 
 ## src/resource_utils.hpp
 
@@ -462,6 +468,7 @@
 ## tools/vulsimgen.cpp
 
 - `runVulSimGen` 解析仿真、追踪和断点选项。`simgenStatic` 合并命令行与文件规则，按实例生成追踪表，校验断点目标，生成仿真模块和测试台并复制运行库。
+- `writeBuildScript` 生成 `build.sh`、`release.sh`、`debug.sh`。三种模式分别在 `.vulsim-build/` 保存编译参数、目标文件、头文件依赖与链接记录。缺少 GNU make 或 `flock` 时回退到全量编译。`run.sh` 调用 `build.sh` 后向可执行程序转发参数。`VULSIM_REBUILD=1` 强制重编当前模式。[增量构建回归](regression/generator_sim_build.py) 检查重复运行、依赖变化和编译失败。
 
 ## tools/vulrtlgen.cpp 和 tools/vul-signal-tracer.cpp
 
@@ -508,16 +515,16 @@
 | `clocks.cpp` | `emitClockSchedule` 按时钟分组直接调用顶层及独立调度的子实例。计算和提交共用边沿快照，按两侧有效沿的并集统一提交队列，最后推进相位。 |
 | `array.cpp` | `ChildLayout` 按具体类分组，记录每个物理实例在组内的下标。`emitChildStorage` 生成连续对象数组、初始化、复位和提交循环。`emitSchedule` 按已分析的顺序合并连续调度。本地顺序仅包含继承时钟的子实例。所有子实例保留初始化和复位。`indexExpression` 选择常量、等差下标或静态表。 |
 | `headers.cpp` | `genStaticConfigHeaderCode`、`genStaticBundle`、`genStaticBundleHeaderCode`、`genStaticGlobalHelperHeaderCode`、`genStaticProjectHeaderCode`。 |
-| `module.cpp` | `genStaticModuleCodeHpp` 为每组参数生成一个类，组装声明、实现与局部 Tick 调度。授权测试台直接访问嵌套实例，含请求流水线的时钟边界使用本域调度器。普通流水线用长度为 `latency−1` 的环形缓冲保存各输出和 valid，执行时读最老槽位，提交时覆盖该槽位并推进共享游标。无效输入只更新 valid，复位时计算初值并填满所有槽位。 |
-| `pipeline.cpp` | `emitRequestPipeline` 生成保存输入副本和局部变量的协程。`checkpoints` 生成请求包装函数，按值保存 ARG，按引用保存 RESP，实参求值后等待调用级。只将流水线外层的 return 转到末级写回。每个协程作用域在首次挂起时取得调度索引，直接访问时间轮中对应的任务列表。 |
+| `module.cpp` | `genStaticModuleCodeHpp` 为每组参数生成一个类，组装声明、实现与局部 Tick 调度。授权测试台直接访问嵌套实例，含多级请求流水线的时钟边界使用本域调度器，只有一级请求的域不分配调度器。普通流水线用长度为 `latency−1` 的环形缓冲保存各输出和 valid，执行时读最老槽位，提交时覆盖该槽位并推进共享游标。无效输入只更新 valid，复位时计算初值并填满所有槽位。 |
+| `pipeline.cpp` | `emitRequestPipeline` 为延迟为 1 的请求流水线生成同步函数，跳过协程帧和调度器。多级请求流水线通过协程保存输入副本和局部变量，首次挂起时取得时间轮索引。`checkpoints` 生成请求包装函数，两条路径都按值保存 ARG、按引用保存 RESP，先求实参再调用。只有流水线外层的 return 转到写回位置。 |
 | `transactions.cpp` | `emitTransactions`；Request、Service、Query 包装及边界 Service 转发，阵列内的请求携带运行时对象下标，直接调用父类包装函数。共享子类对应多种父类时用 `std::visit` 选择父类。`ServiceCallGuard` 为模块和 Main 生成按端口检查的每周期调用断言，定义 `NDEBUG` 后省去标记存储和清理。 |
 | `resources.cpp` | `emitResources` 生成状态组件实例、复位代码、周期提交和资源清单。预制件显式列出的 ROM 数据由包统一复制，生成代码引用包内相对路径。`keyTraits` 为组相联表和优先级组件生成哈希函数，为组相联表生成完整键比较。流水线端点使用独立存储和半寄存器包装，普通输出由流水线计算函数复位。 |
 | `hierarchy.cpp` | `emitHierarchy`；为父类中每种子类的每个 REQUEST 生成一个包装函数。`emitNeighborDispatch` 处理相邻偏移和边界端口，`emitRoutes` 保持广播顺序，`emitDispatch` 合并目标相同的调用。同一子服务数组的恒等映射直接转发编译期下标，其余子服务和通配 QUERY 共用数组下标映射。 |
 | `tracing.cpp` | `emitTracing`；合并共享实例的采样点，按实例编号注册路径。`PortTrace::begin/end` 在调用前采集输入，返回后采集握手结果和 RESP，包括握手被拒绝的周期。寄存器在提交后采样，复位时跨时钟域递归采样。 |
-| `harness.cpp` | `genStaticTestHarnessCodeHpp`、`genStaticTestHarnessHpp`、`genStaticTestMainHpp`；测试绑定、trace／断点集成及 main。接入全局时钟调度与队列提交。调试构建中 Main 的服务在判断握手前检查调用次数，提交和复位时清空标记。按最大请求流水线延迟配置共享协程调度器的环形队列，提交时推进时钟，复位时清空任务。 |
+| `harness.cpp` | `genStaticTestHarnessCodeHpp`、`genStaticTestHarnessHpp`、`genStaticTestMainHpp`；测试绑定、trace／断点集成及 main。接入全局时钟调度与队列提交。调试构建中 Main 的服务在判断握手前检查调用次数，提交和复位时清空标记。仅在本域最大请求流水线延迟大于 1 时配置共享协程调度器的环形队列，提交时推进时钟，复位时清空任务。 |
 | `detail.hpp` | `simgen::detail::ModuleGenContext`；引用参数组的代表实例和追踪表，声明异步端口生成阶段，保存子实例布局、父类集合、类名及各代码段／调试映射，生命周期覆盖所有阶段。 |
 
-RTL 与仿真继续共用现有 bundle 生成接口，没有新增公共生成框架。
+[请求流水线专项](regression/generator_pipeline_requests.py) 用 `pipeline_requests` 验证同一模块中的同步调用和协程共存，用 `pipeline_bubbles` 的一级配置核对提前返回、握手、空泡、写回和复位。
 
 ## src/stringop.hpp
 

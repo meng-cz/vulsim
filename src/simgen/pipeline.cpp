@@ -19,9 +19,8 @@
 
 namespace simgen::detail {
 
-// Evaluate arguments before waiting for the outer request. Capturing ARG by
-// value and RESP by reference preserves both across a suspension, even for
-// send(poll()) when poll and send belong to different stages.
+// Evaluate arguments before the outer request, even for send(poll()). Use
+// the same ARG copies and RESP references with and without a suspension.
 static apiinline::InlineCode checkpoints(ModuleGenContext &ctx, const VulStaticPipeline &pipe) {
     using namespace apiinline;
     auto &out = ctx.decl_private_field;
@@ -38,10 +37,16 @@ static apiinline::InlineCode checkpoints(ModuleGenContext &ctx, const VulStaticP
         for (const auto &ret : req.rets) captures += ", &" + ret.name;
         string target = call.name;
         if (!call.coordinates.empty()) target += "<" + call.coordinates + ">";
+        const string invoke = "[" + captures + "]() { return __vul_pipeline_owner->" +
+            target + "(" + req.signatureArgNameList() + "); }";
         out.push_back("auto " + helper + "(" + params + ") {\n");
+        if (pipe.latency == 1) {
+            out.push_back("return " + invoke + "();\n}\n");
+            replacements.push_back({call.begin, call.args_begin, helper + "("});
+            continue;
+        }
         out.push_back("return vulpipeline::Checkpoint{" + std::to_string(pipe.requests.at(call.name)) +
-            ", \"" + pipe.name + "." + call.name + "\", [" + captures + "]() { return __vul_pipeline_owner->" +
-            target + "(" + req.signatureArgNameList() + "); }};\n}\n");
+            ", \"" + pipe.name + "." + call.name + "\", " + invoke + "};\n}\n");
         replacements.push_back({call.begin, call.args_begin, "(co_await " + helper + "("});
         replacements.push_back({call.end - 1, call.end, "))"});
     }
@@ -68,27 +73,33 @@ void emitRequestPipeline(ModuleGenContext &ctx, const VulStaticPipeline &pipe) {
             writes.push_back("__vul_pipeline_owner->__vul_store_" + name + ".setnext(" + name + ");\n");
         }
     }
+    // All request stages are in [1, latency]. At latency 1 even writeback
+    // happens in this activation, with setnext still committed on the edge.
+    const bool scheduled = pipe.latency > 1;
     out.push_back("struct " + prefix + "_scope {\n" + ctx.mod_class_name + " *__vul_pipeline_owner;\n");
-    out.push_back("vulpipeline::Scheduler::Owner __vul_tasks{};\n");
+    if (scheduled) out.push_back("vulpipeline::Scheduler::Owner __vul_tasks{};\n");
     if (!ov.empty()) out.push_back("bool __vul_pipeline_completed = false;\n");
     vulDebugAppendLines(out, ctx.decl_private_field_debug, ctx.mod.helper_codes, ctx.mod.helper_codes_debug);
     auto body = checkpoints(ctx, pipe);
-    out.push_back("vulpipeline::Task compute(" + signature + ") {\n");
+    out.push_back((scheduled ? "vulpipeline::Task compute(" : "void compute(") + signature + ") {\n");
     out.insert(out.end(), locals.begin(), locals.end());
     out.push_back("{\n");
     vulDebugAppendLines(out, ctx.decl_private_field_debug, body.lines, body.debug);
     out.push_back("}\n__vul_pipeline_finish:\n");
     if (!writes.empty() || !ov.empty()) {
-        out.push_back("co_await vulpipeline::Checkpoint{" + std::to_string(pipe.latency) + ", \"writeback\", [](){}};\n");
+        if (scheduled)
+            out.push_back("co_await vulpipeline::Checkpoint{" + std::to_string(pipe.latency) + ", \"writeback\", [](){}};\n");
         out.insert(out.end(), writes.begin(), writes.end());
         if (!ov.empty()) out.push_back("__vul_pipeline_completed = true;\n");
     }
-    out.push_back("co_return;\n}\n} " + prefix + "_instance{this};\n");
+    out.push_back(scheduled ? "co_return;\n" : "return;\n");
+    out.push_back("}\n} " + prefix + "_instance{this};\n");
     out.push_back("void " + prefix + "_execute() {\nauto &scope = " + prefix + "_instance;\n");
     if (!ov.empty()) out.push_back("scope.__vul_pipeline_completed = false;\n");
-    out.push_back("auto &scheduler = __vul_pipeline_clock();\nscheduler.wake(scope.__vul_tasks);\n");
+    if (scheduled) out.push_back("auto &scheduler = __vul_pipeline_clock();\nscheduler.wake(scope.__vul_tasks);\n");
     if (!iv.empty()) out.push_back("if (__vul_store_" + iv + ".get()) ");
-    out.push_back("scheduler.resume(scope.__vul_tasks, scope.compute(" + args + "));\n");
+    const string compute = "scope.compute(" + args + ")";
+    out.push_back(scheduled ? "scheduler.resume(scope.__vul_tasks, " + compute + ");\n" : compute + ";\n");
     if (!ov.empty()) out.push_back("__vul_store_" + ov + ".setnext(scope.__vul_pipeline_completed);\n");
     out.push_back("}\n");
 }
