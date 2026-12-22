@@ -13,6 +13,8 @@
 // limitations under the License.
 
 #include "trace.hpp"
+#include "module/instance.hpp"
+#include "project.h"
 #include "instance_graph.h"
 #include "port_shape.h"
 #include "stringop.hpp"

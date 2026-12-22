@@ -13,6 +13,9 @@
 // limitations under the License.
 
 #include "project_parser.hpp"
+#include "module/instance.hpp"
+#include "component/package.hpp"
+#include "module/instantiate.hpp"
 #include "elaboration/session.hpp"
 
 #include "module_parser.hpp"

@@ -15,13 +15,12 @@
 #pragma once
 
 #include "bundlelib.h"
-#include "module.h"
 #include "apiinline/utils.hpp"
 
-namespace apiinline {
+struct VulStaticModuleInstance;
+struct VulStaticPipeline;
 
-bool parseRequestCall(const string &code, const vector<TokenInfo> &tokens, int name_idx,
-                      string &idx_expr, int &open_idx, int &close_idx);
+namespace apiinline {
 
 InlineCode inlinePipelineRequests(const VulStaticModuleInstance &module, const VulStaticBundleLib &bundlelib,
                                   const VulStaticPipeline &pipe, bool check_order, vector<string> &helpers, VulDebugLocs &debug);

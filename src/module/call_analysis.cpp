@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "detail.hpp"
+#include "call_analysis.hpp"
+#include "configexpr.hpp"
 #include "cppparse.hpp"
 #include <cctype>
 #include <regex>

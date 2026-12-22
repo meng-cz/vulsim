@@ -8,7 +8,16 @@
 
 ## CMakeLists.txt
 
-- [主项目构建](CMakeLists.txt) 用 `vulcore` 对象库共享前端与后端实现，`vulrtlgen` 另行链接 RTLzz。单配置构建未指定构建类型和 C++ 优化级别时，GCC / Clang 默认使用 `-O2` 并保留断言。仿真程序的编译选项由 `tools/vulsimgen.cpp` 生成。
+[主项目构建](CMakeLists.txt) 将工具链划分为四个静态库。单配置构建未指定构建类型和 C++ 优化级别时，GCC / Clang 默认使用 `-O2` 并保留断言。生成的仿真程序由 `tools/vulsimgen.cpp` 单独配置编译选项和头文件依赖。
+
+| 目标 | 源码范围和使用方 |
+| --- | --- |
+| `vulcore` | 前端解析、类型、预制件、实例展开、调度、验证及共用的 `apiinline/utils.cpp`、`rtl_ports.cpp`。生命周期和调度阶段测试只链接前端。 |
+| `vulgen_headers` | `simgen/common.cpp` 与 `simgen/headers.cpp` 为仿真和 Verilator 驱动生成共用的 C++ 声明，依赖 `vulcore`。 |
+| `vulsim_backend` | 其余 `simgen/` 实现及 `trace.cpp`，供 `vulsimgen` 和 `vulcomp-core` 使用。 |
+| `vulrtl_backend` | `rtlgen/`、API 内联、流水线配置及 RTLzz 桥接，供 `vulrtlgen` 使用。两个后端分别依赖 `vulgen_headers`，仅 RTL 后端引入 `predicate-expand-objects`。 |
+
+[stage_assets.cmake](cmake/stage_assets.cmake) 用 `vul_stage_assets` 为配置、运行库、示例、文档和组件工具分别声明文件依赖。`copy_install_dir` 从构建目录增量更新 `install/` 下的资源和可执行文件。新增或删除源文件会触发重新配置，清理范围限于各目标清单中已失效的副本。[relocate_guide_links.cmake](cmake/relocate_guide_links.cmake) 按文件调整手册链接。[资源构建回归](regression/generator_build_resources.py) 检查重复构建、增删改、缺失副本恢复及无关文件保留。
 
 ## src/apiinline/apiinline.cpp
 
@@ -112,7 +121,7 @@
 **文件功能**：实现 Request/Service API 调用到握手端口和参数端口的 inline 替换。
 
 **主要函数**
-- `parseRequestCall(...)`：解析请求模板下标和实参范围，供协程检查点和 RTL 内联共用。
+- 文件内的 `parseRequestCall(...)` 在共用解析结果上调用 `splitTopLevelArgs`，拆出各个实参。
 - `inlineRequestAPIs(...)`：扫描并替换普通 request/service 调用。
 - `inlinePipelineRequests(...)`：替换静态分析记录的调用前缀，保留原始实参中的嵌套请求。开启顺序检查时，生成的 helper 通过引用更新同一笔输入上一次调用的级数。
 - `emitRequestBody(...)`：生成一次请求调用的 valid、参数和返回值端口操作。
@@ -126,13 +135,14 @@
 
 **主要函数**
 - `inlineRequestAPIs(...)`：对请求/服务相关 API 调用执行端口化替换。
-- `parseRequestCall(...)` / `inlinePipelineRequests(...)`：声明请求解析及流水线专用的调用替换接口。
+- `inlinePipelineRequests(...)` 声明流水线专用的调用替换接口。
 
 ## src/apiinline/utils.cpp
 
 **文件功能**：提供 API inline 共用的文本处理、libclang token 化、字段 pack/unpack 和 debug map 工具。
 
 **主要函数**
+- `parseRequestCall(...)` 在 `utils.hpp` 声明，解析请求模板下标和实参起止位置，供前端流水线分析与 RTL 内联共用。
 - `joinLines(...)`：将代码行拼接为完整源码字符串。
 - `splitLinesKeepEnds(...)`：按行拆分源码并保留换行符。
 - `uintExtractExpr(...)`：生成 `Int<N>.at<hi, lo>()` 位段访问表达式。
@@ -304,34 +314,28 @@
 - `ConcreteChildIndex`：按具体实例名索引直接子节点，供连接展开、校验、调度与 RTL 布线共用。
 - `materializeLocalConnections(...)`：只展开当前模块的连接和子服务端口，记录由子请求驱动的本地端口。构造仿真顶层时仅需处理新增的连接。
 
-## src/module.h
+## src/module.h 与 src/module/ 数据模型
 
-**文件功能**：定义 VUL 模块、寄存器、请求、服务、队列、BRAM、子实例和静态实例层次的数据结构。
+[module.h](src/module.h) 保留聚合入口。主项目内部按用途包含下表中的头文件，模块签名、实例路径等非模板实现独立编译。
 
-**主要函数/类型**
-- `VulTempAsyncPort`、`VulTempAsyncQueue` 保存端口声明和队列别名。`VulAsyncPort`、`VulAsyncRoute` 保存实际类型、宽度、本地调用或转接关系。子实例保存 `clock_div`、`clock_domain` 和 `clock_phase`。`clockBoundary()` 同时确定更新图边界和全局调度入口，`maxRequestPipelineLatency()` 只统计域内请求。`VulClockPlan` 共享时钟源及分频树，`VulQueueClocks` 记录队列两侧的实际时钟及 CDC 选择。
-- `VulTempModule`：表示宏解析后的临时模块。
-- `concreteInstanceName(...)`：由声明名、维数和坐标构造内部实例名，区分 `arr[0][0]` 与 `arr__0[0]`。
-- `VulStaticModuleInstance` 保存声明路径、参数变体编号、物理实例的先序编号、具体连接和由子请求驱动的端口集合，派生共享类名与 RTL 输出路径。`component` 指向选中的预制件实现，仅显式私有子模块共享所属实现的资源作用域，`definition` 指向本模块的具体定义。
-- `children` 持有子实例，`parent` 为弱引用。允许根节点的路径用 `parent.lock()`，必须存在父节点时用 `requireParent()`。`visitToRoot` 供路径归一化和诊断逐层读取实例。
-- `VulStaticReqServ`：表示静态 request/service 定义。
-- `VulStaticRegister`：表示静态寄存器定义。
-- `VulTempPipeline` / `VulStaticPipeline`：保存流水线名称、延迟、端点、请求名到级数的映射、函数体和源码位置。两个阶段分别保存 `decomp` 的常量表达式和布尔值。
-- `VulPipelineCall`：记录调用范围、实参起点、数组下标和具体端口。静态流水线用 `calls` 和 `returns` 保存调用及外层返回位置。
-- `VulStaticModuleInstance::maxRequestPipelineLatency()`：递归计算含请求的流水线的最大延迟。
-- `ServiceCallback`：保存具体测试台端口和是否等待 sim_execute 的标志，区分执行阶段回调与普通事务响应。
-- `VulRegisterRole`：区分普通寄存器、流水线数据和 valid 的输入／输出归属。
-- `VulTempKeyed` / `VulStaticKeyed` 统一保存键、可选值、哈希函数、位宽和展平字段。组相联表及两种优先级组件共用。
-- `VulTempPriorityQueue` / `VulStaticPriorityQueue` 保存容量、排序位宽、端口和时序。`storeKey()` 判断是否需要单独保留原始键。
-- `VulTempIDPool` / `VulStaticIDPool` 保存编号池容量、端口数、选取策略与复用时序。
-- `VulTempLinkedList` / `VulStaticLinkedList` 保存链表声明、求值后的端口数与优先级以及节点字段布局。
-- `VulStaticQueue`：表示静态队列定义。
-- `resolveModuleParameters(...)` 和 `instantiateModule(...)` 共用参数求值规则，处理默认表达式、参数覆盖和实例化。
-- `setupUpdateSequence(...)`：声明更新顺序构建入口。
+| 头文件及实现 | 主要类型与职责 |
+| --- | --- |
+| [common.hpp](src/module/common.hpp) / `common.cpp` | 名称、实例与逻辑块编号、`VulDebugLoc`、`VulDebugLine` 和 `VulRegisterRole`。`common.cpp` 还实现连接格式化与比较、时钟复位计数。 |
+| [declaration.hpp](src/module/declaration.hpp) | `VulTempModule` 及解析阶段的寄存器、流水线、子实例和资源声明。`VulTempAsyncPort`、`VulTempAsyncQueue` 保存异步端口和队列别名。 |
+| [transactions.hpp](src/module/transactions.hpp) / `signatures.cpp` | 请求、服务及 QUERY 的临时声明和静态类型。`VulTempReqServBase` 与 `VulStaticReqServ` 共用签名格式化逻辑，`match` 比较静态接口。 |
+| [connections.hpp](src/module/connections.hpp) | `VulConnIndexExpr` 保存索引表达式，`VulReqServConnection` 记录两端实例、端口及下标。 |
+| [resources.hpp](src/module/resources.hpp) | 具体寄存器、连线、BRAM、ROM、队列、链表、组相联表、优先队列和编号池。`VulStaticKeyed` 保存展平字段，`VulStaticPriorityQueue::storeKey` 判断是否保留原始键。`VulAsyncPort`、`VulAsyncRoute` 记录异步端口和转接关系。 |
+| [schedule.hpp](src/module/schedule.hpp) | `VulLogicBlock`、`VulTickBlock`、`VulClockPlan`、`VulQueueClocks`、`ServiceCallback` 和调度入口 `setupUpdateSequence`。 |
+| [instance.hpp](src/module/instance.hpp) / `instance.cpp` | `VulStaticModuleInstance` 保存层次、参数变体和物理实例编号、定义与预制件、具体连接、静态资源及更新顺序。`concreteInstanceName` 区分 `arr[0][0]` 与 `arr__0[0]`，路径方法生成仿真类名和 RTL 输出路径。 |
+| [harness.hpp](src/module/harness.hpp) | `VulStaticTestHarnessModule` 保存测试台声明与实现。 |
+| [instantiate.hpp](src/module/instantiate.hpp) | 声明 `resolveModuleParameters`、`bindChildAsyncFacts` 和 `instantiateModule`。 |
+| [call_analysis.hpp](src/module/call_analysis.hpp) | 声明静态调用分析所用的源码拼接、编译期分支过滤和调用索引提取接口。 |
 
-## src/module/
+- 工程通过 `top_module_instance` 和可选的 `sim_top` 持有根节点。`children` 持有子实例，`parent` 为弱引用。允许根节点时用 `parent.lock()`，必须存在父节点时用 `requireParent()`。`visitToRoot` 逐层读取祖先。
+- 实例保存 `clock_div`、`clock_domain` 和 `clock_phase`。`clockBoundary()` 确定本域更新图边界及全局调度入口，`maxRequestPipelineLatency()` 只统计域内请求。
+- `VulTempPipeline` 保存延迟、端点、函数体、源码位置及 `decomp` 常量表达式。`VulStaticPipeline` 保存求值结果、请求级数、调用与外层返回位置。`VulPipelineCall` 记录调用范围、实参起点、数组下标和具体端口。
 
-**文件功能**：将临时模块静态化，分析事务调用并计算具体实例的更新顺序。公共数据模型与入口保留在 `src/module.h`。
+## src/module/ 静态化和调度
 
 | 实现文件 | 主要函数与职责 |
 |---|---|
@@ -343,10 +347,13 @@
 | `children.cpp` | `staticalizeChildren`；子实例时钟源、分频倍率、相位范围、维度与统一 PARAM 赋值，`PARAM(name)=COORD(dim)` 降低为坐标绑定。 |
 | `connections.cpp` | `concreteChildExpr` 求值具体子实例坐标。`staticalizeConnections` 解析连接索引并检查源侧循环变量绑定，保留目的侧完整表达式供展开时求值，处理通配边界连接与子接口引出；QUERY 支持多通配，记录返回值外层形状与逐实例槽位。 |
 | `call_analysis.cpp` | `joinCode`、`transactionCallIndices`、`activeConstexprCode` 供调度阶段提取静态有效调用并保留诊断偏移。`activeConstexprCode` 在源码不含 `constexpr` 时直接返回原文，跳过引号屏蔽与正则匹配。 |
-| `scheduling.cpp` | `setupUpdateSequence` 在时钟边界切分子树。`setupLocalSequence` 只为本域建立调用图和更新顺序，按实例、端口名、下标和方向索引连接，按声明顺序保留广播目标，建立事务调用图，诊断调用环、重复调用、多更新源及更新约束环，将 priority 投影到公共祖先。按 Tick 调用顺序排列测试台回调。单独遍历流水线请求及其间接调用的服务，检查调用环与端口冲突，按同级调用顺序排列测试台回调，不产生模块更新顺序约束。 |
+| `scheduling_stages.hpp` | 定义各阶段传递的 `Domain`、`CallGraph`、`TickCallers`、`OrderGraph` 和 `LocalOrders`。逻辑块编号的高 32 位为实例 ID，低 32 位为 0 表示 Tick，其余为服务槽位。 |
+| `scheduling.cpp` | `setupUpdateSequence` 分时钟域调用 `setupLocalSequence`。`indexDomain` 广度优先收集本域实例和独立时钟边界，索引端口、别名与服务。`Domain::resolve` 沿转发连接按声明顺序展开广播目标。 |
+| `scheduling_calls.cpp` | `buildCallGraph` 从域内实例提取调用边和分级的流水线入口。`analyzeCalls` 检查调用环、重复调用及多更新源，按调用顺序排列测试台回调，返回各服务的 Tick 调用者。流水线请求单独检查，不产生 Tick 优先级约束。 |
+| `scheduling_order.cpp` | `priorityEdges` 根据服务优先级和 Tick 调用者生成约束。`projectEdges` 将约束投影到最近公共祖先。`sortUpdates` 对本地 Tick 和继承时钟的直接子实例做拓扑排序，每次选当前就绪的最小实例 ID，成环时报告实例和调用关系。 |
 | `detail.hpp` | `vulmodule::detail::InstantiationContext` 与内部阶段声明，含异步端口静态化和具体子实例解析。共享目标实例、临时模块、配置／类型库和逻辑块编号。 |
 
-具体连接仍由 `materializeConcreteConnections` 展开；事务调用维度规则复用 `port_shape`。
+具体连接由 `materializeConcreteConnections` 展开，事务调用维度规则复用 `port_shape`。[调度阶段测试](regression/scheduling_stages.cpp) 构造内存实例树直接检查各阶段，由 [scheduling_stages.py](regression/scheduling_stages.py) 接入回归。
 
 ## src/port_shape.cpp / src/port_shape.h
 
@@ -406,7 +413,7 @@
 
 ## src/project.h
 
-**文件功能**：定义完整 VUL 工程的静态表示。
+定义完整 VUL 工程的静态表示。这里只前置声明 `VulStaticModuleInstance`，读取实例成员的实现文件包含 `module/instance.hpp`。
 
 **主要类型**
 - `VulStaticProject` 保存顶层模块、全局配置、全局 bundle、全局 helper、测试模块和 ZIP 临时目录。`components` 索引全部导入包，`used_components` 按包或生成产物目录保存当前后端合并后的文件清单，`component_lock` 保存解析结果。
@@ -430,6 +437,10 @@
 - `appendLogicRTL(...)`：声明调用 RTLZZ 追加 logic RTL 的入口。
 - `genVerilatorTestMainCpp(...)`：声明 Verilator 测试代码生成入口。
 
+## src/rtl_ports.hpp / src/rtl_ports.cpp
+
+预制件展开与 RTL 生成共用的端口约定。`reqservVldPort`、`reqservRdyPort`、`reqservArgPort` 和 `queryPort` 生成端口名，`asyncPortBase`、`asyncPins` 与 `AsyncPin` 定义异步端口的名称、方向和位宽。
+
 ## src/rtlgen/
 
 **文件功能**：生成 RTL skeleton、经 API inline 的 HLS logic 和 Verilator 测试桥接。公共入口保留在 `src/rtlgen.h`。
@@ -449,7 +460,7 @@
 | `queues.cpp` | `_procQueues`；Queue／QueueMP 端口及 RTL 实例，计数输入使用硬件计数位宽。 |
 | `memories.cpp` | `_procBRAMAndROM` 生成存储器端口和实例。普通模式登记 ROM 资源文件，发布模式由 `emitROMData` 解析初始化数据并生成 SystemVerilog 常量数组。 |
 | `verilator.cpp` | `genVerilatorTestMainCpp`；测试绑定、数组事务与复位，按同一边沿掩码同步驱动外部时钟，宽端口按 Verilator 存储布局转换。在 `sim_execute` 期间按具体端口的调用顺序执行 Tick 和同级流水线请求。在同一周期的多次求值间保留握手结果和响应，构造和复位期间不执行回调。 |
-| `common.hpp` / `common.cpp` | `ArgPort`、端口命名、字段表达式和参数展平。`asyncPortBase` 和 `asyncPins` 统一生成模块和预制件的异步端口规格。`addArrayPort` 为链表、组相联表、优先队列和编号池生成 HLS 数组、初始化及 RTL 连线，声明在 `detail.hpp`。 |
+| `common.hpp` / `common.cpp` | `ArgPort`、字段表达式和参数展平。`addArrayPort` 为链表、组相联表、优先队列和编号池生成 HLS 数组、初始化及 RTL 连线，声明在 `detail.hpp`。 |
 | `detail.hpp` | `rtlgen::detail::RTLGenContext`、内部处理阶段；集中持有代码缓冲区、异步端口辅助函数和调试映射。 |
 
 **顺序约束**：先收集事务／连接／资源逻辑并检查 Register API 使用情况，再处理寄存器；API inline 完成后插入寄存器复位计算。文件级全局端口与方向 pragma 的 ABI 保持一致。RTLZZ 接入仍由根目录的 `rtlgen_rtlzz.cpp` 和 `rtlzz_bridge.cpp` 实现。
@@ -514,7 +525,7 @@
 | `async.cpp` | `emitAsync` 生成队列对象、别名、端点传递和初始化绑定。 |
 | `clocks.cpp` | `emitClockSchedule` 按时钟分组直接调用顶层及独立调度的子实例。计算和提交共用边沿快照，按两侧有效沿的并集统一提交队列，最后推进相位。 |
 | `array.cpp` | `ChildLayout` 按具体类分组，记录每个物理实例在组内的下标。`emitChildStorage` 生成连续对象数组、初始化、复位和提交循环。`emitSchedule` 按已分析的顺序合并连续调度。本地顺序仅包含继承时钟的子实例。所有子实例保留初始化和复位。`indexExpression` 选择常量、等差下标或静态表。 |
-| `headers.cpp` | `genStaticConfigHeaderCode`、`genStaticBundle`、`genStaticBundleHeaderCode`、`genStaticGlobalHelperHeaderCode`、`genStaticProjectHeaderCode`。 |
+| `headers.hpp` / `headers.cpp` | 仿真与 Verilator 驱动共用 `genStaticConfigHeaderCode`、`genStaticBundle`、`genStaticBundleHeaderCode`、`genStaticGlobalHelperHeaderCode` 和 `genStaticProjectHeaderCode`。只生成工程头文件时可直接包含 `headers.hpp`。 |
 | `module.cpp` | `genStaticModuleCodeHpp` 为每组参数生成一个类，组装声明、实现与局部 Tick 调度。授权测试台直接访问嵌套实例，含多级请求流水线的时钟边界使用本域调度器，只有一级请求的域不分配调度器。普通流水线用长度为 `latency−1` 的环形缓冲保存各输出和 valid，执行时读最老槽位，提交时覆盖该槽位并推进共享游标。无效输入只更新 valid，复位时计算初值并填满所有槽位。 |
 | `pipeline.cpp` | `emitRequestPipeline` 为延迟为 1 的请求流水线生成同步函数，跳过协程帧和调度器。多级请求流水线通过协程保存输入副本和局部变量，首次挂起时取得时间轮索引。`checkpoints` 生成请求包装函数，两条路径都按值保存 ARG、按引用保存 RESP，先求实参再调用。只有流水线外层的 return 转到写回位置。 |
 | `transactions.cpp` | `emitTransactions`；Request、Service、Query 包装及边界 Service 转发，阵列内的请求携带运行时对象下标，直接调用父类包装函数。共享子类对应多种父类时用 `std::visit` 选择父类。`ServiceCallGuard` 为模块和 Main 生成按端口检查的每周期调用断言，定义 `NDEBUG` 后省去标记存储和清理。 |
@@ -618,7 +629,7 @@
 
 ## src/vulcpp/async_handlers.cpp
 
-解析 `ASYNCENQ`、`ASYNCDEQ`、`ASYNCQUEUE` 及 `CONNECT_ASYNCQUEUE`，登记本地别名并统一连接写法。
+解析 `ASYNCENQ`、`ASYNCDEQ`、`ASYNCQUEUE` 及 `CONNECT_ASYNCQUEUE`，登记本地别名并统一连接写法。`VCPPModuleHandlerRegistry` 构造时显式调用 `registerAsyncHandlers()`，确保静态链接时包含这组处理器。
 
 ## src/vulcpp/declaration_args.cpp / declaration_args.hpp
 
@@ -676,7 +687,7 @@
 **主要函数/类型**
 - `VulLibFiles` 和 `VulRTLLibFiles` 分别列出 C++ 仿真和硬件 RTL 所需的运行库文件，包括异步队列实现。`VulRTLDriverHeaders` 列出普通模式和 `--test-release` 所需的 Verilator 驱动头文件。两种生成器均按测试台用法复制 `VulTestHeaders`。
 - `copyVulLibFiles(...)` 按清单复制运行库。仿真头文件保留相对路径，`main.cpp` 和独立的 `.sv` 文件位于生成目录根部。
-- `cmake/copy_vullib.cmake` 将运行库的头文件、仿真入口和 RTL 按目录结构复制到构建目录。安装包沿用同一目录结构。
+- [copy_vullib.cmake](cmake/copy_vullib.cmake) 枚举运行库的 `.h`、`.hpp`、`.cpp` 和 `.sv`，调用 `vul_stage_assets` 按原目录结构更新构建目录与安装包。
 
 ## vullib/
 

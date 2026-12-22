@@ -15,8 +15,7 @@
 #pragma once
 
 #include "errormsg.hpp"
-#include "type.h"
-
+#include <cstdint>
 #include <vector>
 #include <string>
 #include <unordered_map>

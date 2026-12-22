@@ -13,8 +13,10 @@
 // limitations under the License.
 
 #include "vcpp.hpp"
+#include "component/package.hpp"
+#include "elaboration/definition.hpp"
 
-#include "simgen.h"
+#include "simgen/headers.hpp"
 #include "rtlgen.h"
 #include "instance_graph.h"
 #include "debugmap.hpp"

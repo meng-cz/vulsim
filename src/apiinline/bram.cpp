@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "apiinline/bram.hpp"
+#include "module/instance.hpp"
 
 #include "apiinline/utils.hpp"
 

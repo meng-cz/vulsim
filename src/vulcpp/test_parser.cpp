@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "test_parser.hpp"
+#include "module/instance.hpp"
 #include "types/layout.hpp"
 #include "types/specialize.hpp"
 

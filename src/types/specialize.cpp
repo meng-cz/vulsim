@@ -1,4 +1,7 @@
 #include "specialize.hpp"
+#include "configexpr.hpp"
+#include "project.h"
+#include "type.h"
 #include "layout.hpp"
 #include "stringop.hpp"
 #include "vulcpp/common.hpp"

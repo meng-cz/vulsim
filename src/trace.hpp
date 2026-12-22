@@ -14,7 +14,10 @@
 
 #pragma once
 
-#include "project.h"
+#include "module/common.hpp"
+#include <unordered_map>
+
+struct VulStaticProject;
 
 using InstancePath = string;
 using SignalPath = string;

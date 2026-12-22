@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "detail.hpp"
+#include "breakpoint.hpp"
 #include "port_shape.h"
 #include "debugmap.hpp"
 

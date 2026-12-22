@@ -1,9 +1,14 @@
 #pragma once
 
 #include "component/generator.hpp"
+#include "definition.hpp"
+#include "module/declaration.hpp"
 #include "instance_selector.hpp"
-#include "project.h"
+#include "module/instance.hpp"
 #include <functional>
+
+struct VulStaticProject;
+enum class VulComponentBackend;
 
 namespace vulcomponent {
 

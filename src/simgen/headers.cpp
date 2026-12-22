@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "detail.hpp"
+#include "headers.hpp"
+#include "module/harness.hpp"
 #include "toposort.hpp"
 
 namespace simgen {

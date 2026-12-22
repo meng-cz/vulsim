@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "configexpr.hpp"
 #include "types/layout.hpp"
 #include "instance_graph.h"
 #include "apiinline/utils.hpp"

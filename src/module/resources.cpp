@@ -13,6 +13,8 @@
 // limitations under the License.
 
 #include "detail.hpp"
+#include "configexpr.hpp"
+#include "type.h"
 #include "types/layout.hpp"
 #include <algorithm>
 #include <cctype>

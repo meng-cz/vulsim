@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "apiinline/request.hpp"
+#include "module/instance.hpp"
 #include "port_shape.h"
 
 #include "apiinline/utils.hpp"
@@ -21,46 +22,6 @@
 #include <unordered_map>
 
 namespace apiinline {
-
-bool parseRequestCall(
-    const string &code,
-    const vector<TokenInfo> &tokens,
-    int name_idx,
-    string &idx_expr,
-    int &open_idx,
-    int &close_idx
-) {
-    int cursor = name_idx + 1;
-    idx_expr.clear();
-    if (cursor < static_cast<int>(tokens.size()) && tokens[cursor].spelling == "<") {
-        // A comparison inside a parenthesized non-type argument is not the closing angle.
-        int close_angle = -1;
-        int parentheses = 0;
-        int brackets = 0;
-        for (int i = cursor + 1; i < static_cast<int>(tokens.size()); ++i) {
-            const auto &token = tokens[i].spelling;
-            if (token == "(") ++parentheses;
-            else if (token == ")") --parentheses;
-            else if (token == "[") ++brackets;
-            else if (token == "]") --brackets;
-            else if (token == ">" && parentheses == 0 && brackets == 0) { close_angle = i; break; }
-        }
-        if (close_angle < 0) {
-            return false;
-        }
-        if (cursor + 1 <= close_angle - 1) {
-            idx_expr = sourceBetween(code, tokens[cursor + 1], tokens[close_angle - 1]);
-        }
-        if (idx_expr.empty()) idx_expr = " ";
-        cursor = close_angle + 1;
-    }
-    if (cursor >= static_cast<int>(tokens.size()) || tokens[cursor].spelling != "(") {
-        return false;
-    }
-    open_idx = cursor;
-    close_idx = findMatching(tokens, cursor, "(", ")");
-    return close_idx >= 0;
-}
 
 namespace {
 bool parseRequestCall(const string &code, const vector<TokenInfo> &tokens, int name_idx,

@@ -1,4 +1,5 @@
 #include "generator.hpp"
+#include "configexpr.hpp"
 #include "configlib.h"
 
 #include <algorithm>

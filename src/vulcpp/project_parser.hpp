@@ -16,6 +16,8 @@
 
 #include "../project.h"
 
+struct VulTempModule;
+
 void importGlobalHeaderModule(VulStaticProject &project, const VulTempModule &header_module);
 void parseProjectHeaders(VulStaticProject &project, const vector<std::filesystem::path> &header_files,
                          const vector<string> &extra_headers);

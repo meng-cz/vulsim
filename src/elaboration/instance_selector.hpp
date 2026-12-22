@@ -1,6 +1,7 @@
 #pragma once
 
 #include "configlib.h"
+#include "type.h"
 #include "errormsg.hpp"
 #include <charconv>
 

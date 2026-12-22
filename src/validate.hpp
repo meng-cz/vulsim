@@ -14,7 +14,7 @@
 
 #pragma once
 
-#include "project.h"
+struct VulStaticProject;
 
 void validateStaticProject(const VulStaticProject &project);
 

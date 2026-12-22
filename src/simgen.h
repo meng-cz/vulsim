@@ -14,38 +14,15 @@
 
 #pragma once
 
-#include <optional>
-
-#include "errormsg.hpp"
-#include "type.h"
-
-#include "bundlelib.h"
-#include "breakpoint.hpp"
-#include "configlib.h"
-#include "instance_graph.h"
-#include "project.h"
+#include "module/common.hpp"
+#include "simgen/headers.hpp"
 #include "trace.hpp"
 
+struct VulBreakPointSpec;
+struct VulStaticModuleInstance;
+struct ModuleDefinition;
+
 namespace simgen {
-
-string genCurrentTimeString();
-
-bool usesTestApi(const VulStaticTestHarnessModule &test);
-void appendTestApi(vector<string> &out, const VulStaticBundleLib &bundles);
-
-vector<string> genStaticBundle(const VulStaticBundle &bundle);
-
-vector<string> genStaticConfigHeaderCode(const VulStaticConfigLib &configlib);
-
-vector<string> genStaticBundleHeaderCode(const VulStaticBundleLib &bundlelib);
-
-vector<string> genStaticGlobalHelperHeaderCode(const vector<string> &helper_codes);
-
-vector<string> genStaticProjectHeaderCode(
-    const VulStaticConfigLib &configlib,
-    const VulStaticBundleLib &bundlelib,
-    const vector<string> &helper_codes
-);
 
 struct StaticModuleCodeHpp {
     vector<string> decl;

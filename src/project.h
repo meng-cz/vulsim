@@ -14,15 +14,15 @@
 
 #pragma once
 
-#include "type.h"
-
-#include "module.h"
+#include "module/harness.hpp"
 #include "configlib.h"
 #include "bundlelib.h"
 #include "component/package.hpp"
 
 #include <unordered_map>
 #include <set>
+
+struct VulStaticModuleInstance;
 
 enum class VulComponentBackend { Simulation, RTL };
 

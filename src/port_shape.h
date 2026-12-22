@@ -13,7 +13,9 @@
 // limitations under the License.
 
 #pragma once
-#include "module.h"
+#include "configlib.h"
+
+struct VulStaticReqServ;
 
 string portArrayType(string type, const vector<ConfigRealValue> &dims);
 vector<ConfigRealValue> portCoordinates(uint32_t index, const vector<ConfigRealValue> &dims);

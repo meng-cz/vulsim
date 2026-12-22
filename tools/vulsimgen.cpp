@@ -13,6 +13,8 @@
 // limitations under the License.
 
 #include "vcpp.hpp"
+#include "instance_graph.h"
+#include "component/package.hpp"
 
 #include "simgen.h"
 #include "debugmap.hpp"

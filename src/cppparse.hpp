@@ -15,9 +15,9 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <vector>
 #include <string>
-#include "type.h"
 
 namespace cppparse {
 

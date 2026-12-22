@@ -15,15 +15,16 @@
 #pragma once
 
 #include "errormsg.hpp"
-#include "type.h"
+#include "module/common.hpp"
 
 #include <functional>
 #include <map>
 
 #include "bundlelib.h"
 #include "configlib.h"
-#include "module.h"
-#include "project.h"
+
+struct VulStaticModuleInstance;
+struct VulStaticProject;
 
 struct PipelineTimingConfig;
 
@@ -108,6 +109,5 @@ vector<string> genVerilatorTestMainCpp(
     const string &top_verilator_class_name = "",
     VulDebugLines *source_map = nullptr
 );
-
 
 } // namespace rtlgen

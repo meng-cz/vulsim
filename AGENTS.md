@@ -20,7 +20,7 @@
 | --- | --- |
 | 工程、声明和语法 | `src/vulcpp/project_parser.cpp` 组织工程。源码扫描在 `src/cppparse/`，参数规则在 `src/vulcpp/declaration_args.cpp`，模块和测试台各有解析器与处理函数。 |
 | 泛型和预制件 | `src/types/` 绑定参数和类型。`src/elaboration/session.cpp` 的 `BuildSession` 展开实例并选择实现。`src/component/` 处理清单、归档和生成器。`tools/vulcomp`、`tools/vulcomp-core.cpp` 与 `sdk/` 提供作者工具。 |
-| 连接、时钟和调度 | `src/instance_graph.cpp` 与 `src/port_shape.cpp` 展开实例和端口。`src/module/` 处理静态化、流水线与时钟，`scheduling.cpp` 决定更新和回调顺序。`src/validate.cpp` 检查工程。 |
+| 连接、时钟和调度 | `src/instance_graph.cpp` 与 `src/port_shape.cpp` 展开实例和端口。`src/module/` 处理静态化、流水线与时钟。`scheduling.cpp` 划分时钟域，`scheduling_calls.cpp` 分析调用和回调，`scheduling_order.cpp` 决定更新顺序。`src/validate.cpp` 检查工程。 |
 | C++ 仿真和调试 | 从 `tools/vulsimgen.cpp` 进入 `src/simgen/`。追踪和断点规则在 `src/trace.cpp`、`src/breakpoint.hpp`，波形运行库在 `vullib/runtime/`。 |
 | RTL 和 Verilator | 从 `tools/vulrtlgen.cpp` 进入 `src/rtlgen/`。`src/apiinline/` 展开硬件 API，`src/rtlgen_rtlzz.cpp` 和 `src/rtlzz_bridge.cpp` 对接 RTLzz。流水线延迟配置为 `config/pipeline-delays.json`。 |
 
@@ -29,7 +29,7 @@
 - 写 VUL 前查 [规则速查](doc/userguide/llm_rulelist.md) 和 [声明参数表](doc/userguide/0-declarations.md)。共享声明放在 `header.uh` 或 `header/*.uh`，模块放在同名 `.vul`，测试台用 `.utb`。最小完整示例见 [prodcon](example/prodcon/Main.utb)。
 - 更改声明时一起核对实际解析器、编辑器用的 `vullib/defhelper.hpp`、参数表和正反例。更改预制件协议时对照 [组件手册](doc/userguide/10-components.md)、`doc/component/` 下的 schema、SDK 与示例清单。
 - 保持三条路径的周期语义一致。`setnext` 的结果在提交后可见。普通服务可立即返回，Tick 和流水线触发的测试台回调在 `sim_execute()` 中按调用顺序处理。外部 SV 组件通过 `dependencies.calls` 描述调用关系，详见 [后端实现](doc/userguide/components/06-implementations.md)。
-- 修改运行库时核对 `src/vullib.hpp` 的输出清单和 `cmake/copy_vullib.cmake`。C++ 头文件保留子目录，仿真入口 `main.cpp` 和独立运行库 `.sv` 复制到生成目录根部。修改源文件后重新构建，`build/` 下的副本和安装目录会被覆盖。
+- 修改运行库时核对 `src/vullib.hpp` 的输出清单和 `cmake/copy_vullib.cmake`。C++ 头文件保留子目录，仿真入口 `main.cpp` 和独立运行库 `.sv` 复制到生成目录根部。重新构建时，`cmake/stage_assets.cmake` 按文件依赖增量更新 `build/` 与 `build/install/` 下的副本。
 
 ## 构建与冒烟测试
 

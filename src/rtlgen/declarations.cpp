@@ -14,7 +14,7 @@
 
 #include "detail.hpp"
 #include "common.hpp"
-#include "simgen.h"
+#include "simgen/headers.hpp"
 #include "debugmap.hpp"
 
 namespace rtlgen {

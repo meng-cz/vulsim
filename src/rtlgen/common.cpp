@@ -19,18 +19,6 @@
 
 namespace rtlgen {
 namespace detail {
-string asyncPortBase(const string &name) { return "__vul_async_port_" + name + "_"; }
-vector<AsyncPin> asyncPins(bool enq, uint32_t lanes, uint32_t bits) {
-    if (!lanes || !bits) throw VulException("ASYNC port requires resolved type and width");
-    if (bits > UINT32_MAX / lanes) throw VulException("ASYNCQUEUE packed data width overflow");
-    const auto total = lanes * bits;
-    vector<AsyncPin> result{{"count", 8, true, "uint8_t"}, {"fire", 1, false, "bool"},
-                       {"data", total, !enq, "Int<" + std::to_string(total) + ">"}};
-    if (enq) result.push_back({"mask", lanes, false, "Int<" + std::to_string(lanes) + ">"});
-    return result;
-}
-
-
 void addArrayPort(RTLGenContext &ctx, string &inst, const string &prefix, unsigned count,
                   const string &name, unsigned width, bool input) {
     const string wire = prefix + name;
@@ -108,11 +96,6 @@ string reqservArraySuffix(uint32_t idx) {
     return "__IDX" + std::to_string(idx);
 }
 
-
-
-
-
-
 ArgPort procArg(const VulStaticArg &arg, const VulStaticBundleLib &bundlelib) {
     ArgPort port;
     port.name = arg.name;
@@ -136,24 +119,6 @@ string reqservValueArgList(const VulStaticReqServ &reqserv) {
     }
     return out;
 }
-
-string reqservVldPort(const string &reqserv_name) {
-    return reqserv_name + "__vld__";
-}
-
-string reqservRdyPort(const string &reqserv_name) {
-    return reqserv_name + "__rdy__";
-}
-
-string reqservArgPort(const string &reqserv_name, const string &arg_name) {
-    return reqserv_name + "_" + arg_name + "__";
-}
-
-string queryPort(const string &query_name) {
-    return query_name + "__query__";
-}
-
-
 
 } // namespace detail
 

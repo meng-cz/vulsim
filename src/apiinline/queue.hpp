@@ -15,8 +15,9 @@
 #pragma once
 
 #include "bundlelib.h"
-#include "module.h"
 #include "apiinline/utils.hpp"
+
+struct VulStaticModuleInstance;
 
 namespace apiinline {
 

@@ -15,7 +15,7 @@
 #pragma once
 
 #include "errormsg.hpp"
-#include "module.h"
+#include "module/common.hpp"
 
 #include <fstream>
 

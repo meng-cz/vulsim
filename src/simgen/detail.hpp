@@ -15,11 +15,11 @@
 #pragma once
 
 #include "simgen.h"
+#include "module/instance.hpp"
+#include "instance_graph.h"
 #include <set>
 
 namespace simgen::detail {
-
-inline const string CodeTab = "    ";
 
 inline const string TickFunctionName = "on_current_tick";
 inline const string ApplyTickFunctionName = "apply_next_tick";
@@ -31,7 +31,6 @@ inline const string BlockRAM1RWClassName = "VulBRAM1RW";
 inline const string ROMClassName = "VulROM";
 inline const string QueueClassName = "VulQueue";
 inline const string QueueMPClassName = "VulQueueMP";
-
 
 // An array is dense within one parameter variant, even for partial COORD bindings.
 struct ChildGroup {
@@ -96,7 +95,6 @@ struct ModuleGenContext {
     }
 };
 
-vector<string> genHeaderPrelude();
 string indexExpression(vector<string> &out, const vector<size_t> &values,
                        const string &index, const string &table);
 void emitChildStorage(ModuleGenContext &ctx);
@@ -106,8 +104,6 @@ void emitClockSchedule(const VulStaticModuleInstance &top, vector<string> &out,
 string wrapperName(const VulStaticModuleInstance &node, const string &port);
 void emitForwardService(ModuleGenContext &ctx, const VulStaticReqServ &port);
 void emitSchedule(ModuleGenContext &ctx, vector<string> &out);
-string _genStaticMemberTypeStr(const VulStaticBundleMember &member);
-vector<string> _genStaticBundle(const VulStaticBundle &bundle);
 void emitLocalDeclarations(ModuleGenContext &ctx);
 struct ServiceCallGuard {
     ServiceCallGuard(const string &module, const VulStaticReqServ &port);

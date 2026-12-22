@@ -1,6 +1,7 @@
 #pragma once
 
 #include "apiinline/utils.hpp"
+#include "module/instance.hpp"
 
 #include <unordered_map>
 

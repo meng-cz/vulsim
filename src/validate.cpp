@@ -13,6 +13,8 @@
 // limitations under the License.
 
 #include "validate.hpp"
+#include "module/instance.hpp"
+#include "project.h"
 #include "instance_graph.h"
 
 #include "errormsg.hpp"

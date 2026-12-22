@@ -14,19 +14,10 @@
 
 #pragma once
 
-#include "rtlgen.h"
+#include "module/transactions.hpp"
+#include "rtl_ports.hpp"
 
 namespace rtlgen::detail {
-
-struct AsyncPin {
-    string name;
-    uint32_t width;
-    bool input;
-    string type;
-};
-
-string asyncPortBase(const string &name);
-vector<AsyncPin> asyncPins(bool enq, uint32_t lanes, uint32_t bits);
 
 struct ArgPort {
     string name;
@@ -34,7 +25,6 @@ struct ArgPort {
     uint32_t width;
     vector<FlatField> flat_fields;
 };
-
 
 string uintExtractExpr(const string &var, uint32_t high, uint32_t low);
 string typedExtractExpr(const FlatField &field, const string &var);
@@ -44,9 +34,5 @@ string reqservFieldValueExpr(const string &root, const string &decl_name, const 
 string reqservArraySuffix(uint32_t idx);
 ArgPort procArg(const VulStaticArg &arg, const VulStaticBundleLib &bundlelib);
 string reqservValueArgList(const VulStaticReqServ &reqserv);
-string reqservVldPort(const string &reqserv_name);
-string reqservRdyPort(const string &reqserv_name);
-string reqservArgPort(const string &reqserv_name, const string &arg_name);
-string queryPort(const string &query_name);
 
 } // namespace rtlgen::detail

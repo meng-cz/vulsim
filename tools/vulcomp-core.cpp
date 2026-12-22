@@ -1,5 +1,8 @@
 // JSON entry point shared by the author CLI and editor integrations.
 #include "component_options.hpp"
+#include "project.h"
+#include "component/package.hpp"
+#include "elaboration/definition.hpp"
 #include "component/generator_detail.hpp"
 #include "elaboration/session.hpp"
 #include "simgen/detail.hpp"

@@ -15,6 +15,7 @@
 #pragma once
 
 #include "errormsg.hpp"
+#include "module/instance.hpp"
 #include "project.h"
 #include "trace.hpp"
 

@@ -15,6 +15,7 @@
 #pragma once
 
 #include "project.h"
+#include "module/instance.hpp"
 
 VulStaticProject parseVcppStaticProject(
     const string &dirpath,

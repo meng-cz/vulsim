@@ -15,7 +15,7 @@
 #pragma once
 
 #include "bundlelib.h"
-#include "module.h"
+#include "module/common.hpp"
 
 #include <clang-c/Index.h>
 
@@ -108,5 +108,8 @@ InlineCode normalizeTemplateLambdaCalls(
     const vector<string> &lines,
     const VulDebugLocs &debug
 );
+
+bool parseRequestCall(const string &code, const vector<TokenInfo> &tokens, int name_idx,
+                      string &idx_expr, int &open_idx, int &close_idx);
 
 } // namespace apiinline

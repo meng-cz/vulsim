@@ -1,6 +1,4 @@
-if(SOURCE_DIR STREQUAL OUTPUT_DIR)
-    return()
-endif()
-file(REMOVE_RECURSE "${OUTPUT_DIR}")
-file(COPY "${SOURCE_DIR}/" DESTINATION "${OUTPUT_DIR}"
-     FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp" PATTERN "*.cpp" PATTERN "*.sv")
+# Preserve the runtime's include hierarchy for both generators.
+file(GLOB_RECURSE runtime_files CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+    vullib/*.h vullib/*.hpp vullib/*.cpp vullib/*.sv)
+vul_stage_assets(copy_vullib ${runtime_files})

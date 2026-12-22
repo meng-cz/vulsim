@@ -2,6 +2,8 @@
 
 #include "vulcpp/context.hpp"
 
+struct VulStaticProject;
+
 namespace vulgeneric {
 
 enum class Scope { Interface, Body, Module, Test };

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "detail.hpp"
+#include "configexpr.hpp"
 #include "stringop.hpp"
 #include "instance_graph.h"
 #include "port_shape.h"

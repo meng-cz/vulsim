@@ -14,7 +14,9 @@
 
 #pragma once
 
-#include "../project.h"
+#include "module/harness.hpp"
+
+struct VulStaticModuleInstance;
 
 #include <utility>
 

@@ -1,6 +1,6 @@
 #include "stub.hpp"
 #include "session.hpp"
-#include "rtlgen/common.hpp"
+#include "rtl_ports.hpp"
 #include "types/specialize.hpp"
 #include "vulcpp/common.hpp"
 #include "vulcpp/declaration_args.hpp"

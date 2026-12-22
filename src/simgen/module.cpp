@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "detail.hpp"
+#include "elaboration/definition.hpp"
 #include "debugmap.hpp"
 #include <algorithm>
 

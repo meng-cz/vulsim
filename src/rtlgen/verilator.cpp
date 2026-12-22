@@ -13,9 +13,11 @@
 // limitations under the License.
 
 #include "rtlgen.h"
+#include "module/instance.hpp"
+#include "project.h"
 #include "debugmap.hpp"
 #include "common.hpp"
-#include "simgen.h"
+#include "simgen/headers.hpp"
 #include "port_shape.h"
 #include "apiinline/utils.hpp"
 #include <algorithm>

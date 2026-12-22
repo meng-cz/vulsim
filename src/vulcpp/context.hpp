@@ -15,7 +15,8 @@
 #pragma once
 
 #include "../cppparse.hpp"
-#include "../project.h"
+#include "module/declaration.hpp"
+#include "module/harness.hpp"
 
 #include <cstdint>
 #include <unordered_map>

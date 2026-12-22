@@ -13,6 +13,8 @@
 // limitations under the License.
 
 #include "rtlgen.h"
+#include "type.h"
+#include "module/instance.hpp"
 
 #include "debugmap.hpp"
 #include "rtlzz_bridge.hpp"

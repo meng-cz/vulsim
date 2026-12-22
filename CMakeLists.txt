@@ -111,160 +111,63 @@ if (LIBCLANG_INCLUDE_DIR)
     include_directories(${LIBCLANG_INCLUDE_DIR})
 endif()
 
-file (GLOB_RECURSE LIB_CXX_SRC CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp")
-list(REMOVE_ITEM LIB_CXX_SRC
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/rtlzz_bridge.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline_config.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/rtlgen_rtlzz.cpp"
-)
-
-add_library(vulcore OBJECT ${LIB_CXX_SRC} third_party/miniz/miniz.c)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json")
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json" VUL_MANIFEST_SCHEMA)
-configure_file(src/component/manifest_schema.hpp.in generated/manifest_schema.hpp @ONLY)
-target_include_directories(vulcore PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_include_directories(vulcore PRIVATE third_party)
-target_compile_definitions(vulcore PRIVATE MINIZ_NO_ARCHIVE_WRITING_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
-
-add_subdirectory(rtlzz EXCLUDE_FROM_ALL)
-
-# Tools
-
 set(CURSES_NEED_NCURSES TRUE)
 set(CURSES_NEED_WIDE TRUE)
 find_package(Curses REQUIRED)
 find_package(LibXml2 REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-target_link_libraries(vulcore PRIVATE OpenSSL::Crypto LibXml2::LibXml2)
+add_subdirectory(rtlzz EXCLUDE_FROM_ALL)
 
-file(GLOB TOOL_SOURCES CONFIGURE_DEPENDS tools/*.cpp)
+# The frontend owns project parsing, elaboration, scheduling and the token
+# utilities also used by both emitters. No backend depends on the other.
+file(GLOB FRONTEND_SOURCES CONFIGURE_DEPENDS
+    src/*.cpp src/component/*.cpp src/cppparse/*.cpp src/elaboration/*.cpp
+    src/module/*.cpp src/types/*.cpp src/vulcpp/*.cpp)
+list(REMOVE_ITEM FRONTEND_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/trace.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/rtlzz_bridge.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline_config.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/rtlgen_rtlzz.cpp")
+add_library(vulcore STATIC ${FRONTEND_SOURCES} src/apiinline/utils.cpp third_party/miniz/miniz.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json" VUL_MANIFEST_SCHEMA)
+configure_file(src/component/manifest_schema.hpp.in generated/manifest_schema.hpp @ONLY)
+target_include_directories(vulcore PUBLIC third_party PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_compile_definitions(vulcore PRIVATE MINIZ_NO_ARCHIVE_WRITING_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
+target_link_libraries(vulcore PRIVATE OpenSSL::Crypto LibXml2::LibXml2 ${LIBCLANG_LIBRARY})
 
-foreach(tool ${TOOL_SOURCES})
-    get_filename_component(tool_name ${tool} NAME_WE)
+# The simulator, component checker and Verilator driver share C++ declarations.
+add_library(vulgen_headers STATIC src/simgen/common.cpp src/simgen/headers.cpp)
+target_link_libraries(vulgen_headers PUBLIC vulcore)
 
-    if (tool_name STREQUAL "vul-signal-tracer")
-        add_executable(${tool_name} ${tool})
-        continue()
-    endif()
-    add_executable(${tool_name} ${tool}  $<TARGET_OBJECTS:vulcore>)
-    target_link_libraries(${tool_name} OpenSSL::Crypto LibXml2::LibXml2)
-    target_include_directories(${tool_name} PRIVATE third_party)
-    if (tool_name STREQUAL "vulrtlgen")
-        target_sources(${tool_name} PRIVATE
-            src/rtlzz_bridge.cpp
-            src/pipeline_config.cpp
-            src/rtlgen_rtlzz.cpp
-        )
-        target_include_directories(${tool_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/rtlzz/src)
-        target_link_libraries(${tool_name} predicate-expand-objects)
-    endif()
-    if (tool_name STREQUAL "vul-comp-creater")
-        target_include_directories(${tool_name} PRIVATE ${CURSES_INCLUDE_DIRS})
-        target_link_libraries(${tool_name} ${CURSES_LIBRARIES})
-    endif()
-    if (LIBCLANG_LIBRARY)
-        target_link_libraries(${tool_name} ${LIBCLANG_LIBRARY})
-    endif()
+file(GLOB SIM_SOURCES CONFIGURE_DEPENDS src/simgen/*.cpp)
+list(REMOVE_ITEM SIM_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/simgen/common.cpp"
+                             "${CMAKE_CURRENT_SOURCE_DIR}/src/simgen/headers.cpp")
+add_library(vulsim_backend STATIC ${SIM_SOURCES} src/trace.cpp)
+target_link_libraries(vulsim_backend PUBLIC vulgen_headers)
+
+file(GLOB RTL_SOURCES CONFIGURE_DEPENDS src/rtlgen/*.cpp src/apiinline/*.cpp)
+list(REMOVE_ITEM RTL_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/apiinline/utils.cpp")
+add_library(vulrtl_backend STATIC ${RTL_SOURCES} src/rtlgen_rtlzz.cpp
+            src/pipeline_config.cpp src/rtlzz_bridge.cpp)
+target_link_libraries(vulrtl_backend PUBLIC predicate-expand-objects vulgen_headers)
+
+add_executable(vulsimgen tools/vulsimgen.cpp)
+target_link_libraries(vulsimgen PRIVATE vulsim_backend)
+add_executable(vulrtlgen tools/vulrtlgen.cpp)
+target_link_libraries(vulrtlgen PRIVATE vulrtl_backend)
+add_executable(vulcomp-core tools/vulcomp-core.cpp)
+target_link_libraries(vulcomp-core PRIVATE vulsim_backend)
+add_executable(vul-comp-creater tools/vul-comp-creater.cpp)
+target_include_directories(vul-comp-creater PRIVATE ${CURSES_INCLUDE_DIRS})
+target_link_libraries(vul-comp-creater PRIVATE vulcore ${CURSES_LIBRARIES})
+add_executable(vul-signal-tracer tools/vul-signal-tracer.cpp)
+
+# Frontend regression binaries stay out of the install tree.
+foreach(test_name IN ITEMS instance_lifetime scheduling_stages)
+    add_executable(${test_name} regression/${test_name}.cpp)
+    target_link_libraries(${test_name} PRIVATE vulcore)
 endforeach()
 
-# Exercise multiple parses in one process. This test is not part of the install tree.
-add_executable(instance_lifetime regression/instance_lifetime.cpp)
-target_include_directories(instance_lifetime PRIVATE third_party)
-target_link_libraries(instance_lifetime PRIVATE vulcore ${LIBCLANG_LIBRARY})
-
 # Keep the profile beside the tools even for a single-target build.
-add_custom_target(copy_config
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/config" "${CMAKE_CURRENT_BINARY_DIR}/config"
-    COMMENT "Copying generator configuration"
-)
-add_dependencies(vulrtlgen copy_config)
-add_dependencies(vulsimgen copy_config)
-
-# Preserve runtime include paths for both generators.
-add_custom_target(copy_vullib
-    COMMAND ${CMAKE_COMMAND} "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/vullib"
-            "-DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/vullib"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_vullib.cmake"
-    COMMENT "Copying VUL runtime library"
-)
-add_dependencies(vulrtlgen copy_vullib)
-add_dependencies(vulsimgen copy_vullib)
-
-add_custom_target(copy_project_dirs ALL
-    COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/example"
-    COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/example-component"
-    COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/userguide"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/example"
-            "${CMAKE_CURRENT_BINARY_DIR}/example"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/example-component"
-            "${CMAKE_CURRENT_BINARY_DIR}/example-component"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/doc/userguide"
-            "${CMAKE_CURRENT_BINARY_DIR}/userguide"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/doc/component"
-            "${CMAKE_CURRENT_BINARY_DIR}/doc/component"
-    COMMAND ${CMAKE_COMMAND} "-DGUIDE_DIR=${CMAKE_CURRENT_BINARY_DIR}/userguide"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/relocate_guide_links.cmake"
-    COMMENT "Copying examples and userguide into build directory"
-)
-
-add_custom_target(copy_install_dir ALL
-    COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_CURRENT_BINARY_DIR}/install"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/install"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/config"
-            "${CMAKE_CURRENT_BINARY_DIR}/install/config"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:vulsimgen>"
-            "${CMAKE_CURRENT_BINARY_DIR}/install/"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:vulrtlgen>"
-            "${CMAKE_CURRENT_BINARY_DIR}/install/"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:vul-signal-tracer>"
-            "${CMAKE_CURRENT_BINARY_DIR}/install/"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:vul-comp-creater>"
-            "${CMAKE_CURRENT_BINARY_DIR}/install/"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_BINARY_DIR}/vullib"
-            "${CMAKE_CURRENT_BINARY_DIR}/install/vullib"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_BINARY_DIR}/example"
-            "${CMAKE_CURRENT_BINARY_DIR}/install/example"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_BINARY_DIR}/example-component"
-            "${CMAKE_CURRENT_BINARY_DIR}/install/example-component"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_BINARY_DIR}/userguide"
-            "${CMAKE_CURRENT_BINARY_DIR}/install/userguide"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_BINARY_DIR}/doc/component"
-            "${CMAKE_CURRENT_BINARY_DIR}/install/doc/component"
-    DEPENDS vulsimgen vulrtlgen vul-signal-tracer vul-comp-creater copy_project_dirs
-    COMMENT "Copying build artifacts into install directory"
-)
-
-file(GLOB COMPONENT_PY CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tools/vulcomp_*.py")
-add_custom_target(component_tools ALL
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/sdk" "${CMAKE_CURRENT_BINARY_DIR}/sdk"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/tools/vulcomp" ${COMPONENT_PY}
-            "${CMAKE_CURRENT_BINARY_DIR}/"
-    COMMENT "Copying component CLI and generator SDK"
-)
-add_dependencies(vulcomp-core component_tools copy_project_dirs copy_vullib)
-add_dependencies(vul-comp-creater vulcomp-core component_tools)
-add_dependencies(vulsimgen component_tools)
-add_dependencies(vulrtlgen component_tools)
-add_dependencies(copy_install_dir vulcomp-core)
-add_custom_command(TARGET copy_install_dir POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_BINARY_DIR}/sdk" "${CMAKE_CURRENT_BINARY_DIR}/install/sdk"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:vulcomp-core>"
-            "${CMAKE_CURRENT_BINARY_DIR}/vulcomp" ${COMPONENT_PY}
-            "${CMAKE_CURRENT_BINARY_DIR}/install/"
-)
+include(cmake/stage_assets.cmake)

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "detail.hpp"
+#include "configexpr.hpp"
 
 namespace vulmodule::detail {
 

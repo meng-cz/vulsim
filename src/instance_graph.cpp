@@ -1,4 +1,7 @@
 #include "instance_graph.h"
+#include "elaboration/definition.hpp"
+#include "configexpr.hpp"
+#include "module/instance.hpp"
 #include <array>
 
 ConcreteChildIndex::ConcreteChildIndex(const VulStaticModuleInstance &parent) {

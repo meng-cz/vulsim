@@ -1,6 +1,7 @@
 #include "session.hpp"
+#include "component/package.hpp"
 #include "component/generator_detail.hpp"
-#include "rtlgen/common.hpp"
+#include "rtl_ports.hpp"
 
 #include <libxml/parser.h>
 #include <fstream>

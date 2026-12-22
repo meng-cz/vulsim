@@ -19,4 +19,4 @@
 // Convert the public declaration syntax to the handlers' required positional
 // prefix followed by canonical named attributes. Omitted attributes stay omitted
 // so an implicit handshake remains distinguishable from handshake=false.
-cppparse::MacroEntry normalizeDeclaration(const cppparse::MacroEntry &entry, const string &location = "");
+cppparse::MacroEntry normalizeDeclaration(const cppparse::MacroEntry &entry, const std::string &location = "");

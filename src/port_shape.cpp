@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "port_shape.h"
+#include "module/transactions.hpp"
 #include "configexpr.hpp"
 #include <regex>
 

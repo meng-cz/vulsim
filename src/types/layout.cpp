@@ -1,4 +1,5 @@
 #include "layout.hpp"
+#include "type.h"
 #include "specialize.hpp"
 
 #include <optional>

@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "module_parser.hpp"
+#include "component/package.hpp"
 
 #include "common.hpp"
 #include "context.hpp"

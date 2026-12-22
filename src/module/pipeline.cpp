@@ -13,7 +13,8 @@
 // limitations under the License.
 
 #include "detail.hpp"
-#include "apiinline/request.hpp"
+#include "apiinline/utils.hpp"
+#include "call_analysis.hpp"
 #include "port_shape.h"
 #include <regex>
 #include <set>

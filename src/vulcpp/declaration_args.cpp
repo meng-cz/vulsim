@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "declaration_args.hpp"
+#include "type.h"
 
 #include "common.hpp"
 #include "../stringop.hpp"

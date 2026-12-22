@@ -1,4 +1,8 @@
 #include "session.hpp"
+#include "project.h"
+#include "component/package.hpp"
+#include "elaboration/definition.hpp"
+#include "type.h"
 #include "component/generator_detail.hpp"
 #include "instance_graph.h"
 #include "cppparse.hpp"

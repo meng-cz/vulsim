@@ -14,7 +14,9 @@
 
 #pragma once
 
-#include "module.h"
+#include "declaration.hpp"
+#include "instance.hpp"
+#include "instantiate.hpp"
 
 namespace vulmodule::detail {
 
@@ -38,9 +40,5 @@ string concreteChildExpr(const string &expr, const VulStaticConfigLib &config);
 void staticalizeTicks(InstantiationContext &ctx);
 void staticalizeConnections(InstantiationContext &ctx);
 void analyzePipelines(VulStaticModuleInstance &mod);
-
-string joinCode(const vector<string> &lines);
-vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name);
-string activeConstexprCode(string text, const VulStaticConfigLib &config);
 
 } // namespace vulmodule::detail

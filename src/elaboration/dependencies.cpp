@@ -1,5 +1,6 @@
 #include "session.hpp"
-#include "module/detail.hpp"
+#include "elaboration/definition.hpp"
+#include "module/call_analysis.hpp"
 #include "instance_graph.h"
 #include "port_shape.h"
 

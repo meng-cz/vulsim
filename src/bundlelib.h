@@ -16,7 +16,6 @@
 
 #include "errormsg.hpp"
 #include "configlib.h"
-#include "type.h"
 
 #include <vector>
 #include <string>
@@ -51,7 +50,7 @@ VulTempBundleMember parseMemberDeclaration(const string &decl);
 
 struct VulTempBundle {
     BundleName                      name;
-    Comment                         comment;
+    string                          comment;
     vector<VulTempBundleMember>     members;
     vector<VulTempEnumMember>       enum_members;   // if not empty, other members must be empty
     bool                            is_alias = false; // if true, all other fields only contain single member: alias_target

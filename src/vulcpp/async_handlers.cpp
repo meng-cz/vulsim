@@ -66,8 +66,11 @@ class ConnectAsync : public VCPPModuleHandler {
     }
 };
 
-VCPPModuleAutoRegisterHandler<AsyncEndpoint<true>> enq;
-VCPPModuleAutoRegisterHandler<AsyncEndpoint<false>> deq;
-VCPPModuleAutoRegisterHandler<AsyncQueue> queue;
-VCPPModuleAutoRegisterHandler<ConnectAsync> connect;
 } // namespace
+
+void VCPPModuleHandlerRegistry::registerAsyncHandlers() {
+    register_handler(std::make_unique<AsyncEndpoint<true>>());
+    register_handler(std::make_unique<AsyncEndpoint<false>>());
+    register_handler(std::make_unique<AsyncQueue>());
+    register_handler(std::make_unique<ConnectAsync>());
+}

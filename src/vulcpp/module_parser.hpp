@@ -14,7 +14,9 @@
 
 #pragma once
 
-#include "../project.h"
+#include "module/declaration.hpp"
+
+namespace vulcomponent { struct Selection; }
 
 #include <unordered_map>
 

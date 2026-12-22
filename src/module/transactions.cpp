@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "detail.hpp"
+#include "configexpr.hpp"
 #include <algorithm>
 #include <optional>
 #include <unordered_set>
