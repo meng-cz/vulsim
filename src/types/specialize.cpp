@@ -669,6 +669,30 @@ class Resolver {
         if (!isBasicVulType(t) && !isValidIdentifier(t)) throw VulException("E_ARG: malformed type " + t);
     }
 
+    // Walk guards before expanding references in their bodies. An inactive
+    // group is syntax-checked without resolving parameters or child exports.
+    void stagedDeclarations(const MacroEntry &entry, vector<MacroEntry> *selected) {
+        for (auto &item : parseNestedMacroEntriesPreservingPositions(entry, context)) {
+            VulErrorContextGuard guard{item.name + " at " + location(context, item)};
+            if (item.name == "WHEN") {
+                if (!item.has_body) throw VulException("E_ARG: WHEN expects a block");
+                const auto enabled = number(item.args.at(0), nullptr, !selected);
+                stagedDeclarations(item, enabled ? selected : nullptr);
+                continue;
+            }
+            if (!((item.name == "STAGE" && item.has_body) ||
+                  (item.name == "PIPEVAR" && !item.has_body)))
+                throw VulException("E_SP_POS: expected STAGE block or PIPEVAR declaration");
+            if (!selected) {
+                if (item.name == "PIPEVAR") typeSyntax(item.args.at(1));
+                continue;
+            }
+            for (auto &arg : item.args) arg = expand(arg);
+            for (auto &line : item.body) line = expand(line);
+            selected->push_back(std::move(item));
+        }
+    }
+
     void checkInactive(const MacroEntry &entry, bool compile_time) {
         const auto &kind = entry.name;
         const auto &args = entry.args;
@@ -697,6 +721,7 @@ class Resolver {
         // be inactive. normalizeDeclaration already checked its syntax.
         if (compile_time || kind == "CHILD_INSTANCE" || kind == "SERVICE_IMPL" || kind == "QUERY_IMPL") return;
         if (scope == Scope::Interface) validateInterfaceEntries({entry}, context);
+        if (kind == "STAGED_PIPELINE") stagedDeclarations(entry, nullptr);
         VCPPModuleContext scratch;
         VCPPModuleHandlerRegistry::instance().run(scratch, entry);
         auto checkTransaction = [&](const auto &port) {
@@ -921,7 +946,8 @@ public:
         // and order. Only a reference across a template boundary hoists one.
         for (auto &entry : active) {
             for (auto &arg : entry.args) arg = expand(arg);
-            for (auto &line : entry.body) line = expand(line);
+            if (entry.name == "STAGED_PIPELINE") stagedDeclarations(entry, &entry.selected_body);
+            else for (auto &line : entry.body) line = expand(line);
             // Independently declared structures with the same local name
             // must not become interchangeable at a transaction boundary.
             auto promote = [&](const string &name) {

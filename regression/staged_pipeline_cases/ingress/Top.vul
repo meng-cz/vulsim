@@ -1,0 +1,42 @@
+#pragma once
+#include "header.uh"
+
+STAGED_PIPELINE(p, IREG(x, uint32_t), OREG(y, Data), OVALID(done)) {
+    STAGE(copy) { y.get = x; }
+}
+SERVICE(submit, ready=p.can_push(), ARG(uint32_t) word) {
+    if constexpr (true) p.pushnext(word);
+    else p.pushnext(0U);
+}
+SERVICE(other) { if constexpr (false) p.flush(); }
+QUERY(data, uint32_t) { return y.get; }
+QUERY(valid, bool) { return done; }
+
+STAGED_PIPELINE(slow, IREG(input, uint32_t), OREG(result, uint32_t), OVALID(complete)) {
+    STAGE(wait_once) {
+        STATE(waited, bool);
+        if (!waited.get()) {
+            waited.setnext(true);
+            wait_once.stall();
+        }
+        result = input;
+    }
+}
+REGISTER(seq, uint32_t);
+TICK_IMPL() {
+    if constexpr (false) { p.stall(); p.pushnext(7U); }
+    seq.setnext(seq.get() + 1U);
+    uint32_t value = 111U;
+    const bool ok = slow.can_push();
+    switch (seq.get()) {
+        case 0:
+            value = 110U;
+            if (!slow.can_push()) return;
+        case 1:
+            if (ok) slow.pushnext(value);
+            break;
+        default: break;
+    }
+}
+QUERY(slow_data, uint32_t) { return result; }
+QUERY(slow_valid, bool) { return complete; }

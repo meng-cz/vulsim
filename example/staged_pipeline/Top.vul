@@ -1,0 +1,30 @@
+#pragma once
+#include "header.uh"
+
+CHILD_INSTANCE(Producer, source);
+CONNECT_CR_S(source, issue, submit);
+USE_CHILD_QUERY(source, count, accepted, uint32_t);
+USE_CHILD_QUERY(source, tries, attempted, uint32_t);
+REQUEST(sink, handshake=true, ARG(uint32_t) data);
+
+STAGED_PIPELINE(scale, IREG(x, uint32_t), OREG(y, uint32_t), OVALID(done)) {
+    STAGE(compute) {
+        STATE(age, uint32_t) { age = 1U; }
+        age.setnext(age.get() + 1U);
+        product = x * 10U + age.get();
+    }
+    PIPEVAR(product, uint32_t);
+    STAGE(writeback) {
+        if (!sink(product)) writeback.stall();
+        y = product;
+    }
+}
+
+SERVICE(submit, ready=scale.can_push(), ARG(uint32_t) data) {
+    scale.pushnext(data);
+}
+
+QUERY(count, uint32_t) { return accepted(); }
+QUERY(tries, uint32_t) { return attempted(); }
+QUERY(valid_out, bool) { return done; }
+QUERY(value_out, uint32_t) { return y; }

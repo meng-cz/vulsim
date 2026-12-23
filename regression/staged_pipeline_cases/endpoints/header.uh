@@ -1,0 +1,13 @@
+#pragma once
+#include <defhelper.hpp>
+
+ENUM(Parity) { Even, Odd };
+STRUCT(Word) {
+    Int<12> data;
+    Parity parity;
+};
+HELPER() {
+    inline uint32_t unpack_word(Word x) {
+        return x.data.to<uint32_t>() * 2U + (uint32_t(x.parity) == uint32_t(Parity::Odd) ? 1U : 0U);
+    }
+}

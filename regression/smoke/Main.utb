@@ -20,6 +20,8 @@ REQUEST(launch, handshake=true, ARG(uint32_t) value);
 QUERY(valid, bool);
 QUERY(answer, uint32_t);
 QUERY(copy, uint32_t);
+QUERY(staged_valid, bool);
+QUERY(staged_result, uint32_t);
 REQUEST(storage, ARG(uint32_t) cmd, ARG(uint32_t) a, ARG(uint32_t) b,
         ARG(uint32_t) x, ARG(uint32_t) y, RESP(Sample) result);
 
@@ -191,10 +193,14 @@ SIMULATION() {
         check("valid", valid(), i >= 2 && i % 2 == 0);
         if (valid()) check("answer", answer(), 100 + i - 2 + 1);
         check("copy", copy(), i ? 100 + ((i - 1) & ~1U) : 0);
+        check("staged_valid", staged_valid(), i >= 2 && i % 2 == 0);
+        check("staged_result", staged_result(), i >= 2 ? 7 : 0);
     }
     sim_reset();
     check("reset valid", valid(), 0);
     check("reset copy", copy(), 0);
+    check("reset staged_valid", staged_valid(), 0);
+    check("reset staged_result", staged_result(), 0);
 
     // The oracle uses only native arithmetic. Full enumerates every pair of bytes.
     auto compute = [&](uint32_t x, uint32_t y) {

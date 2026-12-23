@@ -1,0 +1,43 @@
+#pragma once
+#include "header.uh"
+
+REQUEST(inspect, dims=[2], ARG(uint32_t) tag, ARG(bool) blocked, RESP(uint32_t) decision);
+
+STAGED_PIPELINE(p, IREG(x, uint32_t), OREG(y, uint32_t), OVALID(done)) {
+    STAGE(young) {
+        constexpr uint32_t index = 0U;
+        constexpr bool drop = index == 1U;
+        uint32_t mode = 0;
+        if constexpr (drop) inspect<index>(0U, false, mode);
+        inspect<index>(x, young.isstalled(), mode);
+        if (mode & 2U) young.flush();
+        if (mode & 1U) young.stall();
+        data = x;
+    }
+    PIPEVAR(data, uint32_t);
+    STAGE(old) {
+        uint32_t mode = 0;
+        inspect<1>(data, old.isstalled(), mode);
+        if (mode & 2U) old.flush();
+        if (mode & 1U) old.stall();
+        y = data;
+    }
+}
+
+WIRE(offer, uint32_t) { offer = 0U; }
+SERVICE(drive, priority=10, ARG(uint32_t) word, ARG(bool) hold, ARG(bool) clear) {
+    offer = word;
+    if (hold) p.stall();
+    if (clear) p.flush();
+}
+
+REGISTER(last, uint32_t);
+TICK_IMPL() {
+    if (offer && p.can_push()) {
+        p.pushnext(offer);
+        last.setnext(offer);
+    }
+}
+QUERY(accepted, uint32_t) { return last; }
+QUERY(valid_out, bool) { return done; }
+QUERY(value_out, uint32_t) { return y; }

@@ -61,6 +61,7 @@ struct RTLGenResult {
     std::map<string, SignalTrace> signal_traces;
     vector<PipelineRTLUnit> pipelines;
     bool has_logic_submodule = true;
+    vector<string> config_header;
     vector<string> logic_hls_codes;
     vector<pair<string, string>> logic_port_bindings;
     VulDebugLocs logic_hls_debug;
@@ -107,7 +108,8 @@ LogicRTLResult appendLogicRTL(
 vector<string> genVerilatorTestMainCpp(
     const VulStaticProject &project,
     const string &top_verilator_class_name = "",
-    VulDebugLines *source_map = nullptr
+    VulDebugLines *source_map = nullptr,
+    bool journal = false
 );
 
 } // namespace rtlgen

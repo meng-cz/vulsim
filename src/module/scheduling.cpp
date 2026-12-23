@@ -16,6 +16,7 @@
 #include "instance.hpp"
 #include "errormsg.hpp"
 #include "instance_graph.h"
+#include <algorithm>
 #include <deque>
 #include <set>
 
@@ -111,10 +112,17 @@ void Domain::resolve(const Endpoint &start, vector<BlockId> &targets) const {
 }
 
 static void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
-                               std::deque<Instance> &roots) {
+                               std::deque<Instance> &roots, std::ostream *explain) {
     VulErrorContextGuard top_guard("Setting up update sequence for instance '" + top->simClassName() + "'");
     const auto domain = indexDomain(top);
     roots.insert(roots.end(), domain.boundaries.begin(), domain.boundaries.end());
+    for (const auto &inst : domain.members)
+        if (std::any_of(inst->tick_blocks.begin(), inst->tick_blocks.end(),
+                        [](const auto &tick) { return !tick.staged_pipeline.empty(); })) {
+            scheduleActions(domain, callbacks, explain);
+            return;
+        }
+    if (top->module_name == "SimTop" && top->filepath.empty()) return; // hardware-only, other domain
     const auto callers = analyzeCalls(domain, buildCallGraph(domain), callbacks);
 
     VulErrorContextGuard order_guard("Determining instance update order");
@@ -124,20 +132,22 @@ static void setupLocalSequence(const Instance &top, vector<ServiceCallback> &cal
 }
 } // namespace vulmodule::scheduling
 
-void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks) {
+void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks,
+                         std::ostream *explain) {
     using namespace vulmodule::scheduling;
     std::deque<Instance> roots;
-    setupLocalSequence(top, callbacks, roots);
+    setupLocalSequence(top, callbacks, roots, explain);
     // Only the synthetic top has TestMain callbacks. A clocked subtree can
     // still have private transactions, priority constraints and pipelines.
     vector<ServiceCallback> no_callbacks;
     while (!roots.empty()) {
         auto root = std::move(roots.front());
         roots.pop_front();
-        if (root->children.empty()) {
+        if (root->children.empty() && std::none_of(root->tick_blocks.begin(), root->tick_blocks.end(),
+                [](const auto &tick) { return !tick.staged_pipeline.empty(); })) {
             root->update_seq = {root->instance_id};
             continue;
         }
-        setupLocalSequence(root, no_callbacks, roots);
+        setupLocalSequence(root, no_callbacks, roots, explain);
     }
 }

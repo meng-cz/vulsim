@@ -1,0 +1,17 @@
+#pragma once
+#include "header.uh"
+
+CHILD_INSTANCE(Arbiter, arb);
+USE_CHILD_SERVICE(arb, mark, reserve);
+USE_CHILD_SERVICE(arb, sample, inspect, RESP(uint32_t) value);
+
+STAGED_PIPELINE(p, OREG(y, uint32_t)) {
+    STAGE(first) {}
+    STAGE(second) { inspect(sampled); }
+    PIPEVAR(sampled, uint32_t);
+    STAGE(third) {
+        reserve();
+        y = sampled;
+    }
+}
+QUERY(value_out, uint32_t) { return y; }

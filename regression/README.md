@@ -19,7 +19,7 @@
 | 路径 | lite | full |
 | --- | --- | --- |
 | C++ 仿真 | 编译并运行所有工程。冒烟工程和流水线空泡工程运行短序列，流水线回调工程逐周期检查握手和调用顺序，其他工程用 `-O0` 加快编译，保留原有测试输入 | 所有工程使用生成的 `run.sh`，冒烟工程增加随机和穷举输入 |
-| 原生 RTL、CIRCT RTL | 冒烟、流水线空泡、流水线回调和宽算术拆分工程运行短序列仿真，分频阵列、时钟调度和跨域转接工程执行完整序列。其余工程使用 Verilator 生成模型，按模型头文件编译检查实际 C++ 驱动，检查端口访问和类型是否匹配 | 所有工程编译、链接并运行 Verilator 模型，检查周期行为 |
+| 原生 RTL、CIRCT RTL | 冒烟、流水线空泡、流水线回调、显式分级流水线和宽算术拆分工程运行短序列仿真，分频阵列、时钟调度和跨域转接工程执行完整序列。其余工程使用 Verilator 生成模型，按模型头文件编译检查实际 C++ 驱动，检查端口访问和类型是否匹配 | 所有工程编译、链接并运行 Verilator 模型，检查周期行为 |
 | Python 专项 | 运行全部脚本。声明、实例数组、流水线和预制件专项减少重复仿真或配置组合，保留生成、结构和诊断检查 | 运行全部配置、负例和仿真 |
 
 例如，修改数组端口后，`lite` 会检查矩阵阵列、DMA、查询和流水线实例等路径。[子实例数组专项](generator_array_instances.py) 会统计 2×2 示例和 4×4 矩阵阵列生成的类、RTL 模块及实例数量，检查单个坐标的波形，并通过 C++ 和原生 RTL 仿真核对按列绑定参数及嵌套实例的计算结果。`full` 还会验证不同父模块复用同一子模块时的流水线请求回调，并检查二维实例 `arr[0][0]` 和一维实例 `arr__0[0]` 能否独立读出各自的值。其余工程的 RTL 输出和时序由 `full` 逐一验证。
@@ -44,6 +44,26 @@
 
 [参考模型](pipeline_bubbles/Main.utb) 在发射时根据输入和目标周期预测每次服务调用，检查 `push` 返回时没有提前触发流水线回调，逐周期核对事务编号、参数、调用顺序、有效位和写回数据。空泡期间检查输出保持，复位后检查已清除的输入不会继续发出请求。测试失败时日志给出随机种子、周期、检查项和实际值、期望值。
 
+[显式分级工程](staged_pipeline/Main.utb) 在三个后端逐拍检查阻塞、刷新、回调顺序、非零初值的 STATE 和完成脉冲。[专项](generator_staged_pipeline.py) 另从 VCD 核对逐级控制位、失败的请求尝试、边界字段、占用和私有状态，运行[寄存器入口示例](../example/staged_pipeline/README.md)，并测试方向、必写路径、端口冲突与调度诊断。其余正例在 `lite` 执行 C++ 仿真并生成两种 RTL，在 `full` 运行三路仿真，检查独立硬件顶层的发布目录并执行 Verilator 静态检查，包含[无输出的单级流水线](staged_pipeline_cases/empty/Top.vul)。
+
+[两槽穷举工程](staged_pipeline_cases/exhaustive/Main.utb) 从 4 种占用状态分别出发，枚举供数、整线停顿、整线清空、两级独立停顿和刷新共 128 种控制组合。每次先装入指定初态，执行一拍，再排空并核对两个槽的载荷。工程还用局部常量选择事务端口，验证 `if constexpr` 舍弃的调用不会占用端口。
+
+[五级参考模型](staged_pipeline_cases/model/Main.utb) 以 0x5a19 为种子，分别在 `lite` 和 `full` 运行 512 拍和 30,000 拍。每拍根据旧槽计算推进、取消及新占用，将所有执行级的 tag、年龄、阻塞位和调用顺序与测试台实际收到的值比对，另检查输入消费次数、交付顺序和占用守恒。其他正例覆盖[独立分频时钟和单级入口](staged_pipeline_cases/endpoints/Top.vul)、[跨实例穿插执行](staged_pipeline_cases/interleave/Top.vul)、[只有有效位](staged_pipeline_cases/valid_only/Top.vul)和[握手失败后补写](staged_pipeline_cases/resp_fallback/Top.vul)。
+
+[顶层入口工程](staged_pipeline_cases/submit/Main.utb) 将同一组数据和空拍同时送到固定延迟流水线和没有阻塞源的显式流水线，逐拍核对两者的结果。若接受资格取决于 `sim_execute()` 中的回调，专项要求生成器在测试台直接推送时报告顺序冲突。[分频阵列工程](staged_pipeline_cases/clocks/Main.utb) 检查固定流水线的跨级请求与显式级留位在独立时钟域内同时运行。
+
+[入口保护](staged_pipeline_cases/ingress/Top.vul) 检查 `switch` 跳转、局部只读条件和静态舍弃分支。[批量握手](staged_pipeline_cases/handshakes/Main.utb) 枚举两个槽的接受组合并逐个检查补写。[回调次序](staged_pipeline_cases/ordering/Main.utb) 检查赋值下标、闭包、立即服务和拒绝后的响应保持。[配置与复位](staged_pipeline_cases/constants/Top.vul) 的两种发布 RTL 在 `full` 中还由 [SystemVerilog 测试台](staged_pipeline_cases/constants/ReleaseProbe.sv) 直接驱动时钟和两轮复位，检查首拍输出、停顿和后续交付。
+
+单独运行可用 `--case` 选择工程，或将所有源码和诊断预期导出到新目录。时序判据、工具版本和结果见[验证记录](staged_pipeline_cases/README.md)。
+
+```bash
+python3 regression/generator_staged_pipeline.py --backend all
+python3 regression/generator_staged_pipeline.py --backend sim --case direct --case model
+work=$(mktemp -d)
+python3 regression/generator_staged_pipeline.py --emit "$work/cases"
+cat "$work/cases/cases.tsv"
+```
+
 [词法专项](apiinline_tokens.py) 调用 [C++ 用例](apiinline_tokens.cpp)，逐项比较原始词法器与 libclang 翻译单元返回的 Token 类别、文本和字节位置，检查 AST 访问、同长度源码改写后的缓存失效和嵌套实参切片。
 
 [生成路径检查](smoke_paths.py) 检查多文件头的依赖顺序、循环包含诊断和实现版本选择。文件索引用例覆盖顶层路径优先级、未引用重名、引用时报告全部冲突路径、大小写和旧扩展名提示。它还用阵列工程检查坐标绑定、通配连接和跟踪代码，用 DMA 工程检查事务调度和请求转发，并对含预制件的发布版 RTL 运行 Verilator lint。
@@ -64,6 +84,7 @@
 | --- | --- |
 | `REGISTER`、`WIRE`、`SERVICE`、`QUERY`、`TICK_IMPL` | 标量与数组、多写端口优先级、枚举状态、握手接受与拒绝、周期内传值和复位 |
 | `PIPELINE` | 有效位配对与无有效位两种声明，检查数据延迟、空拍和复位 |
+| `STAGED_PIPELINE` | 与固定延迟流水线共存，检查停顿后继续、自动有效位、输出保持和复位 |
 | `BRAM`、`ROM` | 双读双写、同址读旧值、高号写端口优先、单端口 1RW、双端口 ROM 文件初始化 |
 | `QUEUE` | 单宽与多宽、非二次幂深度、满队列并发出入、部分出入、回绕与清空 |
 | `SET`、`MAP`、`SYNCSET`、`SYNCMAP` | 单路与多路、组合读、同步读、读写优先级、同键并发写、哈希冲突、FIFO / LRU / MRU、删除与清空 |
@@ -189,3 +210,15 @@ VUL_REGRESSION_LEVEL=full build/check-smoke/run.sh
 第一遍运行短序列，第二遍增加随机存储访问和整数穷举。若要复现 CIRCT 路径，在生成命令中加入 `--circt`。若要复现 C++ 仿真，改用 `build/vulsimgen`。
 
 新增专项时，将 Python 脚本放在本目录，或在新建的子目录中提供 `Main.utb`。失败必须返回非零退出码。需要缩减耗时配置的 Python 专项可检查 `VUL_REGRESSION_LEVEL=lite`，单独运行时默认保留完整检查。涉及 CIRCT 的 Python 测试应遵循 `VUL_REGRESSION_CIRCT=0`。新增原语时，也请在冒烟工程中补充能区分关键配置的短序列和期望值。
+
+### 流水线诊断与 RTL 兼容性
+
+`lite` 与 `full` 均自动运行下列专项。也可在主项目构建后从仓库根目录单独运行。
+
+```bash
+python3 regression/generator_pipeline_debug.py
+python3 regression/generator_pipeline_rtl_fixes.py
+python3 regression/generator_release.py
+```
+
+第一个专项核对调度说明、按调用点统计的停顿、异名回调、拒绝握手、只读查询顺序、错误日志及改变输入后的回放。第二个专项覆盖嵌套寄存器索引、连续 case 标签、SystemVerilog 名称冲突和源码映射。第三个专项包含发布 RTL 检查与跨阶段错误定位。互斥请求和局部常量的正负例在 `generator_staged_pipeline.py` 中。详见[调试手册](../doc/userguide/9-debugging.md)。

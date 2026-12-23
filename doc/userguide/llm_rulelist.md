@@ -338,6 +338,15 @@ SIMULATION() {
 - `USE_CHILD_QUERY(instance, query, alias, T, dims=[...])` 的 T 是子 QUERY 的元素返回类型。无通配保持 T；多个通配依次在 T 外层嵌套 std::array。dims 省略时从通配形状推断，显式指定时必须逐维相同。
 - 使用 `auto values=alias(); values[i][j]` 访问通配 QUERY 快照；禁止旧的 `alias<...>()` 写法。子返回类型已有的数组维度在更内层保留，每次调用返回独立值副本。
 
+## STAGED_PIPELINE
+
+- [显式分级流水线](3-module.md#311-显式分级流水线-staged_pipeline)用 `STAGED_PIPELINE(p, IREG(x, T), OREG(y, U), OVALID(done)) { ... }`，所有端点可省略。至少一个 `STAGE(s) { ... }`，不写 latency、decomp、IVALID 或请求级数。
+- `PIPEVAR(word, T);` 只能放在相邻级之间。前级只写，后级只读。跨多级须逐级转交。首级读 IREG，末级写 OREG，外部读 OREG 和 OVALID。所有可能推进的路径都要完整定义输出，包括普通 return 和握手失败后的 RESP。
+- 老级先执行。受阻的存活级也执行。`s.isstalled()` 查询下游或整线阻塞，`s.stall();` 立即退出并留位，`s.flush();` 立即杀年轻项、关闭入口并继续执行。外部的 `p.stall();` 停止移动，`p.flush();` 清空并跳过整线。
+- `STATE(age, uint32_t) { age = 7U; }` 放在级体开头，默认零。IREG 和 STATE 初值块的 return 只结束当前初始化。get 只读拍首，setnext 单写且只在留位时生效。推进、取消、空槽和复位回到初值。
+- 声明 IREG 时用 `SERVICE(submit, ready=p.can_push(), ARG(T) data) { p.pushnext(data); }`，单写者整组送入。依赖本拍回调时使用[内部生产者](../../example/staged_pipeline/Producer.vul)。无 IREG 时首级每拍尝试生产，取不到数据需显式停顿。
+- 每个具体事务端口每拍最多尝试一次，拒绝后本拍不再重试，成功后停顿不会撤销副作用。批量 RESP 按槽检查接受位并补写未成功的字段。消费前可用 `if (s.isstalled()) s.stall();`，或用 STATE 保存响应。
+
 ## PIPELINE
 
 - `PIPELINE(name, latency, IREG(...), OREG(...), IVALID(...), OVALID(...)) { ... }` 只在模块实现中使用。普通计算流水线至少各有一个 IREG 和 OREG。输入在边沿 k 生效，输出在边沿 k+latency 生效。

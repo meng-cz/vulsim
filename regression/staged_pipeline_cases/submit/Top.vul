@@ -1,0 +1,26 @@
+#pragma once
+#include "header.uh"
+
+STAGED_PIPELINE(scale, IREG(x, uint32_t), OREG(y, uint32_t), OVALID(done)) {
+    STAGE(add) { ab = x + 1U; }
+    PIPEVAR(ab, uint32_t);
+    STAGE(mul) { y = ab * 3U; }
+}
+
+// Both implementations receive exactly the same sequence including bubbles.
+PIPELINE(fixed, 2, IREG(input, uint32_t), IVALID(active),
+         OREG(output, uint32_t), OVALID(valid)) {
+    output = (input + 1U) * 3U;
+}
+WIRE(sent, bool) { sent = false; }
+SERVICE(issue, ready=scale.can_push(), ARG(uint32_t) data) {
+    scale.pushnext(data);
+    input.setnext(data);
+    sent = true;
+}
+TICK_IMPL() { active.setnext(sent); }
+
+QUERY(value_out, uint32_t) { return y; }
+QUERY(valid_out, bool) { return done; }
+QUERY(fixed_value, uint32_t) { return output; }
+QUERY(fixed_valid, bool) { return valid; }

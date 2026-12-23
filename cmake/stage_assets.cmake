@@ -67,7 +67,7 @@ file(GLOB component_scripts CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_D
 list(FILTER examples EXCLUDE REGEX "/__pycache__/|[.]py[co]$")
 list(FILTER sdk_files EXCLUDE REGEX "/__pycache__/|[.]py[co]$")
 vul_stage_assets(copy_project_dirs ${examples})
-vul_stage_assets(component_tools ${sdk_files} tools/vulcomp ${component_scripts})
+vul_stage_assets(component_tools tools/vul_pipeline_profile.py ${sdk_files} tools/vulcomp ${component_scripts})
 
 add_dependencies(vulsimgen copy_config copy_vullib component_tools)
 add_dependencies(vulrtlgen copy_config copy_vullib component_tools)

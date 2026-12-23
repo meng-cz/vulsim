@@ -1,0 +1,21 @@
+#pragma once
+#include "header.uh"
+
+// Exercise the instance scheduler without any staged pipelines.
+REGISTER(result, uint32_t);
+REQUEST(source, RESP(uint32_t) x);
+REQUEST(adjust, ARG(uint32_t) x, RESP(uint32_t) y);
+REQUEST(reserve, handshake=true);
+REQUEST(enable);
+
+SERVICE(trigger, ready=true, RESP(uint32_t) output) {
+    uint32_t x = 0U, y = 0U;
+    auto apply = [&]() { adjust(x, y); };
+    source(x);
+    apply();
+    bool accepted = reserve();
+    enable();
+    output = accepted ? 0U : y;
+    result.setnext(output);
+}
+QUERY(value, uint32_t) { return result.get(); }

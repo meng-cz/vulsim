@@ -1,0 +1,74 @@
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+QUERY(valid_out, bool);
+QUERY(value_out, uint32_t);
+
+GLOBAL() {
+    unsigned cycle = 0;
+    std::string events;
+    const unsigned tags[8] = {0, 1, 2, 2, 2, 3, 0, 0};
+    const unsigned ages[8] = {0, 7, 7, 8, 9, 7, 0, 0};
+    const unsigned values[8] = {0, 0, 0, 0, 17, 29, 37, 37};
+    void check(const char *name, unsigned got, unsigned want) {
+        if (got == want) return;
+        std::fprintf(stderr, "t=%u %s got %u expected %u (%s)\n", cycle, name, got, want, events.c_str());
+        std::exit(1);
+    }
+}
+
+// The callbacks are deliberately declared in a different order from execution.
+SERVICE(pop, ready=(cycle < 5), RESP(uint32_t) word) {
+    events += 'P';
+    word = cycle < 2 ? cycle + 1 : cycle == 4 ? 3U : 99U;
+}
+SERVICE(note, ARG(bool) blocked) {
+    events += 'N';
+    check("fetch.blocked", blocked, cycle == 3);
+}
+SERVICE(redirect, ARG(uint32_t) tag) {
+    events += 'R';
+    check("redirect.tag", tag, 2);
+}
+SERVICE(observe, ARG(uint32_t) tag, ARG(uint32_t) phase, ARG(bool) blocked) {
+    events += 'O';
+    check("ex.tag", tag, tags[cycle]);
+    check("ex.age", phase, ages[cycle]);
+    check("ex.blocked", blocked, cycle == 2 || cycle == 3);
+}
+SERVICE(sink, ready=(cycle >= 4), ARG(uint32_t) tag, ARG(uint32_t) data) {
+    events += 'W';
+    check("wb.tag", tag, cycle - 3);
+    check("wb.data", data, values[cycle]);
+}
+
+SIMULATION() {
+    const char *expected[] = {"NP", "ONP", "OR", "ON", "WONP", "WON", "WN", "N"};
+    // Reset once with both real slots occupied and a pending STATE update.
+    for (unsigned length : {3U, 8U}) {
+        check("callbacks before reset", events.size(), 0);
+        sim_reset();
+        check("callbacks during reset", events.size(), 0);
+        check("OVALID reset", valid_out(), 0);
+        check("OREG reset", value_out(), 0);
+        for (cycle = 0; cycle < length; ++cycle) {
+            sim_execute();
+            if (events != expected[cycle]) {
+                std::fprintf(stderr, "t=%u callbacks got %s expected %s\n", cycle, events.c_str(), expected[cycle]);
+                std::exit(1);
+            }
+            check("OREG before commit", value_out(), cycle ? values[cycle - 1] : 0);
+            events.clear();
+            sim_commit();
+            check("extra callbacks", events.size(), 0);
+            check("OVALID", valid_out(), cycle >= 4 && cycle <= 6);
+            check("OREG", value_out(), values[cycle]);
+        }
+    }
+    std::puts("STAGED direct PASS");
+}

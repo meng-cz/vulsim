@@ -44,16 +44,26 @@ void instantiateModule(
     const VulStaticBundleLib &global_bundles
 ) {
     auto reject_internal = [](const vector<string> &lines) {
-        static const std::regex reserved(R"(\b__vul_(?:idx_|array_idx_|store_|pipeline_|async_)\w*)");
+        static const std::regex reserved(R"(\b__vul_(?:idx_|array_idx_|store_|pipeline_|sp_|async_)\w*)");
         for (const auto &line : cppparse::stripComments(lines).lines)
             if (std::regex_search(line, reserved)) throw VulException("Internal generated names are not a user API");
     };
     reject_internal(temp.helper_codes);
+    for (const auto &pipe : temp.staged_pipelines) {
+        for (const auto &input : pipe.iregs) reject_internal(input.reset_codelines);
+        for (const auto &stage : pipe.stages) {
+            reject_internal(stage.codelines);
+            for (const auto &state : stage.states) reject_internal(state.reset_codelines);
+        }
+    }
     for (const auto &pipe : temp.pipelines) reject_internal(pipe.codelines);
     for (const auto &reg : temp.registers) reject_internal(reg.reset_codelines);
     for (const auto &wire : temp.wires) reject_internal(wire.reset_codelines);
     for (const auto &block : temp.tick_blocks) reject_internal(block);
-    for (const auto &service : temp.services) reject_internal(service.codelines);
+    for (const auto &service : temp.services) {
+        reject_internal({service.cond});
+        reject_internal(service.codelines);
+    }
     for (const auto &query : temp.queries) reject_internal(query.codelines);
     instance.filepath = temp.filepath;
     instance.simulation_headers = temp.simulation_headers;
@@ -95,5 +105,6 @@ void instantiateModule(
     instance.helper_codes = temp.helper_codes;
     instance.helper_codes_debug = temp.helper_codes_debug;
     instance.declaration_locs = temp.declaration_locs;
+    instance.staged_pipelines = temp.staged_pipelines;
     vulmodule::detail::analyzePipelines(instance);
 }

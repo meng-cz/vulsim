@@ -1,0 +1,40 @@
+#pragma once
+#include "header.uh"
+
+CHILD_INSTANCE(Rows, rows);
+USE_CHILD_SERVICE(rows, fetch, readRow);
+REQUEST(input, RESP(uint32_t) x);
+REQUEST(deliver, handshake=true, ARG(uint32_t) word, RESP(uint32_t) reply);
+
+STAGED_PIPELINE(path, OREG(result, uint32_t), OVALID(done)) {
+    STAGE(issue) {
+        if (issue.isstalled()) issue.stall();
+        uint32_t x = 0U;
+        input(x);
+        uint32_t word = 0U;
+        if (x & 1U) readRow(true, word);
+        else readRow(false, word);
+        if ((x & 2U) != 0U) {
+            if (!deliver(x + word, result)) issue.stall();
+        } else {
+            if (!deliver(x ^ word, result)) issue.stall();
+        }
+    }
+}
+
+SERVICE(control, ARG(bool) pause) {
+    constexpr uint32_t width = 8U;
+    constexpr bool gate = width == 8U;
+    if constexpr (gate) {
+        constexpr bool gate = false;
+        if constexpr (gate) path.flush();
+    }
+    if constexpr (gate) { if (pause) path.stall(); }
+    else path.flush();
+}
+TICK_IMPL() {
+    constexpr bool disable = false;
+    if constexpr (disable) path.flush();
+}
+QUERY(readyValue, bool) { return done; }
+QUERY(answer, uint32_t) { return result; }

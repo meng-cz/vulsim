@@ -1,0 +1,21 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+QUERY(valid_out, bool);
+
+SIMULATION() {
+    const bool expected[] = {0, 0, 1, 0, 1, 0, 1, 0};
+    sim_reset();
+    for (unsigned t = 0; t < 8; ++t) {
+        sim_nextcycle();
+        if (valid_out() != expected[t]) {
+            std::fprintf(stderr, "t=%u OVALID got %d expected %d\n", t, valid_out(), expected[t]);
+            std::exit(1);
+        }
+    }
+    std::puts("STAGED valid_only PASS");
+}

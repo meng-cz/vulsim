@@ -1,0 +1,16 @@
+#pragma once
+#include "header.uh"
+
+// No data fields on this boundary. It must still hold a token for a cycle.
+STAGED_PIPELINE(p, OVALID(done)) {
+    STAGE(source) {
+        STATE(waiting, bool);
+        waiting.setnext(true);
+        // A stall inside the loop exits the entire stage.
+        for (uint32_t i = 0; i < 2U; ++i) {
+            if (!waiting.get() && i == 1U) source.stall();
+        }
+    }
+    STAGE(finish) {}
+}
+QUERY(valid_out, bool) { return done; }

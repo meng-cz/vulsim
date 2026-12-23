@@ -65,6 +65,9 @@ struct MacroEntry {
     bool has_body = false;
     std::vector<std::string> body;
     std::vector<LinePosition> body_pos;
+    // Declarations selected during specialization of a structured body.
+    // Keep their original coordinates, including multiple entries on a line.
+    std::vector<MacroEntry> selected_body;
 };
 
 MacroEntry parseMacroFragment(const std::string& text, LinePosition origin);

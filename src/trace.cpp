@@ -129,7 +129,10 @@ VulTraceTable parseTraceOptions(const VulStaticProject &project, const vector<Vu
                 // Naming a transaction selects the entire port, including
                 // its argument and response subtrees, for that coordinate.
                 if (matches(rule->signal, path) ||
-                    (signal.kind != TraceKind::Register && rule->signal.size() == 1 &&
+                    (signal.kind == TraceKind::Stage && rule->signal.size() == 1 &&
+                     rule->signal.front().base != "*" && matches(rule->signal.front(), path.front())) ||
+                    (signal.kind != TraceKind::Register && signal.kind != TraceKind::Stage &&
+                     rule->signal.size() == 1 &&
                      matches(rule->signal.front(), path.front()))) {
                     rule->matched = selected = true;
                 }
@@ -142,8 +145,19 @@ VulTraceTable parseTraceOptions(const VulStaticProject &project, const vector<Vu
         for (const auto &reg : node->registers) {
             vector<FlatField> fields;
             uint32_t offset = 0;
-            flatten_member({reg.name, reg.signature, reg.dims}, bundles, reg.name, offset, fields);
+            const auto &prefix = reg.trace_path.empty() ? reg.name : reg.trace_path;
+            flatten_member({prefix, reg.signature, reg.dims}, bundles, prefix, offset, fields);
             for (const auto &f : fields) select({f.name, f.width, f.is_fixint, f.is_signed});
+        }
+        // Combinational events are sampled once during this local clock's
+        // execute phase. Occupancy and payloads above are committed values.
+        for (uint32_t index = 0; index < node->tick_blocks.size(); ++index) {
+            const auto &tick = node->tick_blocks[index];
+            if (tick.staged_pipeline.empty() || tick.stage_name == "__vul_sp_input") continue;
+            const auto prefix = tick.staged_pipeline + "." + tick.stage_name + ".";
+            for (const auto *control : {"present", "kill", "eval", "blocked", "stop", "flush", "fire"})
+                select({prefix + control, 1, false, false, TraceKind::Stage, index});
+            select({prefix + "stall_site", 32, false, false, TraceKind::Stage, index});
         }
         auto transaction = [&](const string &port, const VulStaticReqServ &decl,
                                const vector<ConfigRealValue> &dims, uint32_t slot) {

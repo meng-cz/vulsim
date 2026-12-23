@@ -15,6 +15,7 @@
 #pragma once
 
 #include "common.hpp"
+#include <iosfwd>
 #include <map>
 #include <memory>
 #include <utility>
@@ -34,6 +35,15 @@ struct VulTickBlock {
     VulDebugLocs codelines_debug;
     vector<ReqServName> external_requests; // synthetic TestMain sources, in declaration order
     VulDebugLoc declaration_loc;
+    string staged_pipeline, stage_name; // Empty for an ordinary tick.
+};
+
+// A domain with explicit stages can interleave different ticks of an
+// instance with its children. The harness invokes these actions directly.
+struct VulScheduledAction {
+    VulInstanceID instance;
+    size_t index;
+    bool fixed_pipeline;
 };
 
 // Clock zero is the existing top-level clk. Every derived clock follows
@@ -62,4 +72,5 @@ struct ServiceCallback {
 };
 
 struct VulStaticModuleInstance;
-void setupUpdateSequence(std::shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks);
+void setupUpdateSequence(std::shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks,
+                         std::ostream *explain = nullptr);

@@ -1,0 +1,16 @@
+#pragma once
+#include "header.uh"
+
+REQUEST(issue, handshake=true, ARG(uint32_t) data);
+REGISTER(sent, uint32_t);
+REGISTER(attempts, uint32_t);
+
+TICK_IMPL() {
+    if (sent.get() < 3U) {
+        attempts.setnext(attempts.get() + 1U);
+        if (issue(sent.get() + 1U)) sent.setnext(sent.get() + 1U);
+    }
+}
+
+QUERY(count, uint32_t) { return sent; }
+QUERY(tries, uint32_t) { return attempts; }

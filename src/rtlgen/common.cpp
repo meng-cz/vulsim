@@ -14,11 +14,57 @@
 
 #include "detail.hpp"
 #include "common.hpp"
+#include "backend/rtl_names.hpp"
 #include "apiinline/utils.hpp"
 #include <cctype>
 
 namespace rtlgen {
 namespace detail {
+// The VUL framework and RTLzz emit one declaration per line. Only accept
+// declarations here: a use, debug comment or child port is not a new signal.
+string declaredSignal(const string &line) {
+    auto i = line.find_first_not_of(" \t");
+    if (i == string::npos) return {};
+    auto token = [&]() {
+        auto begin = i;
+        while (i < line.size() && (std::isalnum(static_cast<unsigned char>(line[i])) ||
+                                   line[i] == '_' || line[i] == '$')) ++i;
+        auto value = line.substr(begin, i - begin);
+        i = line.find_first_not_of(" \t", i);
+        return value;
+    };
+    const auto kind = token();
+    if (kind != "logic" && kind != "wire" && kind != "reg" && kind != "input" &&
+        kind != "output" && kind != "inout") return {};
+    while (i < line.size()) {
+        if (line[i] == '[') {
+            auto end = line.find(']', i);
+            if (end == string::npos) return {};
+            i = line.find_first_not_of(" \t", end + 1);
+        } else {
+            auto name = token();
+            if (name != "logic" && name != "wire" && name != "reg" &&
+                name != "signed" && name != "unsigned") return name;
+        }
+    }
+    return {};
+}
+
+UserIdentifiers::UserIdentifiers(const RTLGenContext &ctx) {
+    for (const auto &port : ctx.rtl_ports) occupied.insert(declaredSignal(port));
+    for (const auto &decl : ctx.rtl_decl) occupied.insert(declaredSignal(decl));
+}
+
+string UserIdentifiers::emit(const string &name, vector<string> &lines) const {
+    if (!occupied.contains(name) && !pred::rtl_names::isSystemVerilogKeyword(name))
+        return name;
+    // The VUL parser reserves __vul_ and generated wires use other prefixes.
+    // Keep original names in HLS, endpoint lookups and instance paths.
+    const auto emitted = "__vul_sv_" + name;
+    lines.push_back("// VUL_SV_NAME " + name + " " + emitted + "\n");
+    return emitted;
+}
+
 void addArrayPort(RTLGenContext &ctx, string &inst, const string &prefix, unsigned count,
                   const string &name, unsigned width, bool input) {
     const string wire = prefix + name;

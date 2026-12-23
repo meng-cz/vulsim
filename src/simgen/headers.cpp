@@ -17,57 +17,6 @@
 #include "toposort.hpp"
 
 namespace simgen {
-namespace detail {
-
-string _genStaticMemberTypeStr(const VulStaticBundleMember &member) {
-    string type_str;
-    string base_type = member.type.toString();
-    if (!member.dims.empty()) {
-        for (const auto &dim : member.dims) {
-            type_str += "std::array<";
-        }
-        type_str += base_type;
-        for (uint32_t i = member.dims.size(); i > 0; i--) {
-            type_str += ", " + std::to_string(member.dims[i-1]) + ">";
-        }
-    } else {
-        type_str = base_type;
-    }
-    return type_str;
-}
-
-vector<string> _genStaticBundle(const VulStaticBundle &bundle) {
-    vector<string> out_lines;
-
-    if (bundle.is_alias) {
-        if (!bundle.members.empty()) {
-            string alias_target = _genStaticMemberTypeStr(bundle.members[0]);
-            out_lines.push_back("using " +  bundle.name + " = " + alias_target + ";\n");
-        }
-    } else if (!bundle.enum_members.empty()) {
-        out_lines.push_back("enum class " + bundle.name + " {\n");
-        for (const auto &enum_member : bundle.enum_members) {
-            if (enum_member.has_value) {
-                out_lines.push_back(CodeTab + enum_member.name + " = " + std::to_string(enum_member.value) + ",\n");
-            } else {
-                out_lines.push_back(CodeTab + enum_member.name + ",\n");
-            }
-        }
-        out_lines.push_back("};\n");
-    } else {
-        out_lines.push_back("struct " + bundle.name + " {\n");
-        for (const auto &member : bundle.members) {
-            string type_str = _genStaticMemberTypeStr(member);
-            out_lines.push_back(CodeTab + type_str + " " + member.name + ";\n");
-        }
-        out_lines.push_back("};\n");
-    }
-
-    return out_lines;
-}
-
-} // namespace detail
-
 using namespace detail;
 
 bool usesTestApi(const VulStaticTestHarnessModule &test) {
@@ -138,10 +87,6 @@ vector<string> genStaticGlobalHelperHeaderCode(const vector<string> &helper_code
         }
     }
     return out_lines;
-}
-
-vector<string> genStaticBundle(const VulStaticBundle &bundle) {
-    return _genStaticBundle(bundle);
 }
 
 vector<string> genStaticBundleHeaderCode(const VulStaticBundleLib &bundlelib) {

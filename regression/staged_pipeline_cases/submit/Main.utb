@@ -1,0 +1,37 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(issue, handshake=true, ARG(uint32_t) data);
+QUERY(value_out, uint32_t);
+QUERY(valid_out, bool);
+QUERY(fixed_value, uint32_t);
+QUERY(fixed_valid, bool);
+
+SIMULATION() {
+    for (unsigned length : {2U, 16U}) {
+        sim_reset();
+        unsigned held = 0;
+        for (unsigned t = 0; t < length; ++t) {
+            if (t % 4 != 2 && !issue(t + 10U)) {
+                std::fprintf(stderr, "t=%u unexpected rejection\n", t);
+                std::exit(1);
+            }
+            sim_execute();
+            if (value_out() != held) std::abort();
+            sim_commit();
+            const bool expected = t >= 2 && (t - 2) % 4 != 2;
+            if (expected) held = (t + 9U) * 3U;
+            if (valid_out() != expected || fixed_valid() != expected || value_out() != held ||
+                (expected && fixed_value() != held)) {
+                std::fprintf(stderr, "t=%u staged=%u/%u fixed=%u/%u expected=%u/%u\n", t,
+                    value_out(), unsigned(valid_out()), fixed_value(), unsigned(fixed_valid()), held, unsigned(expected));
+                std::exit(1);
+            }
+        }
+    }
+    std::puts("STAGED submit PASS");
+}

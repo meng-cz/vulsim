@@ -22,5 +22,7 @@ VulStaticProject parseVcppStaticProject(
     const string &top_file,
     const string &main_file,
     const vulcomponent::Imports &imports = {},
-    VulComponentBackend component_backend = VulComponentBackend::Simulation
+    VulComponentBackend component_backend = VulComponentBackend::Simulation,
+    const string &library = {},
+    std::ostream *explain = nullptr
 );

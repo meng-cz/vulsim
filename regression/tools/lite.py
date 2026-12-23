@@ -53,7 +53,9 @@ def check(source, backend, include):
                 generator = BUILD / ("vulsimgen" if backend == "sim" else "vulrtlgen")
                 flags = ["--circt"] if backend == "circt" else []
                 run([generator, *flags, "-m", source, "-f", "-o", out], log)
-                if FULL or source.parent.name in ("asyncqueue", "cdc", "clock_schedule", "smoke", "pipeline_bubbles", "pipeline_callbacks", "pipeline_decomp"):
+                if FULL or source.parent.name in ("asyncqueue", "cdc", "clock_schedule", "smoke",
+                                                    "pipeline_bubbles", "pipeline_callbacks",
+                                                    "pipeline_decomp", "staged_pipeline"):
                     run([out / "run.sh"], log)
                 elif backend == "sim":
                     # The reference checks are cheap. Avoid optimizing their C++.
@@ -89,6 +91,7 @@ def main():
             tasks.append((source, backend))
     # Start the large designs and the longer standalone tests first.
     first = {"array", "dma2", "smoke", "pipeline_bubbles", "pipeline_callbacks", "pipeline_decomp",
+             "generator_staged_pipeline.py", "generator_pipeline_rtl_fixes.py", "generator_pipeline_debug.py",
              "generator_asyncqueue.py", "generator_components.py",
              "generator_pipeline.py", "generator_pipeline_decomp.py", "generator_schedulers.py",
              "generator_pipeline_instances.py", "generator_query_api.py",

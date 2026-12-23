@@ -55,7 +55,8 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     const VulStaticModuleInstance &top_module,
     bool enable_tracing,
     const vector<VulBreakPointSpec> &break_specs,
-    uint64_t break_cycles
+    uint64_t break_cycles,
+    const VulStaticBundleLib *journal = nullptr
 );
 
 vector<string> genStaticTestMainHpp(shared_ptr<VulStaticModuleInstance> top_module);

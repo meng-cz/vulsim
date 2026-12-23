@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "rtlgen.h"
+#include "transaction_journal.hpp"
 #include "module/instance.hpp"
 #include "project.h"
 #include "debugmap.hpp"
@@ -131,7 +132,8 @@ static void validateTestMainBindings(
 vector<string> genVerilatorTestMainCpp(
     const VulStaticProject &project,
     const string &top_verilator_class_name,
-    VulDebugLines *source_map
+    VulDebugLines *source_map,
+    bool journal
 ) {
     if (!project.top_module_instance) {
         throw VulException("Cannot generate Verilator TestMain without a top module");
@@ -268,8 +270,10 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("  }\n");
     out.push_back("}\n");
     out.push_back("\n");
+    if (journal) out.push_back("#include \"runtime/journal.hpp\"\n");
     out.push_back("class VulTestMain {\n");
     out.push_back("public:\n");
+    if (journal) out.push_back("  vuljournal::Journal __vul_journal;\n");
     out.push_back("  VulTestMain() {\n");
     out.push_back("    top = new " + top_class_name + ";\n");
     out.push_back("    top->clk = 0;\n");
@@ -312,7 +316,9 @@ vector<string> genVerilatorTestMainCpp(
         if (is_arrayed) out.push_back("  template<uint32_t IDX>\n");
         auto method = top_serv;
         if (is_arrayed) method.name = portFlatName(name);
-        out.push_back("  " + method.signatureFull() + " {\n");
+        const auto signature = journal ? method.returnType() + " " + method.name + "(" +
+                                         vuljournal::inputsByValue(method) + ")" : method.signatureFull();
+        out.push_back("  " + signature + " {\n");
         if (is_arrayed) out.push_back("    static_assert(IDX < " + std::to_string(array_size) + ", \"Request index out of range\");\n");
         for (uint32_t idx = 0; idx < emit_count; ++idx) {
             if (is_arrayed) out.push_back("    if constexpr (IDX == " + std::to_string(idx) + ") {\n");
@@ -320,6 +326,8 @@ vector<string> genVerilatorTestMainCpp(
             const string issued = is_arrayed ? ("__issued_" + name + "[" + std::to_string(idx) + "]") : ("__issued_" + name);
             out.push_back(branch + "assert(!" + issued + " && \"TestMain request '" + name + "' called more than once before sim_nextcycle()\");\n");
             out.push_back(branch + issued + " = true;\n");
+            vuljournal::Port record{bundlelib,top_serv,false,std::to_string(idx)};
+            if (journal) record.begin(out,branch);
             out.push_back(branch + verilatorIndexedTopExpr(reqservVldPort(name), is_arrayed, idx) + " = true;\n");
             for (const auto &arg : arg_ports) {
                 emitVerilatorPack(out, arg, verilatorIndexedTopExpr(reqservArgPort(name, arg.name), is_arrayed, idx), arg.name, branch);
@@ -327,6 +335,13 @@ vector<string> genVerilatorTestMainCpp(
             out.push_back(branch + "eval_and_process_services();\n");
             for (const auto &ret : ret_ports) {
                 emitVerilatorUnpack(out, ret, verilatorIndexedTopExpr(reqservArgPort(name, ret.name), is_arrayed, idx), branch, false);
+            }
+            if (journal) {
+                const auto ready = top_serv.has_handshake ?
+                    verilatorIndexedTopExpr(reqservRdyPort(name),is_arrayed,idx) : "true";
+                record.accepted(out,branch,ready);
+                if (top_serv.has_handshake) out.push_back(branch + "if (!" + ready + ") return false;\n");
+                record.fields(out,branch,true);
             }
             if (top_serv.has_handshake) {
                 out.push_back(branch + "return " + verilatorIndexedTopExpr(reqservRdyPort(name), is_arrayed, idx) + ";\n");
@@ -352,6 +367,7 @@ vector<string> genVerilatorTestMainCpp(
                       apiinline::defaultValueExprForType(query.ret_type, bundlelib) + ";\n");
         for (const auto &field : flat_fields)
             emitVerilatorUnpackField(out, field, verilatorTopExpr(queryPort(name)), "    ");
+        if (journal) vuljournal::query(out,name,flat_fields);
         out.push_back("    return value;\n");
         out.push_back("  }\n");
         out.push_back("\n");
@@ -387,6 +403,7 @@ vector<string> genVerilatorTestMainCpp(
     }
 
     out.push_back("  void sim_reset() {\n");
+    if (journal) out.push_back("    __vul_journal.event(\"reset\");\n");
     if (multi) out.push_back("    __vul_edges = ~0ULL;\n");
     out.push_back("    top->rstn = 0;\n");
     for (const auto &[name, top_serv] : top_module.services) {
@@ -426,6 +443,7 @@ vector<string> genVerilatorTestMainCpp(
     };
     const string args = multi ? "uint64_t edges = ~0ULL" : "";
     out.push_back("  void sim_execute(" + args + ") {\n");
+    if (journal && multi) out.push_back("    __vul_journal.field<64>(\"edges\", edges, true);\n");
     if (multi) out.push_back("    __vul_edges = edges;\n    if (!(edges & CLK_root)) { top->eval(); return; }\n");
     out.push_back("    eval_and_process_services(true);\n");
     out.push_back("  }\n");
@@ -434,6 +452,7 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("    sim_commit();\n");
     out.push_back("  }\n");
     out.push_back("  void sim_commit() {\n");
+    if (journal) out.push_back("    __vul_journal.commit();\n");
     drive(true,false);
     if (multi) out.push_back("    if (__vul_edges & CLK_root) {\n");
     for (const auto &[name, top_serv] : top_module.services) {
@@ -489,8 +508,8 @@ vector<string> genVerilatorTestMainCpp(
         const bool is_arrayed = top_req.is_arrayed;
         const string handled = is_arrayed ? ("__handled_" + name + "[" + std::to_string(idx) + "]") : ("__handled_" + name);
         const string valid = verilatorIndexedTopExpr(reqservVldPort(name), is_arrayed, idx);
-        // Once the service has run, keep both ready and response stable
-        // until commit. Its side effects may have changed the next ready.
+        // The first valid attempt fixes ready and response until commit.
+        // Later callbacks can change the next ready even after a rejection.
         const string guard = callback.on_execute ? "executing && " : "";
         out.push_back("      if (" + guard + "!" + handled + ") {\n");
         for (const auto &arg : arg_ports) {
@@ -500,18 +519,28 @@ vector<string> genVerilatorTestMainCpp(
             out.push_back("        " + ret.type.toString() + " " + ret.name + " = {};\n");
         }
         const string call_names = top_req.signatureArgNameList();
+        vuljournal::Port record{bundlelib,top_req,true,std::to_string(idx)};
         if (serv.has_handshake) {
-            out.push_back("        bool ready = __cond_" + name + (is_arrayed ? "<" + std::to_string(idx) + ">" : "") + "(" + call_names + ");\n");
-            out.push_back("        " + verilatorIndexedTopExpr(reqservRdyPort(name), is_arrayed, idx) + " = ready;\n");
-            if (callback.on_execute) {
-                out.push_back("        top->eval();\n");
-                out.push_back("        if (" + valid + " && !ready) " + handled + " = true;\n");
+            out.push_back("        bool __vul_ready = __cond_" + name + (is_arrayed ? "<" + std::to_string(idx) + ">" : "") + "(" + call_names + ");\n");
+            out.push_back("        " + verilatorIndexedTopExpr(reqservRdyPort(name), is_arrayed, idx) + " = __vul_ready;\n");
+            out.push_back("        top->eval();\n");
+            if (journal) {
+                out.push_back("        if (" + valid + ") {\n");
+                record.begin(out,"          ");
+                record.accepted(out,"          ","__vul_ready");
+                out.push_back("        }\n");
             }
-            out.push_back("        if (" + valid + " && ready) {\n");
+            out.push_back("        if (" + valid + " && !__vul_ready) " + handled + " = true;\n");
+            out.push_back("        if (" + valid + " && __vul_ready) {\n");
         } else {
             out.push_back("        if (" + valid + ") {\n");
+            if (journal) {
+                record.begin(out,"          ");
+                record.accepted(out,"          ","true");
+            }
         }
         out.push_back("          __impl_" + name + (is_arrayed ? "<" + std::to_string(idx) + ">" : "") + "(" + call_names + ");\n");
+        if (journal) record.fields(out,"          ",true);
         for (const auto &ret : ret_ports) {
             emitVerilatorPack(out, ret, verilatorIndexedTopExpr(reqservArgPort(name, ret.name), is_arrayed, idx), ret.name, "          ");
         }
@@ -530,14 +559,14 @@ vector<string> genVerilatorTestMainCpp(
         const auto &top_req = top_module.requests.at(name);
         VulStaticReqServ serv = staticalizeReqServ(temp_serv, project.global_configlib);
         if (top_req.is_arrayed) out.push_back("  template<uint32_t IDX>\n");
-        out.push_back("  void __impl_" + name + "(" + top_req.signatureArgOnly() + ") {\n");
+        out.push_back("  void __impl_" + name + "(" + serv.signatureArgOnly() + ") {\n");
         emitUserCode(lowerPortIndexDims(temp_serv.codelines,top_req.port_dims,project.global_configlib),
                      temp_serv.codelines_debug,"    ");
         out.push_back("  }\n");
         if (serv.has_handshake) {
             out.push_back("\n");
             if (top_req.is_arrayed) out.push_back("  template<uint32_t IDX>\n");
-            out.push_back("  bool __cond_" + name + "(" + top_req.signatureArgOnly() + ") {\n");
+            out.push_back("  bool __cond_" + name + "(" + serv.signatureArgOnly() + ") {\n");
             out.push_back("    return (" + lowerPortIndexDims(temp_serv.cond, top_req.port_dims, project.global_configlib) + ");\n");
             out.push_back("  }\n");
         }
@@ -556,6 +585,7 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("  Verilated::commandArgs(argc, argv);\n");
     out.push_back("  VulTestMain test_main;\n");
     out.push_back("  test_main.simulation();\n");
+    if (journal) out.push_back("  test_main.__vul_journal.finish();\n");
     out.push_back("  return 0;\n");
     out.push_back("}\n");
 

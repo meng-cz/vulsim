@@ -33,6 +33,7 @@ include(cmake/stage_assets.cmake)
         for tool in ("vulsimgen", "vulrtlgen", "vulcomp-core", "vul-comp-creater", "vul-signal-tracer"):
             write(tool + ".c", "int main(void) { return 0; }\n")
         write("tools/vulcomp", "#!/bin/sh\nexit 0\n").chmod(0o755)
+        write("tools/vul_pipeline_profile.py", "pass\n")
         write("tools/vulcomp_helper.py", "pass\n")
         write("config/profile.json", "{}\n")
         write("vullib/runtime/main.cpp", "// runtime\n")
@@ -54,9 +55,11 @@ include(cmake/stage_assets.cmake)
         assert (out / "vullib/runtime/main.cpp").exists()
         assert (out / "config/profile.json").exists()
         assert os.access(out / "vulcomp", os.X_OK)
+        assert (out / "vul_pipeline_profile.py").is_file()
         build("--target", "copy_install_dir")
         for root in (out, package):
             assert not (root / "vullib/runtime/test.txt").exists()
+            assert (root / "vul_pipeline_profile.py").read_text() == "pass\n"
             assert os.access(root / "vulcomp", os.X_OK) and os.access(root / "vulsimgen", os.X_OK)
             assert (root / "userguide/nested/demo.md").read_text() == (
                 "[a](../../sdk/demo.py) [b](../../doc/component/index.md)")

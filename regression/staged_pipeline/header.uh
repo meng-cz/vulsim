@@ -1,0 +1,7 @@
+#pragma once
+#include <defhelper.hpp>
+
+STRUCT(Pair) {
+    uint32_t tag;
+    uint32_t data;
+};

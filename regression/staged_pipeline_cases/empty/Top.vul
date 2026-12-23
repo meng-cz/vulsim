@@ -1,0 +1,6 @@
+#pragma once
+#include "header.uh"
+
+// Only the outer control port remains in hardware.
+STAGED_PIPELINE(p) { STAGE(idle) {} }
+SERVICE(hold) { p.stall(); }

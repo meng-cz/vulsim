@@ -1,0 +1,8 @@
+#pragma once
+#include <defhelper.hpp>
+
+CONFIG(N, 5);
+STRUCT(Data) {
+    uint32_t N;
+    uint32_t STATE;
+};

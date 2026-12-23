@@ -156,8 +156,17 @@ RTLzzLogicRTLResult generateLogicRTLWithRTLzz(
     auto result = pipeline.reset_probe ? rtlzz::compileToBeir(std::move(options)) : rtlzz::compileToRtl(std::move(options));
     if (progress_line) progress_line->finish();
     RTLzzLogicRTLResult out;
+    const auto input_path = std::filesystem::absolute(source_path).lexically_normal();
+    auto inSource = [&](const rtlzz::SourceLoc &loc) {
+        return loc.line > 0 && !loc.file.empty() &&
+               (loc.file == input_path || std::filesystem::absolute(loc.file).lexically_normal() == input_path);
+    };
     if (!result.ok()) {
         out.error = result.error;
+        if (result.error_loc && inSource(*result.error_loc)) {
+            out.error_line = result.error_loc->line;
+            if (result.error_loc->column > 0) out.error_column = result.error_loc->column;
+        }
         out.error_debug_codelines = std::move(result.error_debug_codelines);
         out.error_signal_debug_text = std::move(result.error_signal_debug_text);
         out.error_signal_names = collectErrorSignalNames(result.error_signal_debug_signals);
@@ -175,14 +184,11 @@ RTLzzLogicRTLResult generateLogicRTLWithRTLzz(
     out.ok = true;
     out.rtl_text = output.str();
     out.debug_codelines = std::move(result.debug_codelines);
-    const auto input_path = std::filesystem::absolute(source_path).lexically_normal();
     std::map<std::string, std::string> bindings(port_bindings.begin(), port_bindings.end());
     for (const auto &signal : result.debug_signals) {
         std::vector<uint32_t> lines;
         auto add = [&](const rtlzz::SourceLoc &loc) {
-            if (loc.line <= 0 || loc.file.empty()) return;
-            if (loc.file != input_path && std::filesystem::absolute(loc.file).lexically_normal() != input_path) return;
-            lines.push_back(loc.line);
+            if (inSource(loc)) lines.push_back(loc.line);
         };
         for (const auto &loc : signal.origin_locs) add(loc);
         for (const auto &loc : signal.primary_locs) add(loc);

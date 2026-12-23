@@ -1,0 +1,27 @@
+#pragma once
+#include "header.uh"
+
+REQUEST(fetch, dims=[2], handshake=true, RESP(uint32_t) data);
+REQUEST(first, handshake=true, RESP(uint32_t) data);
+REQUEST(second, handshake=true, RESP(uint32_t) data);
+
+STAGED_PIPELINE(p, OREG(pair_sum, uint32_t), OREG(x, uint32_t), OREG(y, uint32_t), OVALID(done)) {
+    STAGE(load) {
+        auto ok = fetch(r.a);
+        if (!ok[0]) r.a[0] = 2U;
+        if (!ok[1]) r.a[1] = 3U;
+    }
+    PIPEVAR(r, Rec);
+    STAGE(finish) {
+        pair_sum = r.a[0] + r.a[1];
+        // Both declarations are scoped to their own if.
+        if (bool ok = first(x); !ok) x = 4U;
+        if (bool ok = second(y)) return;
+        y = 5U;
+    }
+}
+
+QUERY(valid_out, bool) { return done; }
+QUERY(sum_out, uint32_t) { return pair_sum; }
+QUERY(first_out, uint32_t) { return x; }
+QUERY(second_out, uint32_t) { return y; }

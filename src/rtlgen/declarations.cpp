@@ -16,25 +16,26 @@
 #include "common.hpp"
 #include "simgen/headers.hpp"
 #include "debugmap.hpp"
+#include <filesystem>
+#include <limits>
 
 namespace rtlgen {
 namespace detail {
-void _procConstAndBundle(RTLGenContext &ctx){
+void _procConstAndBundle(RTLGenContext &ctx, vector<string> &config_header) {
     VulErrorContextGuard guard("processing local configlib and bundlelib");
 
-    for (const auto &cfg_entry : ctx.local_configlib) {
-        const string &cfg_name = cfg_entry.first;
-        ConfigRealValue real_value = cfg_entry.second;
-        const string definition =
-            "#define " + cfg_name + " (" + std::to_string(real_value) + ")\n";
-        vulDebugAppendLine(
-            ctx.hls_header,
-            ctx.hls_header_debug,
-            definition, ctx.declaration(cfg_name)
-        );
-    }
+    // RTLzz treats file-scope variables in the primary source as ports.
+    // A per-module header keeps real int64_t constants in scope for helpers,
+    // pipeline computations and resets without rewriting member identifiers.
     if (!ctx.local_configlib.empty()) {
-        vulDebugAppendLine(ctx.hls_header, ctx.hls_header_debug, "\n");
+        const auto path = std::filesystem::path(ctx.module.rtlConcreteHlsPath()).filename().string();
+        vulDebugAppendLine(ctx.hls_header, ctx.hls_header_debug, "#include \"" + path + ".config.hpp\"\n");
+        config_header = {"#pragma once\n", "#include <cstdint>\n"};
+        for (const auto &[name, value] : ctx.local_configlib) {
+            const string literal = value == std::numeric_limits<int64_t>::min()
+                ? "(-9223372036854775807LL - 1)" : std::to_string(value);
+            config_header.push_back("constexpr int64_t " + name + " = " + literal + ";\n");
+        }
     }
 
     for (const auto &bundle : ctx.local_bundlelib) {

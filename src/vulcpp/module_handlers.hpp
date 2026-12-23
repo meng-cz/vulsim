@@ -35,7 +35,8 @@ public:
 private:
     // Reference handlers in other translation units explicitly so the static
     // linker includes them even when no other symbols are used from that file.
-    VCPPModuleHandlerRegistry() { registerAsyncHandlers(); }
+    VCPPModuleHandlerRegistry() { registerAsyncHandlers(); registerStagedHandlers(); }
+    void registerStagedHandlers();
     void registerAsyncHandlers();
     std::unordered_map<std::string, std::unique_ptr<VCPPModuleHandler>> handlers_;
 };

@@ -151,6 +151,8 @@ struct SimGenArgs {
     uint64_t break_cycles = 1024;
     bool force = false;
     bool report_only = false;
+    bool journal = false;
+    bool explain = false;
     vulcomponent::Imports imports;
     std::filesystem::path config_dir; // Reserved for simulation configuration.
 };
@@ -173,7 +175,8 @@ int simgenStatic(const SimGenArgs &args) {
     }
 
     VulErrorContextGuard _err{"generating project from " + main_path.parent_path().string()};
-    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_path.string(), args.imports);
+    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_path.string(), args.imports,
+                                                     VulComponentBackend::Simulation, lib_dir, args.explain ? &std::cout : nullptr);
 
     if (args.report_only) {
         if (args.imports.report.empty()) throw VulException("E_ARG: --report-only requires --report");
@@ -307,7 +310,7 @@ int simgenStatic(const SimGenArgs &args) {
             project.test_harness, *project.top_module_instance,
             /*enable_tracing=*/trace_matchers.size() > 0,
             break_specs,
-            args.break_cycles
+            args.break_cycles, args.journal ? &project.global_bundlelib : nullptr
         );
         const auto harness_path = project.sim_top->simDeclPath();
         writeLinesToFile(testharness_code.codes, (out_path / harness_path).string());
@@ -327,6 +330,7 @@ int simgenStatic(const SimGenArgs &args) {
         VulErrorContextGuard _err("copying runtime library files");
 
         copyVulLibFiles(lib_dir, out_path, VulLibFiles);
+        if (args.journal) copyVulLibFiles(lib_dir, out_path, VulJournalHeaders);
         if (uses_test_api)
             copyVulLibFiles(lib_dir, out_path, VulTestHeaders);
     }
@@ -411,6 +415,12 @@ static int runVulSimGen(int argc, char * argv[]) {
         .default_value(std::string("./vullib"));
     addConfigDirectoryOption(parser);
     componentOptions(parser);
+    parser.add_argument("--journal")
+        .help("instrument TestMain transactions for VUL_RECORD, VUL_CHECK and VUL_REPLAY")
+        .default_value(false).implicit_value(true);
+    parser.add_argument("--explain")
+        .help("explain staged scheduling, WIRE priority, stall sites and possible replayed effects")
+        .default_value(false).implicit_value(true);
     parser.add_argument("-f", "--force")
         .help("overwrite a non-empty output directory without prompting")
         .default_value(false)
@@ -455,7 +465,7 @@ static int runVulSimGen(int argc, char * argv[]) {
     uint64_t break_cycles = parser.get<uint64_t>("--breakcycles");
     bool force = parser.get<bool>("--force");
     SimGenArgs args{top_file, main_file, proj_dir, out_dir, lib_dir, trace_file, trace_line, break_file, break_line, break_cycles, force, parser.get<bool>("--report-only"),
-        componentImports(parser),
+        parser.get<bool>("--journal"), parser.get<bool>("--explain"), componentImports(parser),
         configDirectory(parser, argv[0], out_dir)};
 
     return simgenStatic(args);

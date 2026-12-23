@@ -1,0 +1,38 @@
+#pragma once
+#include "header.uh"
+REQUEST(pop, handshake=true, RESP(uint32_t) word);
+REQUEST(note, ARG(bool) blocked);
+REQUEST(observe, ARG(uint32_t) tag, ARG(uint32_t) phase, ARG(bool) blocked);
+REQUEST(redirect, ARG(uint32_t) tag);
+REQUEST(sink, handshake=true, ARG(uint32_t) tag, ARG(uint32_t) data);
+
+STAGED_PIPELINE(p, OREG(y, uint32_t), OVALID(ov)) {
+    STAGE(fetch) {
+        note(fetch.isstalled());
+        if (fetch.isstalled()) fetch.stall();
+        uint32_t x = 0;
+        if (!pop(x)) fetch.stall();
+        a_tag = x;
+        a_data = x * 10U;
+    }
+    PIPEVAR(a_tag, uint32_t);
+    PIPEVAR(a_data, uint32_t);
+    STAGE(ex) {
+        STATE(age, uint32_t) { age = 7U; }
+        observe(a_tag, age.get(), ex.isstalled());
+        if (a_tag == 2U && age.get() == 7U) {
+            redirect(a_tag);
+            ex.flush();
+        }
+        age.setnext(age.get() + 1U);
+        b.tag = a_tag;
+        b.data = a_data + age.get();
+    }
+    PIPEVAR(b, Pair);
+    STAGE(wb) {
+        if (!sink(b.tag, b.data)) wb.stall();
+        y = b.data;
+    }
+}
+QUERY(valid_out, bool) { return ov; }
+QUERY(value_out, uint32_t) { return y; }

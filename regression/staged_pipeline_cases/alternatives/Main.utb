@@ -1,0 +1,48 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(control, ARG(bool) pause);
+QUERY(readyValue, bool);
+QUERY(answer, uint32_t);
+
+GLOBAL() {
+    unsigned t = 0, sequence = 0;
+    void check(const char *field, unsigned got, unsigned expected) {
+        if (got == expected) return;
+        std::fprintf(stderr, "t=%u %s got=%u expected=%u\n", t, field, got, expected);
+        std::exit(1);
+    }
+}
+
+SERVICE(deliver, ready=t%5!=1, ARG(uint32_t) word, RESP(uint32_t) reply) {
+    unsigned base = t % 2 ? 31U : 17U;
+    check("payload", word, t % 4 >= 2 ? t + base : t ^ base);
+    reply = word + 100U;
+    sequence = sequence * 10 + 2;
+}
+SERVICE(input, RESP(uint32_t) x) {
+    x = t;
+    sequence = sequence * 10 + 1;
+}
+
+SIMULATION() {
+    sim_reset();
+    unsigned previous = 0;
+    for (t = 0; t < 32; ++t) {
+        sequence = 0;
+        bool pause = t % 7 == 3;
+        bool accepted = !pause && t % 5 != 1;
+        control(pause);
+        sim_nextcycle();
+        check("order", sequence, pause ? 0 : accepted ? 12 : 1);
+        check("valid", readyValue(), accepted);
+        unsigned base = t % 2 ? 31U : 17U;
+        if (accepted) previous = 100U + (t % 4 >= 2 ? t + base : t ^ base);
+        check("result", answer(), previous);
+    }
+    std::puts("STAGED alternatives PASS");
+}

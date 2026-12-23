@@ -1,0 +1,4 @@
+#pragma once
+#include "header.uh"
+
+EXPORT_TYPE(T, uint32_t);

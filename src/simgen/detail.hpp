@@ -57,6 +57,7 @@ struct PortTrace {
 struct ModuleGenContext {
     std::map<string, PortTrace> port_traces;
     vector<string> register_samples;
+    std::map<size_t, vector<string>> stage_samples;
     const PortTrace &portTrace(const string &name) const {
         static const PortTrace empty;
         auto it = port_traces.find(name);
@@ -100,7 +101,7 @@ string indexExpression(vector<string> &out, const vector<size_t> &values,
 void emitChildStorage(ModuleGenContext &ctx);
 void emitAsync(ModuleGenContext &ctx);
 void emitClockSchedule(const VulStaticModuleInstance &top, vector<string> &out,
-                       const vector<string> &clear_guards, bool scheduled, bool tracing);
+                       const vector<string> &clear_guards, bool scheduled, bool tracing, bool journal);
 string wrapperName(const VulStaticModuleInstance &node, const string &port);
 void emitForwardService(ModuleGenContext &ctx, const VulStaticReqServ &port);
 void emitSchedule(ModuleGenContext &ctx, vector<string> &out);

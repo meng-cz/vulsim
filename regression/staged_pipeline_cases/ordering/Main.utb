@@ -1,0 +1,58 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(trigger, handshake=true, RESP(uint32_t) output);
+QUERY(direct_value, uint32_t);
+QUERY(buffered_value, uint32_t);
+
+GLOBAL() {
+    unsigned cycle = 0, immediate = 0, staged = 0;
+    bool available = false;
+    void check(const char *what, unsigned got, unsigned expected) {
+        if (got != expected) {
+            std::fprintf(stderr, "t=%u %s got %u expected %u\n", cycle, what, got, expected);
+            std::exit(1);
+        }
+    }
+}
+
+// The RHS makes the index request ready. The lambda consumes a fresh
+// response on alternate cycles, including transitions from true to false.
+SERVICE(index_req, ready=(staged == 1)) { staged = staged * 10 + 2; }
+SERVICE(data_req, ready=true) { staged = staged * 10 + 1; }
+SERVICE(modify, ARG(uint32_t) x, RESP(uint32_t) y) { staged = staged * 10 + 4; y = x + 1U; }
+SERVICE(sample, RESP(uint32_t) x) { staged = staged * 10 + 3; x = cycle + 41U; }
+
+// Declare adjust before its producer. Changing availability after reserve
+// must never turn a rejection into an acceptance in the same cycle.
+SERVICE(adjust, ARG(uint32_t) x, RESP(uint32_t) y) { immediate = immediate * 10 + 2; y = x + 1U; }
+SERVICE(source, RESP(uint32_t) x) { immediate = immediate * 10 + 1; x = cycle + 11U; }
+SERVICE(reserve, ready=available) { immediate = immediate * 10 + 3; available = false; }
+SERVICE(enable) { immediate = immediate * 10 + 4; available = true; }
+
+SIMULATION() {
+    sim_reset();
+    unsigned previous = 0;
+    for (cycle = 0; cycle < 6; ++cycle) {
+        immediate = staged = 0;
+        const bool odd = cycle % 2 != 0;
+        available = odd;
+        uint32_t reply = 0;
+        check("accepted", trigger(reply), 1);
+        unsigned expected = cycle + 12U + (odd ? 1000U : 0U);
+        check("immediate reply", reply, expected);
+        check("immediate order", immediate, odd ? 1234U : 124U);
+        check("early callbacks", staged, 0);
+        sim_nextcycle();
+        check("late callbacks", immediate, odd ? 1234U : 124U);
+        check("stage order", staged, odd ? 123U : 1234U);
+        check("direct data", direct_value(), odd ? 100U : cycle + 142U);
+        check("buffered data", buffered_value(), previous);
+        previous = expected;
+    }
+    std::puts("STAGED ordering PASS");
+}

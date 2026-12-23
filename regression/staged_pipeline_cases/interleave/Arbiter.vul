@@ -1,0 +1,7 @@
+#pragma once
+#include "header.uh"
+
+WIRE(reservation, uint32_t) { reservation = 0U; }
+SERVICE(mark, priority=20) { reservation = 2U; }
+TICK_IMPL() { reservation = reservation + 1U; }
+SERVICE(sample, priority=-20, RESP(uint32_t) value) { value = reservation; }

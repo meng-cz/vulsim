@@ -376,7 +376,8 @@ void BuildSession::bindInstance(const Source &src, const Draft &draft, Instance 
     }
 }
 
-uint32_t BuildSession::elaborate(const shared_ptr<Instance> &top_instance, const VulArguments &top_args) {
+uint32_t BuildSession::elaborate(const shared_ptr<Instance> &top_instance, const VulArguments &top_args,
+                                 const string &library) {
     struct InstanceToProcess {
         shared_ptr<VulStaticModuleInstance> ptr;
         VulArguments arguments;
@@ -437,6 +438,7 @@ uint32_t BuildSession::elaborate(const shared_ptr<Instance> &top_instance, const
     {
         VulErrorContextGuard guard("E_INTERFACE: checking concrete connections and module signatures");
         materializeConcreteConnections(top_instance);
+        vulmodule::detail::lowerStagedPipelines(*top_instance, project.global_bundlelib, project.global_helper_codes, library);
         bindAsyncQueues(*top_instance, !lookup);
         planClocks(*top_instance);
         validateStaticProject(project);

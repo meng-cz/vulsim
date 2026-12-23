@@ -1,0 +1,26 @@
+#pragma once
+#include "header.uh"
+
+REQUEST(read_data, handshake=true, RESP(uint32_t) word);
+STAGED_PIPELINE(p, OREG(y, uint32_t), OVALID(done)) {
+    STAGE(fetch) {
+        if (!read_data(value)) value = 42U;
+    }
+    PIPEVAR(value, uint32_t);
+    STAGE(copy) { y = value; }
+}
+QUERY(valid_out, bool) { return done; }
+QUERY(value_out, uint32_t) { return y; }
+
+// The same write-only RESP may also be used without a fallback when the
+// rejected branch stalls. Only successful requests produce an output pulse.
+REQUEST(reserve, handshake=true, RESP(uint32_t) word);
+STAGED_PIPELINE(consumed, OREG(data, uint32_t), OVALID(delivered)) {
+    STAGE(take) {
+        if (!reserve(payload)) take.stall();
+    }
+    PIPEVAR(payload, uint32_t);
+    STAGE(send) { data = payload; }
+}
+QUERY(consumed_valid, bool) { return delivered; }
+QUERY(consumed_data, uint32_t) { return data; }

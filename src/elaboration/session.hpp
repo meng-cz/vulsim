@@ -86,7 +86,7 @@ class BuildSession {
 public:
     BuildSession(VulStaticProject &, const Imports &, VulComponentBackend, SourceLookup lookup = {});
     PackagePtr load(const string &);
-    uint32_t elaborate(const shared_ptr<Instance> &, const VulArguments &);
+    uint32_t elaborate(const shared_ptr<Instance> &, const VulArguments &, const string &library = {});
     void collect();
     void finish();
     Json stub(const string &name);

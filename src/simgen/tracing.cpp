@@ -87,15 +87,21 @@ void emitTracing(ModuleGenContext &ctx) {
         auto record = [&](const string &value) { return guard + "trace_record(this->" + id + ", " + value + ");\n"; };
         if (!transaction) {
             for (const auto &reg : mod.registers) {
-                if (reg.name != name) continue;
-                const string storage = reg.role == VulRegisterRole::Ordinary ? name : "__vul_store_" + name;
-                const string access = storage + (reg.dims.empty() ? ".get()" : "") + path.substr(name.size());
+                const auto &prefix = reg.trace_path.empty() ? reg.name : reg.trace_path;
+                if (!path.starts_with(prefix) || (path.size() != prefix.size() &&
+                    path[prefix.size()] != '.' && path[prefix.size()] != '[')) continue;
+                const string storage = reg.role == VulRegisterRole::Ordinary ? reg.name : "__vul_store_" + reg.name;
+                const string access = storage + (reg.dims.empty() ? ".get()" : "") + path.substr(prefix.size());
                 ctx.register_samples.push_back(record(sampleValue(sig, access)));
                 break;
             }
             continue;
         }
 
+        if (sig.kind == TraceKind::Stage) {
+            ctx.stage_samples[sig.slot].push_back(record("__vul_sp_" + path.substr(path.rfind('.') + 1)));
+            continue;
+        }
         const auto dot = path.find('.');
         const bool alias = mod.child_service_shapes.contains(name);
         if (path.find('[') < dot)

@@ -1,0 +1,48 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+QUERY(valid_out, bool);
+QUERY(sum_out, uint32_t);
+QUERY(first_out, uint32_t);
+QUERY(second_out, uint32_t);
+
+GLOBAL() { unsigned cycle = 0, calls = 0; }
+SERVICE(fetch, dims=[2], ready=((cycle >> IDX) & 1U), RESP(uint32_t) data) {
+    data = 10U * (1U + IDX) + cycle;
+    ++calls;
+}
+SERVICE(first, ready=(cycle & 1U), RESP(uint32_t) data) {
+    data = 30U + cycle;
+    ++calls;
+}
+SERVICE(second, ready=(cycle & 2U), RESP(uint32_t) data) {
+    data = 40U + cycle;
+    ++calls;
+}
+
+SIMULATION() {
+    sim_reset();
+    for (cycle = 0; cycle < 9; ++cycle) {
+        calls = 0;
+        sim_nextcycle();
+        // The pair was fetched last cycle. Scalar requests execute this cycle.
+        const unsigned prev = cycle - 1U;
+        const unsigned sum = cycle == 0 ? 0U :
+            ((prev & 1U) ? 10U + prev : 2U) + ((prev & 2U) ? 20U + prev : 3U);
+        const unsigned a = cycle == 0 ? 0U : (cycle & 1U) ? 30U + cycle : 4U;
+        const unsigned b = cycle == 0 ? 0U : (cycle & 2U) ? 40U + cycle : 5U;
+        const unsigned expected_calls = 2U * ((cycle & 1U) + ((cycle >> 1) & 1U));
+        if (valid_out() != (cycle != 0) || sum_out() != sum || first_out() != a ||
+            second_out() != b || calls != expected_calls) {
+            std::fprintf(stderr, "cycle=%u valid=%d sum=%u x=%u y=%u calls=%u expected %u %u %u %u\n",
+                         cycle, valid_out(), sum_out(), first_out(), second_out(), calls,
+                         sum, a, b, expected_calls);
+            std::exit(1);
+        }
+    }
+    std::puts("STAGED handshakes PASS");
+}

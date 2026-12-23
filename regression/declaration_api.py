@@ -56,6 +56,15 @@ int main() {
                "PIPELINE(p, decomp=0, REQUEST(r, 3)) { r(); }");
     rejected("PIPELINE(p, 2, decomp=0, decomp=1, REQUEST(r, 1)) {}", "more than once");
     rejected("PIPELINE(p, decomp=1, IREG(x, Word), OREG(y, Word)) {}", "requires parameter 'latency'");
+    equivalent("STAGED_PIPELINE(p, IREG(x, Word), OVALID(v)) {}",
+               "STAGED_PIPELINE(name=p, IREG(x, Word), OVALID(v)) {}");
+    equivalent("STAGE(s) {}", "STAGE(name=s) {}");
+    equivalent("PIPEVAR(q, Word);", "PIPEVAR(type=Word, name=q);");
+    equivalent("STATE(age, Word);", "STATE(type=Word, name=age);");
+    rejected("STAGED_PIPELINE() {}", "requires parameter 'name'");
+    rejected("STAGE(s, stage=1) {}", "unknown attribute 'stage'");
+    rejected("PIPEVAR(q, Word, dims=[1]);", "unknown attribute 'dims'");
+    rejected("STATE(age, Word, ports=2);", "unknown attribute 'ports'");
     equivalent("IREG(x, Word, 2);", "IREG(type=Word, ports=2, name=x);");
     equivalent("OREG(y, Word);", "OREG(type=Word, name=y);");
     equivalent("IVALID(v, 2);", "IVALID(ports=2, name=v);");
@@ -177,6 +186,18 @@ ALIAS(Word, uint32_t);
 REGISTER(count, Word);
 REGISTER(packet, Packet, 2) { packet.valid = true; }
 WIRE(enabled, bool) { enabled = false; }
+STAGED_PIPELINE(scale, IREG(x, Word) { x = 1U; }, OREG(y, Word), OVALID(done)) {
+    STAGE(single_stage) {
+        STATE(age, Word) { age = 7U; }
+        age.setnext(age.get() + 1U);
+        if (single_stage.isstalled()) single_stage.stall();
+        if (x == 0U) single_stage.flush();
+        y = x + age.get();
+    }
+}
+static_assert(std::is_same_v<decltype(scale.can_push()), bool>);
+static_assert(std::is_same_v<decltype(scale.pushnext(Word{})), void>);
+static_assert(std::is_same_v<decltype(y), Word> && std::is_same_v<decltype(done), bool>);
 REQUEST(send, ARG(Word) value);
 REQUEST(fetch, true, ARG(uint32_t) address, RESP(Word) value);
 REQUEST(ping);

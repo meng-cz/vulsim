@@ -21,7 +21,9 @@
 namespace vulmodule::detail {
 
 string joinCode(const vector<string> &lines);
-string activeConstexprCode(string text, const VulStaticConfigLib &config);
+// When emitting C++ retain the conditional's scopes and an empty statement
+// in place of each discarded branch. Analysis normally needs just the body.
+string activeConstexprCode(string text, const VulStaticConfigLib &config, bool keep_scopes = false);
 
 // Mask literals once for all port names while preserving diagnostic offsets.
 class TransactionText {

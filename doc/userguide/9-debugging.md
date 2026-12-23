@@ -280,3 +280,75 @@ build/vul-signal-tracer build/mac-debug example/pipeline_decomp \
 - 若生成的临时量缺少直接位置，工具会标明从直接使用者推导的结果或仅能定位到外围流水线声明的结果。没有对应 VUL 语句的全局 `clk`、`rstn` 可以仅有 RTL 行号。运行库和预制件中直接复制的手写 SV 内部信号没有 VUL 索引。
 - `*.logic.cpp.dbgmap` 和 `*.sv.dbgmap` 记录生成行到源位置的映射，`*.sv.dbg` 保留 RTLzz 报告，`*.sv.signals` 保存每个声明的全部候选位置。旧版本或 `--release` 输出需要重新生成。工具不检查源码内容是否已修改。
 - 查询成功返回 0。查无信号、匹配不唯一、没有源码位置或无法读取全部源码时返回 1，参数错误返回 2。
+
+在 RTLzz 能提供源位置且生成器保留了行映射时，编译错误会附带原始 VUL 行、服务或流水级，以及生成的 `.logic.cpp` 位置。固定流水线的复位探测可能只定位到声明。VUL 子实例名和寄存器名若与 SystemVerilog 保留字或已占用信号冲突，生成器会分配替代名，并通过 `// VUL_SV_NAME` 注释保留映射。非发布版的 `.signals` 也能用原名反查。
+
+## 4. 分级流水线的调度与停顿分析
+
+两种生成器的 `--explain` 选项将显式分级流水线所在时钟域的调度信息打印到标准输出。它不会改变优先级、插入停顿或修改硬件接口。每条 action 记录根动作、同步调用及优先级。wire 行给出普通连线的读写者、实例内顺序与优先级。
+
+| 提示 | 检查内容 | 如何处理 |
+| --- | --- | --- |
+| `W_WIRE_LATE` | 所有已识别的写者都排在读者之后。读者会看到连线默认值 | 核实是否有意读取默认值，检查服务优先级及 Tick 所在时钟域 |
+| `W_SP_REPLAY` | 在 `isstalled() == true` 的可达路径上，事务能调到外部回调或可能修改存储的服务 | 沿显示的调用链检查写入。每项只能执行一次的操作可放在 `if (s.isstalled()) s.stall();` 之后。多拍操作可用 STATE 记住已接受的部分 |
+
+提示用于辅助排查。服务可能有内部谓词，写操作按常见存储 API 名称识别。主动轮询、幂等操作、统计计数及有意跨拍更新可能合法。没有提示也不能保证所有副作用都被发现。
+
+```bash
+work=$(mktemp -d)
+build/vulsimgen -m regression/staged_pipeline/Main.utb -o "$work/sim" \
+  --explain --trace top.p > "$work/schedule.log"
+"$work/sim/run.sh"
+python3 build/vul_pipeline_profile.py "$work/sim/trace.vcd" --explain "$work/schedule.log"
+```
+
+在 `--trace` 中写完整管线名可选中该管线所有级的控制信号。对子实例数组可以写 `'top::outputs[*].link'`。普通寄存器、边界数据和事务仍按独立路径选择。`stall_site` 是 32 位 SIM 调试信号，0 表示本次没有执行本级的 `stall()`，正整数按本级调用点依次编号。重新生成后应使用同一次生成的调度日志。该信号可与既有断点组合使用。
+
+统计脚本输出 TSV。first 为首次出现的 VCD 时间，cycles 和 longest 分别为累计时长与最长连续时长，同一个停顿点也会显示源文件和行号。计数单位为 SIM 的波形时间步，从首个时间戳到最后一次波形记录。多时钟场景下不能直接等同为各域的本地周期数。blocked 只统计执行中的阻塞级，可能与显式调用停顿的时间重合。
+
+## 5. 跨后端逐事务核对和载荷回放
+
+使用 `--journal` 为两类 TestMain 驱动插入记录逻辑。以下命令在仓库根目录执行，日志路径使用绝对路径以免受运行脚本切换目录影响。
+
+```bash
+work=$(mktemp -d)
+main=regression/staged_pipeline_cases/alternatives/Main.utb
+build/vulsimgen --journal -m "$main" -o "$work/sim"
+build/vulrtlgen --journal -m "$main" -o "$work/rtl"
+build/vulrtlgen --journal --circt -m "$main" -o "$work/circt"
+VUL_RECORD="$work/events.tsv" "$work/sim/run.sh"
+VUL_CHECK="$work/events.tsv" "$work/rtl/run.sh"
+VUL_REPLAY="$work/events.tsv" "$work/circt/run.sh"
+```
+
+- `VUL_RECORD` 写入指定文件，会覆盖同名文件。每行包含从 0 开始的提交拍号、事件或字段名、按端口位宽输出的二进制值。结构体和数组按字段展开。复位单独记录，累计拍号不回退。
+- `VUL_CHECK` 保留本路输入并核对事件与值。首次差异、文件截断、尾部多余记录或位宽不符会报 `E_JOURNAL`，包含拍号与行号，进程以非零状态退出。相邻纯查询按字段名稳定排序，允许编译器对不同的只读实参采用不同求值顺序。
+- `VUL_REPLAY` 从日志恢复 TestMain 发出的请求参数、已接受回调的响应载荷和多时钟执行掩码。继续核对事务顺序、握手、DUT 产生的数值、查询结果、复位和提交。拒绝的事务没有响应载荷。原测试台仍然执行，必须能产生相同的调用序列和握手决策。日志不替代宿主文件、随机数状态、参考模型或回调自身的副作用。
+- 一次运行只能设置其中一个环境变量。未设置时不读写日志。需要核对结尾时应让测试台正常返回，避免在测试台中直接调用 `exit(0)`。生成发布版纯 RTL 无需此选项。
+
+若随机输入不一致，先检查是否在一次函数调用中多次取用同一有状态随机源。分别写入局部变量再构造命令可固定取值次序。
+
+## 6. 定延迟流水线接入可停顿流水线
+
+固定延迟的生产者在下游拒绝时仍会返回。若完成队列深度为 D，应在发射时预留槽位，向下游成功移交时释放。以下代码示意使用拍首余量，`issue` 为上游已接受的发射脉冲。队列返回时只消耗已预留的空间。
+
+```cpp
+uint32_t next = reserved.get();
+bool issue = commands.deqvalid() && next < DEPTH;
+if (issue) {
+    launch(true, commands.front());
+    commands.deqnext();
+    ++next;
+} else {
+    launch(false, Command{});
+}
+if (productValid()) completed.enqnext(product());
+if (completed.deqvalid() && post.can_push()) {
+    post.pushnext(completed.front());
+    completed.deqnext();
+    --next;
+}
+reserved.setnext(next);
+```
+
+定延迟生产者的 IVALID 每拍都要设置，无发射时显式写假。在测试台中，每拍提交后调用 `vul_test::check_pipeline_credits<8>(cycle, issued, returned, drained, reserved)`。模板参数为队列深度。计数器在同一次复位时归零，仅在对应交接完成时增加，测试期间不得回卷。检查条件为 `drained <= returned <= issued`、`reserved == issued - drained` 和 `reserved <= 8`。失败时 `E_PIPE_CREDITS` 会同时打印五个量和深度。

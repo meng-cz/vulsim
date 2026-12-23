@@ -15,8 +15,10 @@
 #include "module_handlers.hpp"
 
 #include "common.hpp"
+#include "apiinline/utils.hpp"
 #include "declaration_args.hpp"
 #include "../stringop.hpp"
+#include <algorithm>
 
 using namespace cppparse;
 using namespace stringop;
@@ -37,6 +39,31 @@ bool VCPPModuleHandlerRegistry::register_handler(std::unique_ptr<VCPPModuleHandl
 
 void VCPPModuleHandlerRegistry::run(VCPPModuleContext &context, const MacroEntry &entry) {
     std::string handler_name = entry.name;
+    if (handler_name == "PIPEVAR" || handler_name == "STATE" || handler_name == "STAGE")
+        throw VulException("E_SP_POS: misplaced " + handler_name + " " + entry.args.at(0) +
+                           " at " + context.temp.filepath + " " + context.getOriginalPosition(entry.pos));
+    // Nested declarations in C++ bodies would otherwise bypass the module
+    // registry and reach the generated compiler as unresolved identifiers.
+    if (handler_name != "STAGED_PIPELINE" && std::any_of(entry.body.begin(), entry.body.end(),
+        [](const string &s) { return s.find("PIPEVAR") != string::npos ||
+            s.find("STAGE") != string::npos || s.find("STATE") != string::npos; })) {
+        string code;
+        for (const auto &line : entry.body) code += line + "\n";
+        auto tokens = apiinline::tokenizeWithLibclang(code);
+        for (size_t i = 0; i + 1 < tokens.size(); ++i) {
+            const auto &kind = tokens[i].spelling;
+            if (tokens[i+1].spelling != "(" || (kind != "STAGED_PIPELINE" && kind != "STAGE" &&
+                kind != "PIPEVAR" && kind != "STATE")) continue;
+            if (i && (tokens[i-1].spelling == "." || tokens[i-1].spelling == "->" ||
+                      tokens[i-1].spelling == "::")) continue;
+            const auto start = tokens[i].start;
+            auto pos = entry.body_pos.at(std::count(code.begin(), code.begin() + start, '\n'));
+            pos.column += start - (code.rfind('\n', start) + 1);
+            const auto loc = context.toDebugLoc(pos);
+            throw VulException("E_SP_POS: misplaced " + kind + " in " + handler_name + " at " +
+                loc.file + ":" + std::to_string(loc.line) + ":" + std::to_string(loc.column));
+        }
+    }
     if (handlers_.count(handler_name) == 0) {
         throw VulException("No handler registered for macro: " + entry.name + " at " + context.getOriginalPosition(entry.pos));
     }

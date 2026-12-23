@@ -47,6 +47,10 @@ const std::map<string, Spec> specs = {
     {"STRUCT", {{"name"}, 1, {"name"}}},
     {"ENUM", {{"name"}, 1, {"name"}}},
     {"ALIAS", {{"name", "type", "dims"}, 2, {"name", "type"}}},
+    {"STAGED_PIPELINE_ATTR", {{"name"}, 1, {"name"}}},
+    {"STAGE", {{"name"}, 1, {"name"}}},
+    {"PIPEVAR", {{"name", "type"}, 2, {"name", "type"}}},
+    {"STATE", {{"name", "type"}, 2, {"name", "type"}}},
     {"PIPELINE_ATTR", {{"name", "latency", "decomp"}, 2, {"name"}}},
     {"PIPELINE_REQUEST", {{"name", "stage"}, 2, {"name", "stage"}}},
     {"IREG", {{"name", "type", "ports"}, 2, {"name", "type"}}},
@@ -115,6 +119,15 @@ const std::map<string, string> removed = {
 }
 
 MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location) {
+    if (entry.name == "STAGED_PIPELINE") {
+        MacroEntry head = entry;
+        head.name = "STAGED_PIPELINE_ATTR";
+        head.args.resize(std::min<size_t>(1, head.args.size()));
+        auto normalized = normalizeDeclaration(head, location);
+        normalized.name = entry.name;
+        normalized.args.insert(normalized.args.end(), entry.args.begin() + 1, entry.args.end());
+        return normalized;
+    }
     if (entry.name == "PIPELINE") {
         MacroEntry attributes = entry;
 

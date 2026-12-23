@@ -16,8 +16,21 @@
 
 #include "module/transactions.hpp"
 #include "rtl_ports.hpp"
+#include <unordered_set>
 
 namespace rtlgen::detail {
+
+struct RTLGenContext;
+string declaredSignal(const string &line);
+
+// The only user names emitted directly as SV declarations are children
+// and ordinary registers. Preserve public pin names when they conflict.
+class UserIdentifiers {
+    std::unordered_set<string> occupied{"clk", "rstn"};
+public:
+    explicit UserIdentifiers(const RTLGenContext &ctx);
+    string emit(const string &name, vector<string> &lines) const;
+};
 
 struct ArgPort {
     string name;

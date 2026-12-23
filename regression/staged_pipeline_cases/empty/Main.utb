@@ -1,0 +1,14 @@
+#include <cstdio>
+#include <run.hpp>
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(hold);
+
+SIMULATION() {
+    sim_reset();
+    hold();
+    sim_nextcycle();
+    sim_nextcycle();
+    std::puts("STAGED empty PASS");
+}

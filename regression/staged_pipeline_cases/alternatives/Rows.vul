@@ -1,0 +1,6 @@
+#pragma once
+#include "header.uh"
+
+SERVICE(fetch, ARG(bool) odd, RESP(uint32_t) word) {
+    word = odd ? 31U : 17U;
+}

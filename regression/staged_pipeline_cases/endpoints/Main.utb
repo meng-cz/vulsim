@@ -1,0 +1,41 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+QUERY(other_clock, uint32_t);
+QUERY(always_on, uint32_t);
+QUERY(sent, uint32_t);
+QUERY(value_out, uint32_t);
+QUERY(valid_out, bool);
+
+SIMULATION() {
+    for (unsigned length : {5U, 64U}) {
+        sim_reset();
+        unsigned pushed = 0, occupied = 0, y = 0, edges = 0;
+        bool retry = false;
+        for (unsigned t = 0; t < length; ++t) {
+            const bool clear_younger = occupied % 4 == 1;
+            retry = occupied % 4 == 2 && !retry;
+            const bool complete = occupied != 0 && !retry;
+            if (complete) {
+                y = occupied % 2 ? occupied + occupied / 2 : occupied - occupied / 2;
+                occupied = 0;
+            }
+            if (!occupied && !clear_younger) occupied = ++pushed;
+            const bool io = t % 3 != 1;
+            edges += io;
+            sim_nextcycle(CLK_root | (io ? CLK_io : 0));
+            if (value_out() != y || valid_out() != complete || sent() != pushed ||
+                always_on() != 123 || other_clock() != (edges >= 6 ? 19U : 0U)) {
+                std::fprintf(stderr, "t=%u y=%u/%u valid=%u/%u sent=%u/%u direct=%u io=%u edges=%u\n",
+                    t, value_out(), y, unsigned(valid_out()), unsigned(complete), sent(), pushed,
+                    always_on(), other_clock(), edges);
+                std::exit(1);
+            }
+        }
+    }
+    std::puts("STAGED endpoints PASS");
+}

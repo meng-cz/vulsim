@@ -52,6 +52,10 @@ REGISTER(name=counter, ports=2, type=uint32_t);
 | `CONNECT_CR_R` | `srcchild, srcreq, dstreq` |
 | `CONNECT_S_CS` | `srcserv, dstchild, dstserv` |
 | `PIPELINE` | `name, latency, decomp=0`，decomp 取 0 或 1，末尾 IREG／OREG／IVALID／OVALID／REQUEST 声明序列。含请求且无写回时可省略 latency |
+| `STAGED_PIPELINE` | `name`，末尾可接多个 IREG、多个 OREG 和至多一个 OVALID。IREG 仅支持单写者，不接受 ports |
+| `STAGE` | `name`，定义一个级的行为块 |
+| `PIPEVAR` | `name, type`，位于两个相邻级之间，只能用分号结尾 |
+| `STATE` | `name, type`，位于级体开头，可带静态初值块 |
 | `PIPELINE` 内的 `REQUEST` | `name, stage`，引用本模块已有的请求，级数从 1 开始 |
 | `IREG` | `name, type, ports=1`，禁止 dims |
 | `OREG` | `name, type`，禁止 ports、dims 和复位块 |
@@ -90,7 +94,9 @@ QUERY 不接受阵列属性，也没有模板坐标调用。带 INTERFACE 的模
 
 运行期资源方法、事务调用坐标与连接端点索引规则保持原有语义。
 
-PIPELINE 仅用于模块实现；IREG、OREG、IVALID、OVALID 仅允许作为其嵌套端点。IREG／OREG 只接受非数组类型（包括解析类型别名后的类型），不接受 dims（包括空列表）；结构体可以含数组字段。OREG 不接受 ports，即使 ports=1 也非法。只有 IREG 可带复位块。普通流水线的 valid 必须成对且唯一。含请求的流水线允许单独使用 IVALID，省略 latency 时取最大的 stage，声明 OREG 或 OVALID 时必须指定 latency。端点半寄存器 API、周期计数及输出复位限制见 [流水线块](3-module.md#310-流水线块-pipeline)。
+[显式分级流水线](3-module.md#311-显式分级流水线-staged_pipeline)仅用于模块实现。按 STAGE 声明顺序分级，自动管理有效位，不接受 IVALID、latency、decomp 或嵌套 REQUEST。PIPEVAR 和 STATE 均不接受 ports 或 dims。端点的命名参数规则与固定延迟流水线相同。
+
+固定延迟 PIPELINE 仅用于模块实现。IREG／OREG 只接受非数组类型（包括解析类型别名后的类型），不接受 dims（包括空列表）；结构体可以含数组字段。OREG 不接受 ports，即使 ports=1 也非法。只有 IREG 可带复位块。普通流水线的 valid 必须成对且唯一。含请求的流水线允许单独使用 IVALID，省略 latency 时取最大的 stage，声明 OREG 或 OVALID 时必须指定 latency。端点半寄存器 API、周期计数及输出复位限制见 [流水线块](3-module.md#310-流水线块-pipeline)。
 
 ## 迁移规则
 
@@ -116,6 +122,7 @@ PIPELINE 仅用于模块实现；IREG、OREG、IVALID、OVALID 仅允许作为�
 `defhelper.hpp` 只服务于编辑期，最终生成工具不使用其中的宏展开。基础支持范围如下：
 
 - 位置式配置、参数、结构体、枚举、标量别名、WIRE 和 QUERY。
+- STAGED_PIPELINE 的位置式端点、级控制和 STATE 操作。编辑器的 C++ 预处理无法为前级预声明后写的 PIPEVAR，也不检查级间方向。以生成器的绑定和诊断为准。
 - 泛型参数与导出支持位置式声明。编辑器对必填类型、跨实例导出、条件块和位宽使用占位声明，实际类型、条件和位宽以生成工具或 `vulcomp inspect` 为准。
 - 标量 REGISTER，可带位置式写端口数和可选复位块。
 - REQUEST 的标量业务参数；握手值可省略或使用位置式 `true/false/1/0`，握手调用返回 bool，普通调用返回 void。

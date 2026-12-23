@@ -132,7 +132,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         string arglists;
         bool has_rdy;
         bool is_arrayed = false;
-        uint32_t array_size = 1;
+        uint32_t first_slot = 0, end_slot = 1;
         vector<ArgPort> arg_ports;
         vector<ArgPort> ret_ports;
         bool is_tick = false;
@@ -146,7 +146,8 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         return serv_name + "_impl__";
     };
 
-    map<int32_t, vector<ServiceCache>> service_cache; // priority -> service cache
+    map<int64_t, vector<ServiceCache>> service_cache; // priority or ordered action -> service cache
+    const auto &order = ctx.module.logic_order;
 
     auto emit_unpack_arg = [&](const ArgPort &arg, const string &portname) {
         string typestr = arg.type.toString();
@@ -291,11 +292,18 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         cache.arglists = arglists;
         cache.has_rdy = has_rdy;
         cache.is_arrayed = is_arrayed;
-        cache.array_size = array_size;
+        cache.end_slot = array_size;
         cache.arg_ports = arg_ports;
         cache.ret_ports = ret_ports;
         cache.is_tick = false;
-        service_cache[lb.with_priority?lb.priority:0].push_back(cache);
+        // In a domain with explicit stages, the per-slot order includes
+        // wire dependencies between services, user ticks and stage ticks.
+        if (order.empty()) service_cache[lb.priority].push_back(cache);
+        else for (uint32_t idx = 0; idx < array_size; ++idx) {
+            cache.first_slot = idx;
+            cache.end_slot = idx + 1;
+            service_cache[-int64_t(order.at({serv_name, idx}))].push_back(cache);
+        }
     }
     // ticks
     uint32_t tick_count = 0;
@@ -317,18 +325,18 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
         cache.has_rdy = false;
         cache.is_tick = true;
         cache.loc = loc;
-        service_cache[0].push_back(cache);
+        const auto rank = order.empty() ? 0 : -int64_t(order.at({"", tick_count - 1}));
+        service_cache[rank].push_back(cache);
     }
     // generate cycle logic
     VulErrorContextGuard cycle_guard("generating cycle logic for services and ticks");
     for (auto it = service_cache.rbegin(); it != service_cache.rend(); ++it) {
-        int32_t key = it->first;
         const std::vector<ServiceCache>& vec = it->second;
         for (const ServiceCache& cache : vec) {
             EmissionScope origin(ctx, cache.loc);
             if (cache.has_rdy) {
                 if (cache.is_arrayed) {
-                    for (uint32_t idx = 0; idx < cache.array_size; ++idx) {
+                    for (uint32_t idx = cache.first_slot; idx < cache.end_slot; ++idx) {
                         ctx.hls_body.push_back("{\n");
                         const string &call_names = cache.argnames;
                         for (uint32_t i = 0; i < cache.arg_ports.size(); ++i) {
@@ -374,7 +382,7 @@ void _procServicesAndTicks(RTLGenContext &ctx) {
                 }
             } else if (!cache.is_tick) {
                 if (cache.is_arrayed) {
-                    for (uint32_t idx = 0; idx < cache.array_size; ++idx) {
+                    for (uint32_t idx = cache.first_slot; idx < cache.end_slot; ++idx) {
                         ctx.hls_body.push_back("{\n");
                         const string &call_names = cache.argnames;
                         for (uint32_t i = 0; i < cache.arg_ports.size(); ++i) {

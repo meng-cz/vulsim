@@ -29,6 +29,8 @@ struct RTLzzLogicRTLResult {
     std::map<std::string, std::vector<uint32_t>> signal_lines;
     std::map<std::string, std::vector<uint32_t>> binding_lines;
     std::string error;
+    // One-based coordinates in this generated translation unit only.
+    uint32_t error_line = 0, error_column = 0;
     std::vector<std::string> error_debug_codelines;
     std::string error_signal_debug_text;
     std::vector<std::string> error_signal_names;

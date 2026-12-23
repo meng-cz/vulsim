@@ -16,6 +16,7 @@
 
 #include "connections.hpp"
 #include "transactions.hpp"
+#include "staged.hpp"
 #include "types/binding.hpp"
 #include <map>
 #include <memory>
@@ -162,6 +163,7 @@ struct VulTempModule {
     vector<VulTempQuery> queries;
     vector<VulTempRegister> registers;
     vector<VulTempPipeline> pipelines;
+    vector<VulStagedPipeline> staged_pipelines;
     vector<VulTempWire> wires;
     vector<VulTempBRAM> brams;
     vector<VulTempDigitalROM> roms;

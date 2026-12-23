@@ -1,0 +1,36 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(trigger, handshake=true, RESP(uint32_t) output);
+QUERY(value, uint32_t);
+GLOBAL() {
+    unsigned cycle = 0, events = 0;
+    bool available = false;
+}
+SERVICE(adjust, ARG(uint32_t) x, RESP(uint32_t) y) { events = events * 10 + 2; y = x + 1U; }
+SERVICE(source, RESP(uint32_t) x) { events = events * 10 + 1; x = 41U + cycle; }
+SERVICE(reserve, ready=available) { events = events * 10 + 3; }
+SERVICE(enable) { events = events * 10 + 4; available = true; }
+
+SIMULATION() {
+    sim_reset();
+    for (cycle = 0; cycle < 4; ++cycle) {
+        events = 0;
+        available = false;
+        uint32_t output = 0;
+        if (!trigger(output) || output != 42U + cycle || events != 124U) {
+            std::fprintf(stderr, "t=%u immediate reply=%u events=%u\n", cycle, output, events);
+            std::exit(1);
+        }
+        sim_nextcycle();
+        if (value() != output || events != 124U) {
+            std::fprintf(stderr, "t=%u committed data=%u events=%u\n", cycle, value(), events);
+            std::exit(1);
+        }
+    }
+    std::puts("STAGED callbacks PASS");
+}

@@ -27,7 +27,7 @@ struct VulTraceMatcher {
     SignalPath signal_path_matcher;
 };
 
-enum class TraceKind { Register, Call, Argument, Response, Return };
+enum class TraceKind { Register, Call, Argument, Response, Return, Stage };
 
 struct VulTracedSignal {
     SignalPath signal_path;

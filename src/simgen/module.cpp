@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "detail.hpp"
+#include "module/stage_sites.hpp"
 #include "elaboration/definition.hpp"
 #include "debugmap.hpp"
 #include <algorithm>
@@ -48,6 +49,9 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
     auto &decl_private_field_debug = ctx.decl_private_field_debug;
     auto &impl_field = ctx.impl_field;
     auto &impl_field_debug = ctx.impl_field_debug;
+    // sim_execute is never run while the module is resetting.
+    if (!mod.staged_pipelines.empty())
+        decl_private_field.push_back("static constexpr bool __vul_sp_rstn = true;\n");
     // tick functions
     for (uint64_t i = 0; i < mod.tick_blocks.size(); i++) {
         const auto &tick = mod.tick_blocks[i];
@@ -56,7 +60,13 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
         decl_private_field.push_back("void " + tick_func_name + "();\n");
 
         impl_field.push_back("void " + mod_class_name + "::" + tick_func_name + "() {\n");
-        vulDebugAppendLines(impl_field, impl_field_debug, tick.codelines, tick.codelines_debug);
+        if (auto samples = ctx.stage_samples.find(i); samples != ctx.stage_samples.end()) {
+            vector<string> annotated;
+            vulmodule::stageStopSites(tick, &annotated);
+            impl_field.push_back("[[maybe_unused]] uint32_t __vul_sp_stall_site = 0;\n");
+            vulDebugAppendLines(impl_field, impl_field_debug, annotated, tick.codelines_debug);
+            vulDebugAppendLines(impl_field, impl_field_debug, samples->second);
+        } else vulDebugAppendLines(impl_field, impl_field_debug, tick.codelines, tick.codelines_debug);
         impl_field.push_back("}\n");
         impl_field.push_back("\n");
     }

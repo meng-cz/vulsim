@@ -1,0 +1,56 @@
+#pragma once
+#include "header.uh"
+
+PARAMETER(FAST, 1);
+BOOL_PARAMETER(HAVE_CHILD, false);
+CONFIG(INIT, -1);
+
+// Neither the guard inside the disabled pipeline nor the child export
+// in the disabled boundary should be evaluated during specialization.
+WHEN(0) {
+    STAGED_PIPELINE(disabled) { WHEN(FAST) { STAGE(unused) {} } }
+}
+WHEN(HAVE_CHILD) { CHILD_INSTANCE(Child, child); }
+STAGED_PIPELINE(guarded, OREG(out, Data)) {
+    WHEN(HAVE_CHILD) {
+        STAGE(emit) { v = 42U; }
+        PIPEVAR(v, TYPEOF(child, T));
+        STAGE(receive) { out.N = v; out.STATE = N; }
+    }
+    WHEN(!HAVE_CHILD) {
+        STAGE(only) {
+            STATE(seed, Data) {
+                if (FAST) {
+                    seed.N = INIT < 1U ? 42U : 7U;
+                    seed.STATE = N;
+                    return;
+                }
+                seed.N = 0U;
+            }
+            out.N = seed.get().N;
+            out.STATE = seed.get().STATE;
+        }
+    }
+}
+
+STAGED_PIPELINE(blocked, OREG(b, uint32_t), OVALID(fired)) {
+    STAGE(waiting) { if (INIT < 1U) waiting.stall(); }
+}
+STAGED_PIPELINE(active, OREG(a, uint32_t), OVALID(done)) {
+    STAGE(send) { if (INIT < 1U) a = 42U; }
+}
+
+STAGED_PIPELINE(buffered, IREG(x, uint32_t) { x = 24U; return; }, OREG(y, uint32_t), OVALID(valid)) {
+    STAGE(add) {
+        STATE(offset, uint32_t) { offset = 42U; }
+        y = x + offset.get();
+    }
+}
+TICK_IMPL() { if (buffered.can_push()) buffered.pushnext(5U); }
+
+REGISTER(saved, uint32_t) { saved = INIT < 1U ? 42U : 7U; }
+QUERY(seed_value, uint32_t) { return out.N + out.STATE; }
+QUERY(stalled_value, uint32_t) { return fired ? b + 100U : 0U; }
+QUERY(sent_value, uint32_t) { return done ? a + 100U : 0U; }
+QUERY(buffered_value, uint32_t) { return valid ? y : 0U; }
+QUERY(saved_value, uint32_t) { return saved.get(); }

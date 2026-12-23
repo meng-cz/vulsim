@@ -1,0 +1,28 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+QUERY(seed_value, uint32_t);
+QUERY(stalled_value, uint32_t);
+QUERY(sent_value, uint32_t);
+QUERY(buffered_value, uint32_t);
+QUERY(saved_value, uint32_t);
+
+SIMULATION() {
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        sim_reset();
+        for (unsigned t = 0; t < 3; ++t) {
+            sim_nextcycle();
+            if (seed_value() != 47U || stalled_value() != 0U || sent_value() != 142U ||
+                buffered_value() != (t ? 47U : 0U) || saved_value() != 42U) {
+                std::fprintf(stderr, "pass=%u t=%u seed=%u stalled=%u sent=%u buffered=%u saved=%u\n",
+                             pass, t, seed_value(), stalled_value(), sent_value(), buffered_value(), saved_value());
+                std::exit(1);
+            }
+        }
+    }
+    std::puts("STAGED constants PASS");
+}

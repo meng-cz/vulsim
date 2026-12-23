@@ -136,7 +136,7 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json" VUL_M
 configure_file(src/component/manifest_schema.hpp.in generated/manifest_schema.hpp @ONLY)
 target_include_directories(vulcore PUBLIC third_party PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(vulcore PRIVATE MINIZ_NO_ARCHIVE_WRITING_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
-target_link_libraries(vulcore PRIVATE OpenSSL::Crypto LibXml2::LibXml2 ${LIBCLANG_LIBRARY} clangLex)
+target_link_libraries(vulcore PRIVATE OpenSSL::Crypto LibXml2::LibXml2 ${LIBCLANG_LIBRARY} clangLex clangTooling clangAnalysis)
 # Avoid loading unused Clang sections on each short-lived generator run.
 include(CheckLinkerFlag)
 check_linker_flag(CXX "LINKER:--gc-sections" VUL_HAVE_GC_SECTIONS)

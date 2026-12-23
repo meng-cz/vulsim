@@ -47,6 +47,7 @@ struct VulStaticRegister {
     ConfigRealValue ports;
     vector<string> reset_codelines;
     VulDebugLocs reset_codelines_debug;
+    string trace_path; // Logical pipeline path, independent of generated storage names.
 };
 
 struct VulStaticWire {

@@ -1,0 +1,40 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+QUERY(valid_out, bool);
+QUERY(value_out, uint32_t);
+QUERY(consumed_valid, bool);
+QUERY(consumed_data, uint32_t);
+
+GLOBAL() { unsigned cycle = 0, accepted = 0; }
+SERVICE(read_data, ready=(cycle % 2 == 0), RESP(uint32_t) word) {
+    word = 7U + cycle;
+    ++accepted;
+}
+SERVICE(reserve, ready=(cycle % 2 == 0), RESP(uint32_t) word) {
+    word = 11U + cycle;
+}
+
+SIMULATION() {
+    const unsigned expected[] = {0, 7, 42, 9, 42, 11, 42, 13, 42};
+    const unsigned stalled[] = {0, 11, 11, 13, 13, 15, 15, 17, 17};
+    sim_reset();
+    for (cycle = 0; cycle < 9; ++cycle) {
+        sim_nextcycle();
+        if (consumed_valid() != (cycle % 2 != 0) || consumed_data() != stalled[cycle]) {
+            std::fprintf(stderr, "t=%u stalled valid=%d data=%u expected %u\n",
+                         cycle, consumed_valid(), consumed_data(), stalled[cycle]);
+            std::exit(1);
+        }
+        if (valid_out() != (cycle != 0) || value_out() != expected[cycle] || accepted != cycle / 2 + 1) {
+            std::fprintf(stderr, "t=%u OVALID=%d OREG=%u expected %u accepts=%u\n",
+                         cycle, valid_out(), value_out(), expected[cycle], accepted);
+            std::exit(1);
+        }
+    }
+    std::puts("STAGED resp_fallback PASS");
+}

@@ -113,7 +113,7 @@ public:
 
 void addArrayPort(RTLGenContext &ctx, string &inst, const string &prefix, unsigned count,
                   const string &name, unsigned width, bool input = false);
-void _procConstAndBundle(RTLGenContext &ctx);
+void _procConstAndBundle(RTLGenContext &ctx, vector<string> &config_header);
 void _procWires(RTLGenContext &ctx);
 void _procRegisters(RTLGenContext &ctx);
 void _procRequests(RTLGenContext &ctx);

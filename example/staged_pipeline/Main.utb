@@ -1,0 +1,49 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+QUERY(count, uint32_t);
+QUERY(tries, uint32_t);
+QUERY(valid_out, bool);
+QUERY(value_out, uint32_t);
+
+GLOBAL() {
+    unsigned cycle = 0, delivered = 0;
+    bool ready_now = false;
+    void check(const char *name, unsigned got, unsigned want) {
+        if (got == want) return;
+        std::fprintf(stderr, "t=%u %s got %u expected %u\n", cycle, name, got, want);
+        std::exit(1);
+    }
+}
+
+// Accept at most one result. Later evaluations in this cycle must see the
+// original handshake decision even though the callback spent its credit.
+SERVICE(sink, ready=ready_now, ARG(uint32_t) data) {
+    check("duplicate sink", delivered, 0);
+    ready_now = false;
+    delivered = data;
+}
+
+SIMULATION() {
+    const unsigned expected[] = {0, 0, 0, 11, 22, 31, 31};
+    const unsigned sent[] = {1, 2, 2, 3, 3, 3, 3};
+    sim_reset();
+    for (cycle = 0; cycle < 7; ++cycle) {
+        delivered = 0;
+        ready_now = cycle >= 3;
+        sim_nextcycle();
+        const bool complete = cycle >= 3 && cycle <= 5;
+        check("attempts", tries(), cycle < 4 ? cycle + 1 : 4);
+        check("accepted", count(), sent[cycle]);
+        check("sink", delivered, complete ? expected[cycle] : 0);
+        check("OVALID", valid_out(), complete);
+        check("OREG", value_out(), expected[cycle]);
+        std::printf("t=%u attempts=%u accepted=%u valid=%u data=%u\n",
+                    cycle, tries(), count(), unsigned(valid_out()), value_out());
+    }
+    std::puts("STAGED registered PASS");
+}

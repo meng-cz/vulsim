@@ -1,0 +1,80 @@
+#pragma once
+#include "header.uh"
+
+REQUEST(probe, dims=[5], ARG(uint32_t) tag, ARG(uint32_t) age,
+        ARG(bool) stalled, RESP(uint32_t) cmd);
+REQUEST(take, handshake=true, RESP(uint32_t) word, RESP(bool) stale);
+
+STAGED_PIPELINE(p, OREG(y, uint32_t), OREG(cost, uint32_t), OVALID(done)) {
+    STAGE(source) {
+        STATE(saved, uint32_t);
+        STATE(age, uint32_t) { age = 7U; }
+        uint32_t cmd = 0;
+        probe<0>(saved.get(), age.get(), source.isstalled(), cmd);
+        age.setnext(age.get() + 1U);
+        if (cmd & 2U) source.flush();
+        uint32_t tag = saved.get();
+        if (tag == 0U) {
+            bool stale = false;
+            if (!take(tag, stale)) source.stall();
+            // A redirect cannot recall a response already in flight.
+            if (stale) source.stall();
+            saved.setnext(tag);
+        }
+        if (cmd & 1U) source.stall();
+        a.tag = tag;
+        a.cost = age.get();
+    }
+    PIPEVAR(a, Item);
+    STAGE(decode) {
+        STATE(age, uint32_t) { age = 7U; }
+        uint32_t cmd = 0;
+        probe<1>(a.tag, age.get(), decode.isstalled(), cmd);
+        age.setnext(age.get() + 1U);
+        b = a;
+        b.cost = a.cost + age.get();
+        if (cmd & 2U) decode.flush();
+        if (cmd & 1U) decode.stall();
+    }
+    PIPEVAR(b, Packet);
+    STAGE(execute) {
+        STATE(age, uint32_t) { age = 7U; }
+        uint32_t cmd = 0;
+        probe<2>(b.tag, age.get(), execute.isstalled(), cmd);
+        age.setnext(age.get() + 1U);
+        if (cmd & 1U) execute.stall();
+        if (cmd & 2U) execute.flush();
+        if (execute.isstalled()) return;
+        a = Item{b.tag, b.cost + age.get()};
+    }
+    PIPEVAR(a, Item);
+    STAGE(retire) {
+        STATE(age, uint32_t) { age = 7U; }
+        uint32_t cmd = 0;
+        probe<3>(a.tag, age.get(), retire.isstalled(), cmd);
+        age.setnext(age.get() + 1U);
+        if (cmd & 2U) retire.flush();
+        if (cmd & 1U) retire.stall();
+        b.tag = a.tag;
+        b.cost = a.cost + age.get();
+    }
+    PIPEVAR(b, Packet);
+    STAGE(writeback) {
+        STATE(age, uint32_t) { age = 7U; }
+        uint32_t cmd = 0;
+        probe<4>(b.tag, age.get(), writeback.isstalled(), cmd);
+        if ((cmd & 4U) == 0U) age.setnext(age.get() + 1U);
+        if (cmd & 2U) writeback.flush();
+        if (cmd & 1U) writeback.stall();
+        y = b.tag;
+        cost = b.cost + age.get();
+    }
+}
+
+SERVICE(control, ARG(bool) hold, ARG(bool) clear) {
+    if (hold) p.stall();
+    if (clear) p.flush();
+}
+QUERY(value_out, uint32_t) { return y; }
+QUERY(cost_out, uint32_t) { return cost; }
+QUERY(valid_out, bool) { return done; }

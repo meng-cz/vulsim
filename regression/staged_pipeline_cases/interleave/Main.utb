@@ -1,0 +1,23 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+QUERY(value_out, uint32_t);
+
+SIMULATION() {
+    sim_reset();
+    for (unsigned t = 0; t < 6; ++t) {
+        sim_nextcycle();
+        // t=1 only the arbiter Tick precedes sample. From t=2 onward the
+        // required order is third.mark, arb.Tick, second.sample.
+        const unsigned expected = t < 2 ? 0 : t == 2 ? 1 : 3;
+        if (value_out() != expected) {
+            std::fprintf(stderr, "t=%u OREG got %u expected %u\n", t, value_out(), expected);
+            std::exit(1);
+        }
+    }
+    std::puts("STAGED interleave PASS");
+}

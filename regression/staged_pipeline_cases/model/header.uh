@@ -1,0 +1,8 @@
+#pragma once
+#include <defhelper.hpp>
+
+STRUCT(Item) {
+    uint32_t tag;
+    uint32_t cost;
+};
+ALIAS(Packet, Item);

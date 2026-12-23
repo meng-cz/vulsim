@@ -1,0 +1,5 @@
+#pragma once
+#include <defhelper.hpp>
+
+ALIAS(Words, uint32_t, dims=[2]);
+STRUCT(Rec) { Words a; };

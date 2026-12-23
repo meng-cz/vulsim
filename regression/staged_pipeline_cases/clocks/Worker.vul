@@ -1,0 +1,27 @@
+#pragma once
+#include "header.uh"
+
+REQUEST(notify, ARG(uint32_t) item);
+PIPELINE(fixed, IREG(value, uint32_t), IVALID(present), REQUEST(notify, stage=3)) {
+    notify(value);
+}
+
+STAGED_PIPELINE(slow, IREG(x, uint32_t), OREG(y, uint32_t)) {
+    STAGE(work) {
+        STATE(waited, bool);
+        if (!waited.get()) {
+            waited.setnext(true);
+            work.stall();
+        }
+        y = x;
+    }
+}
+
+REGISTER(n, uint32_t);
+TICK_IMPL() {
+    n.setnext(n.get() + 1U);
+    value.setnext(n.get() + 1U);
+    present.setnext(true);
+    if (slow.can_push()) slow.pushnext(n.get() + 1U);
+}
+QUERY(result, uint32_t) { return y; }

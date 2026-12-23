@@ -53,11 +53,16 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
     for (const auto &use : ctx.module.child_service_uses)
         aliases.emplace(use.instance_name, use.service_name);
 
+    // Resolve instance names only after all sibling wires are declared.
+    // A legal child name can coincide with another child's generated pin.
+    vector<vector<string>> child_bindings;
+    child_bindings.reserve(ctx.module.children.size());
     for (const auto &ptr : ctx.module.children) {
         const auto &child = *ptr;
         EmissionScope origin(ctx, ctx.declaration(child.instance_decl_name));
         const string name = child.instance_path.back();
-        vector<string> bindings{ ".clk(clk)", ".rstn(rstn)" };
+        auto &bindings = child_bindings.emplace_back();
+        bindings = { ".clk(clk)", ".rstn(rstn)" };
         if (child.clockBoundary() || !child.clock_wires.empty() || routes.contains(name))
             bindAsyncChild(ctx, child, routes[name], bindings);
         auto emitPorts = [&](const auto &ports, bool service) {
@@ -116,13 +121,20 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
                 ctx.rtl_logicports.push_back("." + signal + "(" + signal + ")");
             }
         }
+    }
+    const UserIdentifiers identifiers(ctx);
+    for (size_t i = 0; i < ctx.module.children.size(); ++i) {
+        const auto &child = *ctx.module.children[i];
+        EmissionScope origin(ctx, ctx.declaration(child.instance_decl_name));
+        auto &bindings = child_bindings[i];
+        const string instance = identifiers.emit(child.instance_path.back(), ctx.rtl_inst);
         if (child.definition->external()) {
-            auto lines = vulcomponent::svInstance(*child.definition,name,std::move(bindings));
+            auto lines = vulcomponent::svInstance(*child.definition, instance, std::move(bindings));
             ctx.rtl_inst.insert(ctx.rtl_inst.end(), std::make_move_iterator(lines.begin()),
                                std::make_move_iterator(lines.end()));
             continue;
         }
-        ctx.rtl_inst.push_back(child.rtlConcreteClassName() + " " + name + " (\n");
+        ctx.rtl_inst.push_back(child.rtlConcreteClassName() + " " + instance + " (\n");
         for (size_t idx = 0; idx < bindings.size(); ++idx) ctx.rtl_inst.push_back("  " + bindings[idx] + (idx + 1 == bindings.size() ? "" : ",") + "\n");
         ctx.rtl_inst.push_back(");\n");
     }
@@ -205,7 +217,9 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
                         ret_macro_names.at(param.index) = "(" + macro_name + ")";
                     }
                 }
-                ctx.hls_header.push_back("#define " + alias_name + "(" + macro_arg_list + ") { \\\n");
+                // Consume the caller's semicolon inside the macro's else branch.
+                // A do/while(false) wrapper would need a synthesizable loop.
+                ctx.hls_header.push_back("#define " + alias_name + "(" + macro_arg_list + ") if constexpr (true) { \\\n");
                 ctx.hls_header.push_back("  " + reqservVldPort(signal_base) + " = true; \\\n");
                 for (size_t i = 0; i < arg_ports.size(); ++i) {
                     const auto &arg = arg_ports[i];
@@ -227,7 +241,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
                         ctx.hls_header.push_back("  " + lvalue_expr + " = " + value_expr + "; \\\n");
                     }
                 }
-                ctx.hls_header.push_back("}\n");
+                ctx.hls_header.push_back("} else (void)0\n");
                 ctx.hls_final.push_back("#undef " + alias_name + "\n");
                 continue;
             }

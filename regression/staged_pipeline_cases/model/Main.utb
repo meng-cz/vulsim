@@ -1,0 +1,152 @@
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <random>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(control, ARG(bool) hold, ARG(bool) clear);
+QUERY(value_out, uint32_t);
+QUERY(cost_out, uint32_t);
+QUERY(valid_out, bool);
+
+GLOBAL() {
+    struct Slot {
+        unsigned tag = 0, age = 7, cost = 0;
+    };
+    std::array<Slot, 5> slots{};
+    unsigned cycle = 0, source_tag = 0, commands[5]{};
+    bool available = false, old_stream = false;
+    unsigned seen = 0, consumed = 0, previous = 0;
+    bool blocked[5]{};
+    void check(const char *name, unsigned got, unsigned expected, int stage = 0) {
+        if (got == expected) return;
+        std::fprintf(stderr, "seed=0x5a19 t=%u S%d %s got %u expected %u, tags",
+                     cycle, stage, name, got, expected);
+        for (auto entry : slots) std::fprintf(stderr, " %u", entry.tag);
+        std::fprintf(stderr, "\n");
+        std::exit(1);
+    }
+}
+
+SERVICE(take, ready=available, RESP(uint32_t) word, RESP(bool) stale) {
+    check("take after probe", seen & 1U, 1, 1);
+    ++consumed;
+    word = source_tag;
+    stale = old_stream;
+}
+SERVICE(probe, dims=[5], ARG(uint32_t) tag, ARG(uint32_t) age, ARG(bool) stalled,
+        RESP(uint32_t) cmd) {
+    check("execution order", IDX < previous, 1, IDX+1);
+    previous = IDX;
+    seen |= 1U << IDX;
+    check("tag", tag, slots[IDX].tag, IDX+1);
+    check("STATE", age, slots[IDX].age, IDX+1);
+    check("blocked", stalled, blocked[IDX], IDX+1);
+    cmd = commands[IDX];
+}
+
+SIMULATION() {
+    const char *level = std::getenv("VUL_REGRESSION_LEVEL");
+    const bool lite = level && std::strcmp(level, "lite") == 0;
+    std::mt19937 rng(0x5a19);
+    unsigned y = 0, cost = 0, delivered = 0, cancelled = 0;
+    for (cycle = 0; cycle < (lite ? 512U : 30000U); ++cycle) {
+        if (cycle % 251 == 0) {
+            sim_reset();
+            slots = {};
+            y = cost = 0;
+            check("reset valid", valid_out(), 0);
+            check("reset data", value_out(), 0);
+        }
+        bool hold = cycle == 9 || cycle == 12;
+        bool clear = cycle == 12;
+        available = true;
+        old_stream = cycle == 10;
+        source_tag = cycle + 1;
+        for (auto &cmd : commands) cmd = 0;
+        // S3 stops before reaching flush. S5 then flushes across an empty
+        // S4 and kills the younger flush source in S2 before it can run.
+        if (cycle == 4) commands[2] = 3;
+        if (cycle == 5) commands[4] = commands[1] = 3;
+        // Even under whole-line hold, S4 redirects. The next response is stale.
+        if (cycle == 9) commands[3] = 3;
+        if (cycle >= 13) {
+            hold = rng() % 17 == 0;
+            clear = rng() % 103 == 0;
+            available = rng() % 5 != 0;
+            old_stream = rng() % 31 == 0;
+            for (auto &cmd : commands) {
+                if (rng() % 4 == 0) cmd |= 1U;
+                if (rng() % 23 == 0) cmd |= 2U;
+                if (rng() % 3 == 0) cmd |= 4U;
+            }
+        }
+
+        // Read only cycle-start slots. Compute downstream room first, then
+        // independently combine each resident and incoming token at the edge.
+        std::array<Slot, 5> next{}, outputs{};
+        bool fire[5]{}, keep[5]{};
+        unsigned eval_mask = 0, killed = 0, before = 0, after = 0;
+        bool kill = clear, room = true, accepted = false;
+        for (int i = 4; i >= 0; --i) {
+            const Slot old = slots[i];
+            bool present = !i || old.tag;
+            before += i && present;
+            killed += i && present && kill;
+            bool eval = present && !kill;
+            if (eval) eval_mask |= 1U << i;
+            blocked[i] = hold || !room;
+            accepted |= !i && eval && !old.tag && available;
+            bool no_input = !i && !old.tag && (!available || old_stream);
+            bool stop = no_input || (commands[i] & 1U);
+            bool flush = (commands[i] & 2U) && (i != 2 || !stop);
+            fire[i] = eval && !blocked[i] && !stop;
+            keep[i] = eval && !fire[i];
+            room = !present || fire[i];
+            if (kill) check("no killed request", (eval_mask >> i) & 1U, 0, i+1);
+            kill |= eval && flush;
+            if (keep[i]) {
+                next[i] = old;
+                if (i != 4 || !(commands[i] & 4U)) ++next[i].age;
+                if (!i && accepted && !old_stream) next[i].tag = source_tag;
+            }
+            if (fire[i]) {
+                check("fire", eval && !blocked[i] && !stop, 1, i+1);
+                outputs[i] = {old.tag ? old.tag : source_tag, 7, old.cost + old.age};
+            }
+        }
+        for (int i = 1; i < 5; ++i) {
+            if (fire[i-1]) {
+                check("keep and incoming", keep[i], 0, i+1);
+                next[i] = outputs[i-1];
+            }
+            after += next[i].tag != 0;
+        }
+        check("conservation", after + killed + fire[4], before + fire[0]);
+        cancelled += killed;
+        if (fire[4]) {
+            ++delivered;
+            check("monotone delivery", outputs[4].tag > y, 1);
+            y = outputs[4].tag;
+            cost = outputs[4].cost;
+        }
+        seen = consumed = 0;
+        previous = 5;
+        control(hold, clear);
+        check("early callbacks", seen, 0);
+        sim_nextcycle();
+        check("active stages", seen, eval_mask);
+        check("take count", consumed, accepted);
+        check("OVALID", valid_out(), fire[4]);
+        check("OREG", value_out(), y);
+        check("cost", cost_out(), cost);
+        slots = next;
+    }
+    check("delivery coverage", delivered > 20, 1);
+    check("cancel coverage", cancelled > 5, 1);
+    std::printf("STAGED model PASS cycles=%u delivered=%u cancelled=%u\n", cycle, delivered, cancelled);
+}

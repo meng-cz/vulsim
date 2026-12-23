@@ -1,0 +1,8 @@
+#pragma once
+#include "header.uh"
+
+CHILD_INSTANCE(Link, lane, dims=[2], clock_domain=io, clock_div=2);
+USE_CHILD_QUERY(lane[0], status, first, uint32_t);
+USE_CHILD_QUERY(lane[1], status, second, uint32_t);
+QUERY(left, uint32_t) { return first(); }
+QUERY(right, uint32_t) { return second(); }

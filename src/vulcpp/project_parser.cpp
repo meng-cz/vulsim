@@ -296,7 +296,9 @@ VulStaticProject parseVcppStaticProjectImpl(
     const string &top_file_path,
     const string &main_file_path,
     const vulcomponent::Imports &imports,
-    VulComponentBackend component_backend
+    VulComponentBackend component_backend,
+    const string &library,
+    std::ostream *explain
 ) {
     VulStaticProject project;
 
@@ -486,7 +488,7 @@ VulStaticProject parseVcppStaticProjectImpl(
         top_instance->instance_path = {"top"};
     }
     top_instance->filepath = top_path.string();
-    const auto instance_count = session.elaborate(top_instance,project.test_harness.top_arguments);
+    const auto instance_count = session.elaborate(top_instance,project.test_harness.top_arguments,library);
     if (!main_file_path.empty()) {
         VulErrorContextGuard guard("binding test ports from " + main_path.string());
         bindTestPortTypes(project.test_harness,*top_instance,project.global_bundlelib,project.global_configlib);
@@ -500,11 +502,14 @@ VulStaticProject parseVcppStaticProjectImpl(
     }
     printf("Instance hierarchy:\n");
     vector<pair<shared_ptr<VulStaticModuleInstance>, size_t>> dfs_stack;
+    bool has_stages = false;
     dfs_stack.reserve(64);
     dfs_stack.push_back({top_instance, 1});
     while (!dfs_stack.empty()) {
         auto [node, depth] = dfs_stack.back();
         dfs_stack.pop_back();
+        for (const auto &tick : node->tick_blocks)
+            has_stages |= !tick.staged_pipeline.empty();
 
         for (size_t i = 0; i < depth; ++i) {
             putchar(' ');
@@ -519,13 +524,15 @@ VulStaticProject parseVcppStaticProjectImpl(
     }
     printf("Total instances: %d\n", instance_count);
 
-    if (!is_sim) {
+    if (!is_sim && !has_stages) {
         printf("No main file provided, skipping simulation setup.\n");
         session.finish();
         return project;
     }
 
-    printf("Setting up simulation hierarchy and update sequence...\n");
+    // A hardware-only build still needs the same action/port checks and
+    // local logic order. Represent open top-level pins with synthetic routes.
+    printf("Setting up transaction hierarchy and update sequence...\n");
 
     shared_ptr<VulStaticModuleInstance> fake_main = std::make_shared<VulStaticModuleInstance>();
     fake_main->instance_path = {"sim", "main"};
@@ -559,7 +566,10 @@ VulStaticProject parseVcppStaticProjectImpl(
         // Do not invent a second TestMain caller for these internal transactions.
         if (project.top_module_instance->child_driven_ports.contains(serv_entry.first)) continue;
         fake_main->requests[serv_entry.first] = serv_entry.second;
-        fake_main->tick_blocks[0].external_requests.push_back(serv_entry.first);
+        // Only bound test requests can demand an immediate result. Other
+        // service pins still participate in the module's local logic order.
+        if (!has_stages || !is_sim || project.test_harness.requests.contains(serv_entry.first))
+            fake_main->tick_blocks[0].external_requests.push_back(serv_entry.first);
         VulReqServConnection conn;
         conn.req_instance = "main";
         conn.req_name = serv_entry.first;
@@ -581,7 +591,7 @@ VulStaticProject parseVcppStaticProjectImpl(
     sim_top->children.push_back(project.top_module_instance);
 
     fake_main->parent = sim_top;
-    project.top_module_instance->parent = sim_top;
+    if (is_sim) project.top_module_instance->parent = sim_top;
 
     // The project subtree was expanded before validation. Only the harness is new.
     materializeLocalConnections(*sim_top);
@@ -591,7 +601,8 @@ VulStaticProject parseVcppStaticProjectImpl(
         if (it == fake_main->services.end()) continue; // Diagnosed during harness binding.
         for (uint32_t idx = 0; idx < it->second.array_size; ++idx) callbacks.push_back({{name, idx}});
     }
-    setupUpdateSequence(sim_top, callbacks);
+    setupUpdateSequence(sim_top, callbacks, explain);
+    if (!is_sim) sim_top.reset();
 
     session.finish();
     printf("Setup complete.\n");

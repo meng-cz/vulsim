@@ -370,6 +370,12 @@ static int runVulRTLGen(int argc, char * argv[]) {
         .default_value(false)
         .implicit_value(true);
     componentOptions(parser);
+    parser.add_argument("--journal")
+        .help("instrument TestMain transactions for VUL_RECORD, VUL_CHECK and VUL_REPLAY")
+        .default_value(false).implicit_value(true);
+    parser.add_argument("--explain")
+        .help("explain staged scheduling, WIRE priority, stall sites and possible replayed effects")
+        .default_value(false).implicit_value(true);
     parser.add_argument("-f", "--force")
         .help("overwrite a non-empty output directory without prompting")
         .default_value(false)
@@ -391,6 +397,8 @@ static int runVulRTLGen(int argc, char * argv[]) {
     if (imports.target.release && (main_file.empty() || parser.get<bool>("--release")))
         throw VulException("E_ARG: --test-release requires --main and cannot be combined with --release");
     string out_dir = parser.get<std::string>("--out");
+    const bool journal = parser.get<bool>("--journal");
+    if (journal && !test_driver) throw VulException("E_ARG: --journal requires a TestMain driver (-m)");
     string proj_dir = parser.get<std::string>("--project");
     string lib_dir = parser.get<std::string>("--lib");
     bool force = parser.get<bool>("--force");
@@ -402,10 +410,11 @@ static int runVulRTLGen(int argc, char * argv[]) {
         std::cerr << "Error: Specify -t/--top, -m/--main, or a TestMain with TOP(...)." << std::endl;
         return 1;
     }
-    VulErrorContextGuard _err{"generating project from " + proj_dir};
+    VulErrorContextGuard _err{"generating project from " + (!proj_dir.empty() ? proj_dir : (main_file.empty() ? top_file : main_file))};
     imports.target.route = use_circt ? "circt" : "native";
     imports.target.release = release;
-    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file, imports, VulComponentBackend::RTL);
+    VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file, imports, VulComponentBackend::RTL, lib_dir,
+                                                      parser.get<bool>("--explain") ? &std::cout : nullptr);
     if (release && test_driver) {
         for (const auto &[name, query] : project.test_harness.queries) {
             auto port = project.top_module_instance->queries.find(name);
@@ -508,6 +517,9 @@ static int runVulRTLGen(int argc, char * argv[]) {
                 if (enabled) { std::error_code ec; std::filesystem::remove(path, ec); }
             }
         } cleanup{hls_out_path, release};
+        IntermediateCleanup config_cleanup{hls_out_path.string() + ".config.hpp",
+                                           release && !codes.config_header.empty()};
+        if (!codes.config_header.empty()) writeLinesToFile(codes.config_header, config_cleanup.path.string());
         writeLinesToFile(codes.logic_hls_codes, hls_out_path.string());
         if (!release) vulDebugWriteMapToFile(codes.logic_hls_debug_lines, (out_path / (hls_path + ".dbgmap")).string());
         const auto sv_path = mod_instance->rtlConcreteSvPath();
@@ -588,7 +600,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
     if (test_driver) {
         VulErrorContextGuard _err("generating Verilator TestMain cpp");
         VulDebugLines driver_map;
-        auto testmain_code = rtlgen::genVerilatorTestMainCpp(project,"",&driver_map);
+        auto testmain_code = rtlgen::genVerilatorTestMainCpp(project,"",&driver_map,journal);
         if (!release) vulDebugWriteMapToFile(driver_map,(out_path / "VulTestMain.cpp.dbgmap").string());
         writeLinesToFile(testmain_code, (out_path / "VulTestMain.cpp").string());
     }
@@ -601,6 +613,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
         copyVulLibFiles(lib_dir, out_path, VulRTLLibFiles);
         if (!release || test_driver) {
             copyVulLibFiles(lib_dir, out_path, VulRTLDriverHeaders);
+            if (journal) copyVulLibFiles(lib_dir, out_path, VulJournalHeaders);
             if (simgen::usesTestApi(project.test_harness))
                 copyVulLibFiles(lib_dir, out_path, VulTestHeaders);
         }

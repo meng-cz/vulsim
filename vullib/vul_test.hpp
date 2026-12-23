@@ -17,6 +17,23 @@ inline uint64_t setting(const char *key, uint64_t fallback) {
 inline uint64_t seed() { return setting("VUL_SEED", 37); }
 inline uint64_t cycles() { return setting("VUL_CYCLES", 1000); }
 
+// Fixed-latency producers cannot wait for the consumer. All counts start
+// at the same reset, count accepted transfers and must not wrap in a test.
+template<uint64_t Depth>
+void check_pipeline_credits(uint64_t cycle, uint64_t issued, uint64_t returned,
+                            uint64_t drained, uint64_t reserved) {
+    static_assert(Depth > 0);
+    if (drained <= returned && returned <= issued &&
+        reserved == issued - drained && reserved <= Depth) return;
+    std::fprintf(stderr, "E_PIPE_CREDITS cycle=%llu depth=%llu issued=%llu returned=%llu "
+                         "drained=%llu reserved=%llu (drained <= returned <= issued, "
+                         "reserved = issued - drained <= depth)\n",
+                 static_cast<unsigned long long>(cycle), static_cast<unsigned long long>(Depth),
+                 static_cast<unsigned long long>(issued), static_cast<unsigned long long>(returned),
+                 static_cast<unsigned long long>(drained), static_cast<unsigned long long>(reserved));
+    std::exit(1);
+}
+
 namespace detail {
 // SplitMix64 gives deterministic samples independent of the host C library.
 inline uint64_t next(uint64_t &state) {

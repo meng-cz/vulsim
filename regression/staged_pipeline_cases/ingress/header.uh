@@ -1,0 +1,4 @@
+#pragma once
+#include <defhelper.hpp>
+
+STRUCT(Data) { uint32_t get; };

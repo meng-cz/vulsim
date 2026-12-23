@@ -12,7 +12,7 @@
 
 | 目标 | 源码范围和使用方 |
 | --- | --- |
-| `vulcore` | 前端解析、类型、预制件、实例展开、调度、验证及共用的 `apiinline/utils.cpp`、`rtl_ports.cpp`。链接 Clang 18 的 `clangLex` 和 libclang。链接器支持 `--gc-sections` 时移除未使用的代码段。生命周期、调度阶段和词法回归只依赖前端。 |
+| `vulcore` | 前端解析、类型、预制件、实例展开、调度、验证及共用的 `apiinline/utils.cpp`、`rtl_ports.cpp`。链接 Clang 18 的 `clangLex`、`clangTooling`、`clangAnalysis` 和 libclang。链接器支持 `--gc-sections` 时移除未使用的代码段。生命周期、调度阶段和词法回归只依赖前端。 |
 | `vulgen_headers` | `simgen/common.cpp` 与 `simgen/headers.cpp` 为仿真和 Verilator 驱动生成共用的 C++ 声明，依赖 `vulcore`。 |
 | `vulsim_backend` | 其余 `simgen/` 实现及 `trace.cpp`，供 `vulsimgen` 和 `vulcomp-core` 使用。 |
 | `vulrtl_backend` | `rtlgen/`、API 内联、流水线配置及 RTLzz 桥接，供 `vulrtlgen` 使用。两个后端分别依赖 `vulgen_headers`，仅 RTL 后端引入 `predicate-expand-objects`。 |
@@ -336,6 +336,18 @@
 - 工程通过 `top_module_instance` 和可选的 `sim_top` 持有根节点。`children` 持有子实例，`parent` 为弱引用。允许根节点时用 `parent.lock()`，必须存在父节点时用 `requireParent()`。`visitToRoot` 逐层读取祖先。
 - 实例保存 `clock_div`、`clock_domain` 和 `clock_phase`。`clockBoundary()` 确定本域更新图边界及全局调度入口，`requestPipelineLastStage` 根据有效调用及写回计算最后等待级，`maxRequestPipelineLatency()` 只统计本时钟域。
 - `VulTempPipeline` 保存延迟、端点、函数体、源码位置及 `decomp` 常量表达式。`VulStaticPipeline` 保存求值结果、请求级数、调用与外层返回位置。`VulPipelineCall` 记录调用范围、实参起点、数组下标和具体端口。
+
+## 显式分级流水线 STAGED_PIPELINE
+
+- [特化](src/types/specialize.cpp)先按 `WHEN` 选择嵌套声明，再展开依赖子实例的类型。[声明处理](src/vulcpp/staged_handlers.cpp)解析实体端点、级和边界，保留局部 STATE 初值及函数行号。[共享表示](src/module/staged.hpp)用生产级的 `outputs` 保存相邻边界，允许非相邻边界复用名称。
+- [实例展开](src/elaboration/session.cpp)在 `materializeConcreteConnections` 后调用 [lowerStagedPipelines](src/module/staged.cpp)。通过实际子服务端口补齐别名、握手和坐标，绑定字段类型及可见范围。[staged_analysis.cpp](src/module/staged_analysis.cpp)复用 [bundle_cpp.cpp](src/bundle_cpp.cpp) 的类型声明，用 Clang AST 区分输入、输出、STATE 和控制调用，用 CFG 跟踪推进出口的已定义叶字段、握手响应和状态写端口。
+- [staged_interfaces.cpp](src/module/staged_interfaces.cpp)剔除静态舍弃分支，转换整线控制与成组推送。[staged_entry.hpp](src/module/staged_entry.hpp)沿分支、跳转和循环跟踪入口资格及已执行的推送。`Lowering::stageTick` 从老到年轻生成逐级普通函数和控制连线，生产侧统一写消费级占用，STATE 复用寄存器的复位优先级。两个后端共用这些函数及寄存器，固定延迟 PIPELINE 继续使用原有路径。
+- [declarations.cpp](src/rtlgen/declarations.cpp)生成每个模块的 `.logic.cpp.config.hpp`，确保 RTL 计算和复位表达式都能使用具名的 `int64_t` 配置常量。[vulrtlgen.cpp](tools/vulrtlgen.cpp)在发布模式下清理该中间文件。
+- [scheduling_actions.cpp](src/module/scheduling_actions.cpp)对含显式级的本地域按动作排序，将具体服务约束投影至调用根。[scheduling_signals.cpp](src/module/scheduling_signals.cpp)单独分析控制和事务组合依赖。[clocks.cpp](src/simgen/clocks.cpp)依次执行根动作，[transactions.cpp](src/rtlgen/transactions.cpp)按模块内依赖排列服务与各级组合逻辑。仿真波形可选 `p.ex.state.age`、`p.ex.fire`、`p.ex.out.b.tag` 等逻辑路径。
+- `src/module/staged_analysis.cpp` 收集阻塞时可达的请求槽。`scheduling_actions.cpp` 在 `--explain` 下报告调度顺序、连线读写优先级与潜在重复调用。停顿点编号由 `src/module/stage_sites.hpp` 统一分配，`src/simgen/module.cpp` 只在打开相应追踪时插入采样，`tools/vul_pipeline_profile.py` 按实例统计。
+- `src/transaction_journal.hpp` 统一两个驱动的 `--journal` 字段键与位宽。`src/simgen/harness.cpp` 和 `src/rtlgen/verilator.cpp` 在测试台边界插入记录代码。`vullib/runtime/journal.hpp` 处理 VUL_RECORD、VUL_CHECK、VUL_REPLAY，`vullib/vul_test.hpp` 提供定延迟返回的额度断言。操作方式见[调试手册](doc/userguide/9-debugging.md)。
+- `src/apiinline/register.cpp` 递归处理寄存器数组的下标读取。`src/rtlgen/common.cpp` 的 UserIdentifiers 为保留字及冲突名称分配 SV 名。`src/rtlgen_rtlzz.cpp` 输出映射，将 RTLzz 错误位置反查到生成前的源码。专项见 `regression/generator_pipeline_rtl_fixes.py`、`regression/generator_pipeline_debug.py` 与 `regression/generator_release.py`。
+- [用户手册](doc/userguide/3-module.md#311-显式分级流水线-staged_pipeline) · [入口重试](example/staged_pipeline/README.md) · [无入口寄存器](regression/staged_pipeline/Main.utb) · [三路验收与诊断](regression/generator_staged_pipeline.py)
 
 ## src/module/ 静态化和调度
 

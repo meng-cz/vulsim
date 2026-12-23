@@ -14,57 +14,13 @@
 
 #include "detail.hpp"
 #include "common.hpp"
-#include "apiinline/utils.hpp"
 #include "debugmap.hpp"
-#include <cctype>
 
 namespace rtlgen {
 namespace detail {
 
-namespace {
-bool isIdentifierChar(char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
-}
-vector<string> substituteConfigConstants(
-    const vector<string> &lines,
-    const VulStaticConfigLib &configlib
-) {
-    vector<string> result;
-    result.reserve(lines.size());
-    for (const auto &line : lines) {
-        string out;
-        for (size_t i = 0; i < line.size();) {
-            if (std::isalpha(static_cast<unsigned char>(line[i])) || line[i] == '_') {
-                size_t j = i + 1;
-                while (j < line.size() && isIdentifierChar(line[j])) {
-                    ++j;
-                }
-                string ident = line.substr(i, j - i);
-                auto it = configlib.find(ident);
-                if (it != configlib.end()) {
-                    const bool left_ok = (i == 0 || !isIdentifierChar(line[i - 1]));
-                    const bool right_ok = (j == line.size() || !isIdentifierChar(line[j]));
-                    if (left_ok && right_ok) {
-                        out += std::to_string(it->second);
-                    } else {
-                        out += ident;
-                    }
-                } else {
-                    out += ident;
-                }
-                i = j;
-            } else {
-                out.push_back(line[i]);
-                ++i;
-            }
-        }
-        result.push_back(std::move(out));
-    }
-    return result;
-}
-
-} // namespace
 void _procRegisters(RTLGenContext &ctx) {
+    const UserIdentifiers identifiers(ctx);
 
     for (const auto &reg : ctx.module.registers) {
         EmissionScope origin(ctx, ctx.declaration(reg.name));
@@ -206,8 +162,7 @@ void _procRegisters(RTLGenContext &ctx) {
             ctx.hls_reset_init.push_back("  " + element_type_str + " " + reg.name + "{};\n");
         }
         ctx.hls_reset_init_debug.push_back({});
-        vector<string> reset_codelines = substituteConfigConstants(reg.reset_codelines, ctx.local_configlib);
-        vulDebugAppendLines(ctx.hls_reset_init, ctx.hls_reset_init_debug, reset_codelines, reg.reset_codelines_debug);
+        vulDebugAppendLines(ctx.hls_reset_init, ctx.hls_reset_init_debug, reg.reset_codelines, reg.reset_codelines_debug);
         if (is_array) {
             for (uint32_t i = 0; i < size; i++) {
                 const string idx = std::to_string(i);
@@ -238,7 +193,8 @@ void _procRegisters(RTLGenContext &ctx) {
 
 
         // generate register instances
-        string reg_decl_name = pipelineInput(reg.role) ? "__vul_pipeline_q_" + reg.name : reg.name;
+        const string reg_decl_name = pipelineInput(reg.role) ? "__vul_pipeline_q_" + reg.name
+                                                            : identifiers.emit(reg.name, ctx.rtl_decl);
         string wen_wire_name = "wen_" + reg.name + "__";
         string wdata_wire_name = "wdata_" + reg.name + "__";
         string holdnext_wire_name = "holdnext_" + reg.name + "__";

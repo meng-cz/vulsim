@@ -1,0 +1,10 @@
+#pragma once
+#include "header.uh"
+
+// Keep the request and its service within one divided clock domain.
+CHILD_INSTANCE(Worker, worker);
+CONNECT_CR_S(worker, notify, capture);
+REGISTER(delayed, uint32_t);
+SERVICE(capture, ARG(uint32_t) item) { delayed.setnext(item); }
+USE_CHILD_QUERY(worker, result, sample, uint32_t);
+QUERY(status, uint32_t) { return (delayed.get() << 16) | sample(); }

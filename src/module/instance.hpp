@@ -17,6 +17,7 @@
 #include "connections.hpp"
 #include "resources.hpp"
 #include "schedule.hpp"
+#include "staged.hpp"
 #include "transactions.hpp"
 #include "types/binding.hpp"
 #include <map>
@@ -115,6 +116,7 @@ struct VulStaticModuleInstance {
 
     vector<VulStaticRegister> registers;
     vector<VulStaticPipeline> pipelines;
+    vector<VulStagedPipeline> staged_pipelines;
     vector<VulStaticWire> wires;
     vector<VulStaticBRAM> brams;
     vector<VulStaticDigitalROM> roms;
@@ -139,6 +141,9 @@ struct VulStaticModuleInstance {
 
     unordered_set<ReqServName> exported_services; // services that are connected to parent instance, and should not be connected or called within the module itself
     vector<VulInstanceID> update_seq; // local tick and children inheriting this clock only
+    vector<VulScheduledAction> action_order; // flat plan, on the domain root only
+    // Service slot (or tick index for the empty name) -> RTL evaluation order.
+    std::map<ServiceEndpoint, size_t> logic_order;
 
     InstanceName instance_decl_name; // empty for top / synthetic instances
     vector<ConfigRealValue> instance_array_indices; // empty for scalar instance or top

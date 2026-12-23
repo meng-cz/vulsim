@@ -85,6 +85,8 @@ QUERY(value, TYPEOF(top, VulTestPayload));
 
 ## GLOBAL 与 SIMULATION
 
+`GLOBAL()` 中的声明会进入生成的 TestMain 类体。建议显式初始化计数器。类常量应使用 `static constexpr uint32_t stopAt = 1200;`，只有 `constexpr` 的非静态数据成员不符合 C++ 要求。为便于跨后端比对，不要在同一调用的多个实参中推进共享随机数状态。先按顺序求值，再传入局部变量。记录和核对字段的步骤见[逐事务调试](9-debugging.md#5-跨后端逐事务核对和载荷回放)。
+
 使用 `GLOBAL() { ... }` 声明跨周期保存的仿真变量，变量采用普通 C++ 声明；使用 `SIMULATION() { ... }` 定义仿真入口，入口返回即结束仿真。
 
 ```cpp

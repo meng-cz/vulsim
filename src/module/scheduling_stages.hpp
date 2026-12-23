@@ -55,12 +55,41 @@ struct CallGraph {
     std::vector<std::vector<BlockId>> stages;
 };
 
+// Kept only when the clock domain needs action scheduling. A call site may
+// reach several concrete services through a broadcast or a port selection.
+struct CallRoute {
+    size_t offset;
+    std::vector<BlockId> targets;
+    bool immediate = false; // A bound TestMain request returning before sim_execute().
+    VulDebugLoc location;
+    vector<string> ports; // Concrete slots only for requests checked by the stage CFG.
+};
+using CallRoutes = std::vector<CallRoute>;
+struct ActionCalls {
+    std::map<std::pair<VulInstanceID, size_t>, CallRoutes> ticks, pipelines;
+    std::map<BlockId, CallRoutes> services;
+};
+
+// Reuse only the harness slots owned by a group of callbacks. Keep each
+// endpoint's original slot across independent requests and execution phases.
+class CallbackOrder {
+    std::map<ServiceEndpoint, size_t> positions;
+    std::vector<size_t> slots;
+    std::vector<ServiceEndpoint> ordered;
+    std::vector<ServiceCallback> &callbacks;
+public:
+    explicit CallbackOrder(std::vector<ServiceCallback> &out);
+    void collect(const ServiceEndpoint &endpoint);
+    void finishGroup(bool on_execute = true);
+};
+
 using TickCallers = std::unordered_map<BlockId, VulInstanceID>;
 using OrderGraph = std::unordered_map<VulInstanceID, std::unordered_set<VulInstanceID>>;
 using LocalOrders = std::unordered_map<VulInstanceID, OrderGraph>;
 
 Domain indexDomain(const Instance &root);
-CallGraph buildCallGraph(const Domain &domain);
+CallGraph buildCallGraph(const Domain &domain, ActionCalls *actions = nullptr);
+void scheduleActions(const Domain &domain, std::vector<ServiceCallback> &callbacks, std::ostream *explain = nullptr);
 TickCallers analyzeCalls(const Domain &domain, const CallGraph &calls, std::vector<ServiceCallback> &callbacks);
 OrderGraph priorityEdges(const Domain &domain, const TickCallers &callers);
 LocalOrders projectEdges(const Domain &domain, const OrderGraph &edges);

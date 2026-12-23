@@ -12,6 +12,8 @@ INTERFACE() {
     QUERY(valid, bool);
     QUERY(answer, uint32_t);
     QUERY(copy, uint32_t);
+    QUERY(staged_valid, bool);
+    QUERY(staged_result, uint32_t);
     SERVICE(storage, ARG(uint32_t) cmd, ARG(uint32_t) a, ARG(uint32_t) b,
             ARG(uint32_t) x, ARG(uint32_t) y, RESP(Sample) result);
 }
@@ -226,6 +228,20 @@ TICK_IMPL() {
 QUERY(valid, bool) { return done; }
 QUERY(answer, uint32_t) { return output_word; }
 QUERY(copy, uint32_t) { return raw_out; }
+
+// Produce on alternate cycles, with one physical boundary before delivery.
+STAGED_PIPELINE(paced, OREG(result, uint32_t), OVALID(complete)) {
+    STAGE(produce) {
+        STATE(age, uint32_t) { age = 6U; }
+        age.setnext(age.get() + 1U);
+        if (age.get() == 6U) produce.stall();
+        payload = age.get();
+    }
+    PIPEVAR(payload, uint32_t);
+    STAGE(deliver) { result = payload; }
+}
+QUERY(staged_valid, bool) { return complete; }
+QUERY(staged_result, uint32_t) { return result; }
 
 HELPER() {
     inline uint32_t pack_bytes(Int<8> x, Int<8> y) {

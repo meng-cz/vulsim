@@ -473,7 +473,10 @@ InlineCode inlineRegisterAPIs(
         if (!info.reg->dims.empty() && i + 1 < static_cast<int>(tokens.size()) && tokens[i + 1].spelling == "[") {
             int close_idx = findMatching(tokens, i + 1, "[", "]");
             if (close_idx >= 0 && i + 2 <= close_idx - 1 && !overlapsExisting(repls, tokens[i].start, tokens[close_idx].end)) {
-                string idx_expr = sourceBetween(code, tokens[i + 2], tokens[close_idx - 1]);
+                // Replacing the outer read claims the entire subscript range.
+                // Lower nested register reads before that range is hidden.
+                const auto indices = TokenRange(tokens).subspan(i + 2, close_idx - i - 2);
+                const string idx_expr = inlineRegisterReadsInExpr(code, indices, registers);
                 repls.push_back(Replacement{
                     tokens[i].start,
                     tokens[close_idx].end,

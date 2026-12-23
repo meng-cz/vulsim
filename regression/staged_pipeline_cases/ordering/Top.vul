@@ -1,0 +1,41 @@
+#pragma once
+#include "header.uh"
+
+REQUEST(index_req, handshake=true);
+REQUEST(data_req, handshake=true);
+REQUEST(sample, RESP(uint32_t) x);
+REQUEST(modify, ARG(uint32_t) x, RESP(uint32_t) y);
+
+STAGED_PIPELINE(direct, OREG(result, uint32_t)) {
+    STAGE(run) {
+        std::array<uint32_t, 2> tmp{};
+        tmp[index_req()] = data_req();
+        uint32_t x = 0U;
+        uint32_t y = 0U;
+        auto apply = [&]() { modify(x, y); };
+        sample(x);
+        if (x & 1U) apply();
+        result = tmp[1] * 100U + y;
+    }
+}
+QUERY(direct_value, uint32_t) { return result; }
+
+REQUEST(source, RESP(uint32_t) x);
+REQUEST(adjust, ARG(uint32_t) x, RESP(uint32_t) y);
+REQUEST(reserve, handshake=true);
+REQUEST(enable);
+
+STAGED_PIPELINE(buffered, IREG(item, uint32_t), OREG(delivered, uint32_t)) {
+    STAGE(copy) { delivered = item; }
+}
+SERVICE(trigger, ready=buffered.can_push(), RESP(uint32_t) output) {
+    uint32_t x = 0U;
+    source(x);
+    uint32_t y = 0U;
+    adjust(x, y);
+    bool granted = reserve();
+    enable();
+    output = granted ? y + 1000U : y;
+    buffered.pushnext(output);
+}
+QUERY(buffered_value, uint32_t) { return delivered; }

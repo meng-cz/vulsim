@@ -93,6 +93,35 @@ inline constexpr int64_t clog2(int64_t value) {
     VUL_IDE_REGISTER_SELECT(__VA_ARGS__, VUL_IDE_REGISTER_3, VUL_IDE_REGISTER_2)(__VA_ARGS__)
 #define WIRE(name, type) type name; void __##name##_reset(type& name)
 
+// Explicit pipelines. Expose positional endpoints to queries and model
+// STATE reset blocks with a scoped value. The VUL binder resolves forward
+// references to outgoing PIPEVARs, which a C++ namespace cannot provide.
+struct VulIDEStage {
+    bool isstalled() const;
+    void stall();
+    void flush();
+};
+struct VulIDEStagedPipeline {
+    bool can_push() const;
+    template<class... Args> void pushnext(const Args &...);
+    void stall();
+    void flush();
+};
+#define IREG(name, type, ...) type name; void __vul_reset_##name(type &name)
+#define OREG(name, type) type name
+#define OVALID(name) bool name
+#define VUL_IDE_SP_EXPAND(...) __VA_ARGS__
+#define VUL_IDE_SP_AGAIN() VUL_IDE_SP_FIELDS
+#define VUL_IDE_SP_FIELDS(first, ...) first; __VA_OPT__(VUL_IDE_SP_AGAIN VUL_IDE_SP_EMPTY()() (__VA_ARGS__))
+#define VUL_IDE_SP_EMPTY()
+#define VUL_IDE_SP_REPEAT(...) VUL_IDE_SP_EXPAND(VUL_IDE_SP_EXPAND(VUL_IDE_SP_EXPAND(__VA_ARGS__)))
+#define STAGED_PIPELINE(name, ...) VulIDEStagedPipeline name; \
+    __VA_OPT__(VUL_IDE_SP_REPEAT(VUL_IDE_SP_REPEAT(VUL_IDE_SP_REPEAT(VUL_IDE_SP_FIELDS(__VA_ARGS__))))) \
+    namespace __vul_stages_##name
+#define STAGE(name) VulIDEStage name; void __vul_stage_##name()
+#define PIPEVAR(name, type) type name
+#define STATE(name, type) VulRegister<type, 1> name; if (type name{}; true)
+
 #define ARG(type) const type &
 #define RESP(type) type &
 

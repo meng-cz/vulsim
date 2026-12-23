@@ -1,0 +1,39 @@
+#pragma once
+#include "header.uh"
+
+CHILD_INSTANCE(Leaf, leaf, clock_domain=io, clock_div=2);
+USE_CHILD_QUERY(leaf, get_word, packed_word, uint32_t);
+QUERY(other_clock, uint32_t) { return packed_word(); }
+
+// The register reset values are never live tokens.
+STAGED_PIPELINE(p, IREG(x, uint32_t) { x = 77U; }, IREG(z, Int<12>),
+                   OREG(y, uint32_t), OVALID(done)) {
+    STAGE(single) {
+        STATE(retry, bool);
+        if ((x & 3U) == 1U) single.flush();
+        if ((x & 3U) == 2U && !retry.get()) {
+            retry.setnext(true);
+            single.stall();
+        }
+        if (x & 1U) y = x + z.to<uint32_t>();
+        else y = x - z.to<uint32_t>();
+    }
+}
+
+REGISTER(submitted, uint32_t);
+TICK_IMPL() {
+    if (p.can_push()) {
+        const uint32_t value = submitted.get() + 1U;
+        p.pushnext(value, Int<12>(value >> 1));
+        submitted.setnext(value);
+    }
+}
+
+STAGED_PIPELINE(no_endpoints) { STAGE(idle) {} }
+STAGED_PIPELINE(direct, OREG(n, uint32_t)) {
+    STAGE(once) { n = 123U; }
+}
+QUERY(always_on, uint32_t) { return n; }
+QUERY(sent, uint32_t) { return submitted; }
+QUERY(value_out, uint32_t) { return y; }
+QUERY(valid_out, bool) { return done; }

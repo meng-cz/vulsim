@@ -1,0 +1,22 @@
+#pragma once
+#include "header.uh"
+
+STAGED_PIPELINE(name=convert, OREG(name=raw, type=uint32_t)) {
+    STAGE(name=pack) {
+        STATE(name=pending, type=bool);
+        if (!pending.get()) {
+            pending.setnext(true);
+            pack.stall();
+        }
+        word.data = Int<12>(9U);
+        word.parity = Parity::Odd;
+    }
+    PIPEVAR(type=Word, name=word);
+    WHEN(1) {
+        STAGE(unpack) { raw = unpack_word(word); }
+    }
+    WHEN(0) {
+        STAGE(unused) { raw = 0U; }
+    }
+}
+QUERY(get_word, uint32_t) { return raw; }

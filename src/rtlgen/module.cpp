@@ -140,8 +140,15 @@ RTLGenResult genModuleRTL(
 
     RTLGenContext ctx(module, local_configlib, local_bundlelib, global_helper_codes, global_helper_debug, release);
 
-    _procConstAndBundle(ctx);
+    RTLGenResult result;
+    _procConstAndBundle(ctx, result.config_header);
     _procWires(ctx);
+    if (!module.staged_pipelines.empty()) {
+        // Direct sources are always present, including before the first edge.
+        // Suppress their combinational request valid pins during reset.
+        ctx.hls_arguments.push_back("const bool __vul_sp_rstn");
+        ctx.rtl_logicports.push_back(".__vul_sp_rstn(rstn)");
+    }
     emitAsyncQueues(ctx);
     _procRequests(ctx);
     _procQueries(ctx);
@@ -158,10 +165,15 @@ RTLGenResult genModuleRTL(
     ctx.register_api_usage = apiinline::checkRegisterAPIUsage(module, usage_lines);
     _procRegisters(ctx);
 
-    RTLGenResult result;
     for (auto &[name, locs] : ctx.connection_locations)
         result.signal_traces[name].locations = std::move(locs);
     result.has_logic_submodule = !ctx.hls_arguments.empty();
+    // A stateless source without a payload, result or request can have only
+    // control inputs (including rstn). There is no combinational output to
+    // synthesize and the CIRCT bridge requires at least one output port.
+    if (!module.staged_pipelines.empty())
+        result.has_logic_submodule = std::any_of(ctx.hls_arguments.begin(), ctx.hls_arguments.end(),
+            [](const auto &arg) { return globalizeHLSArgument(arg).direction == "output_port"; });
     for (const auto &connection : ctx.rtl_logicports) {
         const size_t open = connection.find('(');
         if (connection.empty() || connection.front() != '.' || open == string::npos ||

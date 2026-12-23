@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "transaction_journal.hpp"
 #include "detail.hpp"
 #include "breakpoint.hpp"
 #include "port_shape.h"
@@ -44,7 +45,8 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     const VulStaticModuleInstance &top_module,
     bool enable_tracing,
     const vector<VulBreakPointSpec> &break_specs,
-    uint64_t break_cycles
+    uint64_t break_cycles,
+    const VulStaticBundleLib *journal
 ) {
 
     vector<string> init_field;
@@ -75,13 +77,24 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
         if (is_arrayed) {
             member_field.push_back("template <uint32_t IDX>\n");
         }
-        member_field.push_back(rettype + " " + callname + "(" + arglists + ") {\n");
-        string return_prefix = (rettype == "void" ? "" : "return ");
-        if (is_arrayed) {
-            member_field.push_back(CodeTab + return_prefix + child_instptr_name + "->" + req_entry.first + "<IDX>(" + argnames + ");\n");
-        } else {
-            member_field.push_back(CodeTab + return_prefix + child_instptr_name + "->" + req_entry.first + "(" + argnames + ");\n");
+        if (journal) {
+            auto signature = port;
+            for (size_t i = 0; i < signature.args.size(); ++i) signature.args[i].name = req.args[i].second;
+            for (size_t i = 0; i < signature.rets.size(); ++i) signature.rets[i].name = req.rets[i].second;
+            arglists = vuljournal::inputsByValue(signature);
         }
+        member_field.push_back(rettype + " " + callname + "(" + arglists + ") {\n");
+        const auto invoke = child_instptr_name + "->" + req_entry.first + (is_arrayed ? "<IDX>" : "") +
+                            "(" + argnames + ");\n";
+        if (journal) {
+            vuljournal::Port record{*journal,port,false,is_arrayed ? "IDX" : "0",&req};
+            record.begin(member_field, CodeTab);
+            member_field.push_back(CodeTab + (port.has_handshake ? "bool __vul_ok = " : "") + invoke);
+            record.accepted(member_field, CodeTab, port.has_handshake ? "__vul_ok" : "true");
+            if (port.has_handshake) member_field.push_back(CodeTab + "if (!__vul_ok) return false;\n");
+            record.fields(member_field, CodeTab, true);
+            if (port.has_handshake) member_field.push_back(CodeTab + "return true;\n");
+        } else member_field.push_back(CodeTab + (rettype == "void" ? "" : "return ") + invoke);
         member_field.push_back("}\n");
         member_field.push_back(portRequestFacade(port));
         member_field.push_back("\n");
@@ -99,7 +112,14 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
             throw VulException("TestMain QUERY '" + query_name + "' return type mismatch with top module query");
         }
         member_field.push_back(top_query.ret_type.toString() + " " + query_name + "() const {\n");
-        member_field.push_back(CodeTab + "return " + child_instptr_name + "->" + query_name + "();\n");
+        if (journal) {
+            vector<FlatField> fields;
+            uint32_t width = 0;
+            flatten_type_signature(top_query.ret_type,*journal,"value",width,fields);
+            member_field.push_back(CodeTab + "auto value = " + child_instptr_name + "->" + query_name + "();\n");
+            vuljournal::query(member_field,query_name,fields);
+            member_field.push_back(CodeTab + "return value;\n");
+        } else member_field.push_back(CodeTab + "return " + child_instptr_name + "->" + query_name + "();\n");
         member_field.push_back("}\n");
         member_field.push_back("\n");
     }
@@ -121,22 +141,20 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
         }
         public_member_field.push_back(rettype + " __wrapper_" + top_module.instance_path.back() + "_" + serve.first + "(" + arglists + ") {\n");
         guard.emitCheck(public_member_field);
-        if (serv.has_handshake) {
-            if (is_arrayed) {
-                public_member_field.push_back(CodeTab + "bool cond = __cond_" + serve.first + "<IDX>(" + argnames + ");\n");
-                public_member_field.push_back(CodeTab + "if (cond) __impl_" + serve.first + "<IDX>(" + argnames + ");\n");
-            } else {
-                public_member_field.push_back(CodeTab + "bool cond = __cond_" + serve.first + "(" + argnames + ");\n");
-                public_member_field.push_back(CodeTab + "if (cond) __impl_" + serve.first + "(" + argnames + ");\n");
-            }
-            public_member_field.push_back(CodeTab + "return cond;\n");
-        } else {
-            if (is_arrayed) {
-                public_member_field.push_back(CodeTab + "__impl_" + serve.first + "<IDX>(" + argnames + ");\n");
-            } else {
-                public_member_field.push_back(CodeTab + "__impl_" + serve.first + "(" + argnames + ");\n");
-            }
+        string call = serve.first + (is_arrayed ? "<IDX>" : "") + "(" + argnames + ");\n";
+        if (serv.has_handshake)
+            public_member_field.push_back(CodeTab + "bool __vul_ready = __cond_" + call);
+        if (journal) {
+            vuljournal::Port record{*journal,resolved,true,is_arrayed ? "IDX" : "0",&serv};
+            record.begin(public_member_field, CodeTab);
+            record.accepted(public_member_field, CodeTab, serv.has_handshake ? "__vul_ready" : "true");
         }
+        if (serv.has_handshake) public_member_field.push_back(CodeTab + "if (!__vul_ready) return false;\n");
+        public_member_field.push_back(CodeTab + "__impl_" + call);
+        if (journal)
+            vuljournal::Port{*journal,resolved,true,is_arrayed ? "IDX" : "0",&serv}
+                .fields(public_member_field,CodeTab,true);
+        if (serv.has_handshake) public_member_field.push_back(CodeTab + "return true;\n");
         public_member_field.push_back("}\n");
 
         if (is_arrayed) {
@@ -159,6 +177,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     simulation_field_debug = test_module.test_codelines_debug;
 
     vector<string> out_lines = genHeaderPrelude();
+    if (journal) out_lines.push_back("#include \"runtime/journal.hpp\"\n");
     out_lines.push_back("#include <cassert>\n");
     VulDebugLocs out_debug;
     out_lines.push_back("#include \"common.h\"\n");
@@ -216,7 +235,11 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     }
     out_lines.push_back("}\n");
     out_lines.push_back("\n");
-    out_lines.push_back("void simulation() {\n");
+    if (journal) {
+        out_lines.push_back("mutable vuljournal::Journal __vul_journal;\n");
+        out_lines.push_back("void simulation() { __vul_body(); __vul_journal.finish(); }\n");
+        out_lines.push_back("void __vul_body() {\n");
+    } else out_lines.push_back("void simulation() {\n");
     vulDebugAppendLines(out_lines, out_debug, simulation_field, simulation_field_debug);
     out_lines.push_back("}\n");
     out_lines.push_back("\n");
@@ -226,7 +249,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     out_lines.push_back("protected:\n");
     out_lines.push_back("\n");
 
-    emitClockSchedule(top_module, out_lines, clear_service_guards, scheduled, enable_tracing);
+    emitClockSchedule(top_module, out_lines, clear_service_guards, scheduled, enable_tracing, journal != nullptr);
 
     vulDebugAppendLines(out_lines, out_debug, member_field, member_field_debug);
 

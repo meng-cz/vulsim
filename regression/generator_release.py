@@ -17,6 +17,33 @@ def run(*args, cwd=ROOT, error=None):
             raise RuntimeError(f"expected {error!r}\n{result.stdout[-3000:]}")
     elif result.returncode:
         raise RuntimeError(result.stdout[-3000:])
+    return result.stdout
+
+
+def check_source_locations(work):
+    # The primary diagnostic must not rely on .dbgmap being written.
+    for name, fixture, old, new, owner in (
+        ("fixed", "pipeline", "Int<16> low = mixed", "Int<16> low = missingLane", "Pipeline 'transform'"),
+        ("service", "pipeline", "input.setnext<0>(x)", "input.setnext<0>(otherX)", "[service push]"),
+        ("staged", "staged_pipeline", "y = b.data;", "y = uint32_t(float(b.data));", "[p.wb]"),
+    ):
+        project = work / name
+        shutil.copytree(ROOT / "regression" / fixture, project)
+        top = project / "Top.vul"
+        source = top.read_text()
+        assert source.count(old) == 1
+        line = source.count("\n", 0, source.index(old)) + 1
+        top.write_text(source.replace(old, new))
+        for flags in ([], ["--release"]):
+            dest = work / (name + ("-release" if flags else "-debug"))
+            log = run(ROOT / "build/vulrtlgen", "-t", top, "-o", dest, *flags,
+                      error=f"{top}:{line}:")
+            assert owner in log and ".logic.cpp" in log and "s0clang18" in log, log[-1500:]
+            if flags:
+                assert not list(dest.rglob("*.dbgmap"))
+                assert not list(dest.rglob("*.cpp"))
+            else:
+                assert f"{top}:{line}:" in (dest / "error.dbg").read_text()
 
 
 def check_rom(work, name, module, resource):
@@ -54,6 +81,7 @@ def check_rom(work, name, module, resource):
 
 
 with tempfile.TemporaryDirectory(prefix="rtl-release-") as directory:
+    check_source_locations(Path(directory))
     check_rom(Path(directory), "smoke", "Smoke_sim_top", "data.hex")
     if not LITE:
         check_rom(Path(directory), "conv8", "Conv8_sim_top", "kernels.hex")

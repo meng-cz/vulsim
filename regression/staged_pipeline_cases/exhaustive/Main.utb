@@ -1,0 +1,77 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(drive, ARG(uint32_t) word, ARG(bool) hold, ARG(bool) clear);
+QUERY(accepted, uint32_t);
+QUERY(valid_out, bool);
+QUERY(value_out, uint32_t);
+
+GLOBAL() {
+    unsigned initial = 0, control = 0, cycle = 0;
+    unsigned tags[2]{}, seen = 0, action[2]{};
+    bool wait[2]{};
+    void check(const char *what, unsigned got, unsigned want) {
+        if (got == want) return;
+        std::fprintf(stderr, "initial=%u control=0x%02x cycle=%u %s got %u expected %u\n",
+                     initial, control, cycle, what, got, want);
+        std::exit(1);
+    }
+}
+
+SERVICE(inspect, dims=[2], ARG(uint32_t) tag, ARG(bool) blocked, RESP(uint32_t) decision) {
+    check("repeated or out-of-order callback", seen & ((2U << IDX) - 1U), 0);
+    seen |= 1U << IDX;
+    check("tag", tag, tags[IDX]);
+    check("blocked", blocked, wait[IDX]);
+    decision = action[IDX];
+}
+
+SIMULATION() {
+    // Two independent fill cycles establish all four occupancy patterns.
+    // Exercise one transition, then drain to observe both post-edge slots.
+    for (initial = 0; initial < 4; ++initial) {
+        for (control = 0; control < 128; ++control) {
+            sim_reset();
+            tags[0] = tags[1] = 0;
+            unsigned last = 0, result = 0;
+            for (cycle = 0; cycle < 6; ++cycle) {
+                unsigned bits = cycle == 0 ? initial >> 1 : cycle == 1 ? initial & 1U :
+                                cycle == 2 ? control : 0U;
+                unsigned word = bits & 1U ? cycle + 1 : 0U;
+                bool hold = bits & 2U, clear = bits & 4U;
+                action[0] = (bits >> 3) & 3U;
+                action[1] = (bits >> 5) & 3U;
+                bool older = tags[1] && !clear;
+                bool redirect = older && (action[1] & 2U);
+                bool younger = tags[0] && !clear && !redirect;
+                bool finish = older && !hold && !(action[1] & 1U);
+                wait[1] = hold;
+                wait[0] = hold || (older && !finish);
+                bool move = younger && !wait[0] && !(action[0] & 1U);
+                bool allow = !clear && !hold && !redirect && !(younger && (action[0] & 2U));
+                bool push = word && allow && (!younger || move);
+                if (push) last = word;
+                if (finish) result = tags[1];
+                seen = 0;
+                drive(word, hold, clear);
+                check("early callbacks", seen, 0);
+                sim_nextcycle();
+                check("stage mask", seen, (older ? 2U : 0U) | (younger ? 1U : 0U));
+                check("accepted tag", accepted(), last);
+                check("OVALID", valid_out(), finish);
+                check("OREG", value_out(), result);
+                unsigned before = (tags[0] != 0U) + (tags[1] != 0U);
+                unsigned killed = clear ? before : redirect && tags[0];
+                tags[1] = move ? tags[0] : older && !finish ? tags[1] : 0;
+                tags[0] = push ? word : younger && !move ? tags[0] : 0;
+                unsigned after = (tags[0] != 0U) + (tags[1] != 0U);
+                check("conservation", after + finish + killed, before + push);
+            }
+        }
+    }
+    std::puts("STAGED exhaustive PASS");
+}

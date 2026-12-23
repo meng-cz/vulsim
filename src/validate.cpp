@@ -106,6 +106,12 @@ void checkModuleSymbols(
     for (const auto &[name, _] : module.queries) declare_local(name, "QUERY");
     for (const auto &reg : module.registers) declare_local(reg.name, "REGISTER");
     for (const auto &pipe : module.pipelines) declare_local(pipe.name, "PIPELINE");
+    for (const auto &pipe : module.staged_pipelines) {
+        declare_local(pipe.name, "STAGED_PIPELINE");
+        for (const auto &field : pipe.iregs) declare_local(field.name, "IREG");
+        for (const auto &field : pipe.oregs) declare_local(field.name, "OREG");
+        if (!pipe.ovalid.empty()) declare_local(pipe.ovalid, "OVALID");
+    }
     for (const auto &wire : module.wires) declare_local(wire.name, "WIRE");
     for (const auto &bram : module.brams) declare_local(bram.name, "BRAM");
     for (const auto &rom : module.roms) declare_local(rom.name, "ROM");

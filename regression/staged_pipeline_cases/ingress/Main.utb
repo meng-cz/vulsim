@@ -1,0 +1,28 @@
+#include <cstdio>
+#include <cstdlib>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+PROJECT(".");
+REQUEST(submit, handshake=true, ARG(uint32_t) word);
+QUERY(data, uint32_t);
+QUERY(valid, bool);
+QUERY(slow_data, uint32_t);
+QUERY(slow_valid, bool);
+
+SIMULATION() {
+    sim_reset();
+    for (unsigned t = 0; t < 6; ++t) {
+        if (!submit(11U + t)) std::abort();
+        sim_nextcycle();
+        // At t=1 the switch enters case 1 directly while the first item stalls.
+        if (valid() != (t != 0) || data() != (t ? 10U + t : 0U) ||
+            slow_valid() != (t == 2) || slow_data() != (t >= 2 ? 110U : 0U)) {
+            std::fprintf(stderr, "t=%u data=%u/%u slow=%u/%u\n", t, data(), unsigned(valid()),
+                         slow_data(), unsigned(slow_valid()));
+            std::exit(1);
+        }
+    }
+    std::puts("STAGED ingress PASS");
+}

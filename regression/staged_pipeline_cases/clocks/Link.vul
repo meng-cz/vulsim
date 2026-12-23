@@ -1,0 +1,6 @@
+#pragma once
+#include "header.uh"
+
+CHILD_INSTANCE(Domain, unit);
+USE_CHILD_QUERY(unit, status, observe, uint32_t);
+QUERY(status, uint32_t) { return observe(); }
