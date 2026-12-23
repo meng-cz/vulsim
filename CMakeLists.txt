@@ -117,6 +117,8 @@ find_package(Curses REQUIRED)
 find_package(LibXml2 REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 add_subdirectory(rtlzz EXCLUDE_FROM_ALL)
+# Import the same Clang package selected by RTLzz into the parent scope.
+find_package(Clang REQUIRED CONFIG)
 
 # The frontend owns project parsing, elaboration, scheduling and the token
 # utilities also used by both emitters. No backend depends on the other.
@@ -134,7 +136,13 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json" VUL_M
 configure_file(src/component/manifest_schema.hpp.in generated/manifest_schema.hpp @ONLY)
 target_include_directories(vulcore PUBLIC third_party PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(vulcore PRIVATE MINIZ_NO_ARCHIVE_WRITING_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
-target_link_libraries(vulcore PRIVATE OpenSSL::Crypto LibXml2::LibXml2 ${LIBCLANG_LIBRARY})
+target_link_libraries(vulcore PRIVATE OpenSSL::Crypto LibXml2::LibXml2 ${LIBCLANG_LIBRARY} clangLex)
+# Avoid loading unused Clang sections on each short-lived generator run.
+include(CheckLinkerFlag)
+check_linker_flag(CXX "LINKER:--gc-sections" VUL_HAVE_GC_SECTIONS)
+if(VUL_HAVE_GC_SECTIONS)
+    target_link_options(vulcore INTERFACE "LINKER:--gc-sections")
+endif()
 
 # The simulator, component checker and Verilator driver share C++ declarations.
 add_library(vulgen_headers STATIC src/simgen/common.cpp src/simgen/headers.cpp)
@@ -164,7 +172,7 @@ target_link_libraries(vul-comp-creater PRIVATE vulcore ${CURSES_LIBRARIES})
 add_executable(vul-signal-tracer tools/vul-signal-tracer.cpp)
 
 # Frontend regression binaries stay out of the install tree.
-foreach(test_name IN ITEMS instance_lifetime scheduling_stages)
+foreach(test_name IN ITEMS instance_lifetime scheduling_stages apiinline_tokens)
     add_executable(${test_name} regression/${test_name}.cpp)
     target_link_libraries(${test_name} PRIVATE vulcore)
 endforeach()

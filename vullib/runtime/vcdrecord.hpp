@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
@@ -223,18 +224,20 @@ public:
         for (auto id : changed_) {
             auto &sig = signals_[id];
             sig.changed = false;
-            auto bits = sig.width <= 64 ? to_bits(sig.scalar, sig.width) : to_bits(sig.words, sig.width);
             // A second write may have restored the committed value.
-            if (sig.last_bits == bits) continue;
-            sig.last_bits = std::move(bits);
+            if (!update_bits(sig)) continue;
             if (breakpoint_mode_) {
                 history_.back().changes.emplace_back(id, *sig.last_bits);
             } else {
                 if (!timestamp) {
-                    buffer_ += "#" + std::to_string(cycle_count_ * cycle_time_) + "\n";
+                    char digits[20]; // Decimal uint64_t, without a terminator.
+                    const auto end = std::to_chars(digits, digits + sizeof digits, cycle_count_ * cycle_time_).ptr;
+                    buffer_ += '#';
+                    buffer_.append(digits, static_cast<std::size_t>(end - digits));
+                    buffer_ += '\n';
                     timestamp = true;
                 }
-                buffer_ += format_value_change(sig, *sig.last_bits);
+                append_value_change(buffer_, sig, *sig.last_bits);
             }
         }
         changed_.clear();
@@ -292,8 +295,8 @@ private:
         bool sampled = false;
         bool changed = false;
         uint64_t scalar = 0;
-        std::vector<uint64_t> words;
-        std::optional<std::string> last_bits;
+        std::vector<uint64_t> words{};
+        std::optional<std::string> last_bits{};
     };
 
     void sample(uint32_t id, SignalInfo &sig) {
@@ -376,27 +379,38 @@ private:
         return out;
     }
 
-    std::string to_bits(uint64_t value, uint32_t width) const {
-        std::string bits;
-        bits.reserve(width);
-        for (int32_t i = static_cast<int32_t>(width) - 1; i >= 0; --i) {
-            bits.push_back(((value >> i) & 1ULL) ? '1' : '0');
+    static bool update_bits(SignalInfo &sig) {
+        // Reuse the committed digits. NUL differs from both valid digits, so
+        // the first sample is emitted even for an all-zero signal.
+        if (!sig.last_bits) sig.last_bits.emplace(sig.width, '\0');
+        auto *dest = sig.last_bits->data() + sig.width;
+        bool changed = false;
+        // Words are least-significant first, VCD digits most-significant first.
+        for (uint32_t start = 0; start < sig.width; ) {
+            auto word = sig.width <= 64 ? sig.scalar : sig.words[start / 64];
+            const auto count = std::min<uint32_t>(64, sig.width - start);
+            for (uint32_t i = 0; i < count; ++i) {
+                const char digit = '0' + (word & 1U);
+                --dest;
+                changed |= *dest != digit;
+                *dest = digit;
+                word >>= 1;
+            }
+            start += count;
         }
-        return bits;
+        return changed;
     }
 
-    std::string to_bits(std::span<const uint64_t> words, uint32_t width) const {
-        std::string bits(width, '0');
-        for (uint32_t i = 0; i < width; ++i)
-            bits[width - 1 - i] += (words[i / 64] >> (i % 64)) & 1U;
-        return bits;
-    }
-
-    std::string format_value_change(const SignalInfo &sig, const std::string &bits) const {
+    static void append_value_change(std::string &out, const SignalInfo &sig, const std::string &bits) {
         if (sig.width == 1) {
-            return std::string(1, bits[0]) + sig.vcd_id + "\n";
+            out += bits.front();
+        } else {
+            out += 'b';
+            out += bits;
+            out += ' ';
         }
-        return "b" + bits + " " + sig.vcd_id + "\n";
+        out += sig.vcd_id;
+        out += '\n';
     }
 
     bool break_point_is_true(const BreakPoint &bp) const {
@@ -603,11 +617,15 @@ private:
             throw std::runtime_error("Failed to open breakpoint dump VCD file: " + outpath);
         }
         write_header(dump_ofs, history_base_);
+        std::string line;
         for (const auto &frame : history_) {
             if (frame.changes.empty()) continue;
             dump_ofs << "#" << (frame.cycle_index * cycle_time_) << "\n";
-            for (const auto &[id, bits] : frame.changes)
-                dump_ofs << format_value_change(signals_[id], bits);
+            for (const auto &[id, bits] : frame.changes) {
+                line.clear();
+                append_value_change(line, signals_[id], bits);
+                dump_ofs << line;
+            }
         }
         dump_ofs.flush();
         if (!dump_ofs) throw std::runtime_error("Failed to write breakpoint history: " + outpath);

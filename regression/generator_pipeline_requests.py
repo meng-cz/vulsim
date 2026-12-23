@@ -162,6 +162,53 @@ PIPELINE(p, REQUEST(a, stage=2), REQUEST(b, stage=1)) {
         if not LITE:
             run(out / 'run.sh', error='PIPELINE stage order violation in p')
 
+    # A long declared latency and a discarded late request need no scheduler.
+    top.write_text(interface + '''
+PIPELINE(direct, latency=9, REQUEST(a, 1), REQUEST(b, 6)) {
+    uint32_t value = 0;
+    a(value);
+    if constexpr (false) b(value);
+}
+''')
+    generate(SIM)
+    assert 'vulpipeline::' not in (out / 'sim/top.decl.hpp').read_text()
+    assert 'vulpipeline::' not in (out / 'sim.decl.hpp').read_text()
+    run(out / 'run.sh')
+
+    # Even when all calls are immediate, both kinds of output require a
+    # delayed writeback. The single valid pulse must survive the bubbles.
+    top.write_text(interface + '''
+SERVICE(push, ARG(bool) v);
+QUERY(result, uint32_t);
+QUERY(done, bool);
+PIPELINE(data, latency=3, REQUEST(a, 1), OREG(word, uint32_t)) { a(word); }
+PIPELINE(flag, latency=4, REQUEST(b, 1), IVALID(issue), OVALID(ready)) { b(42U); }
+SERVICE(push, ARG(bool) v) { issue.setnext(v); }
+QUERY(result, uint32_t) { return word; }
+QUERY(done, bool) { return ready; }
+''')
+    (case / 'Main.utb').write_text('''
+#include <run.hpp>
+#include <cstdlib>
+TOP("Checkout.vul");
+PROJECT(".");
+REQUEST(push, ARG(bool) v);
+QUERY(result, uint32_t);
+QUERY(done, bool);
+SERVICE(a, RESP(uint32_t) x) { x = 5; }
+SERVICE(b, ARG(uint32_t) y) {}
+SIMULATION() {
+    sim_reset();
+    for (int i = 0; i < 8; ++i) {
+        push(i == 0);
+        sim_nextcycle();
+        if (result() != (i >= 2 ? 5U : 0U) || done() != (i == 4)) std::abort();
+    }
+}
+''')
+    generate(SIM)
+    run(out / 'run.sh')
+
     # In one module the inferred single-stage heartbeat must run directly
     # while the other pipeline still suspends until its final request.
     case = ROOT / 'regression/pipeline_requests'

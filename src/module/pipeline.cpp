@@ -171,7 +171,7 @@ void analyzePipelines(VulStaticModuleInstance &mod) {
         // Explicit access to this module uses the same reserved port. Ignore
         // unrelated objects and namespaces that happen to use the same name.
         static const std::regex self(R"((\bthis\s*->|\(\s*\*\s*this\s*\)\s*\.)\s*$)");
-        for (const auto &[pos, index] : transactionCallIndices(code, name)) {
+        for (const auto &[pos, index] : TransactionText(code).indices(name)) {
             const auto prev = pos ? code.find_last_not_of(" \r\n\t", pos - 1) : string::npos;
             if (prev == string::npos) return true;
             if (prev && code.compare(prev - 1, 2, "::") == 0) continue;

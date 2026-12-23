@@ -74,10 +74,10 @@ void checkDependencies(const Instance &root) {
             const auto text = joinCode(logic.cond_codelines) + "\n" + joinCode(logic.codelines);
             for (uint32_t idx=0; idx<p.array_size; ++idx) {
                 config["IDX"] = idx;
-                auto code = activeConstexprCode(lowerPortIndexDims(text,p.port_dims,config),config);
+                TransactionText code(activeConstexprCode(lowerPortIndexDims(text,p.port_dims,config),config));
                 auto source = endpoint(m,name,idx);
-                auto link = [&](const string &port,const auto &dims,bool alias) {
-                    for (const auto &[offset,expr] : transactionCallIndices(code,port))
+                auto link = [&](const string &port, const vector<ConfigRealValue> &dims, bool alias) {
+                    for (const auto &[offset,expr] : code.indices(port))
                         for (auto slot : portCallSlots(dims,expr,config))
                             transaction(source,alias ? aliases.at({port,slot}) : endpoint(m,port,slot));
                 };

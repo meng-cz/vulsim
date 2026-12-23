@@ -12,7 +12,7 @@
 
 | 目标 | 源码范围和使用方 |
 | --- | --- |
-| `vulcore` | 前端解析、类型、预制件、实例展开、调度、验证及共用的 `apiinline/utils.cpp`、`rtl_ports.cpp`。生命周期和调度阶段测试只链接前端。 |
+| `vulcore` | 前端解析、类型、预制件、实例展开、调度、验证及共用的 `apiinline/utils.cpp`、`rtl_ports.cpp`。链接 Clang 18 的 `clangLex` 和 libclang。链接器支持 `--gc-sections` 时移除未使用的代码段。生命周期、调度阶段和词法回归只依赖前端。 |
 | `vulgen_headers` | `simgen/common.cpp` 与 `simgen/headers.cpp` 为仿真和 Verilator 驱动生成共用的 C++ 声明，依赖 `vulcore`。 |
 | `vulsim_backend` | 其余 `simgen/` 实现及 `trace.cpp`，供 `vulsimgen` 和 `vulcomp-core` 使用。 |
 | `vulrtl_backend` | `rtlgen/`、API 内联、流水线配置及 RTLzz 桥接，供 `vulrtlgen` 使用。两个后端分别依赖 `vulgen_headers`，仅 RTL 后端引入 `predicate-expand-objects`。 |
@@ -25,6 +25,7 @@
 
 **主要函数**
 - `inlineAPIs(...)`：依次执行 Register、集合与调度组件、ASYNC 端口方法、Queue、Memory、Request 的 API inline，生成文件级 helper 函数并仅在用户逻辑中替换 API 调用点，同时保留调试行号映射。
+- 每次 `inlineAPIs` 创建一个 `InlineTokenCache`。寄存器、集合、队列、存储、请求和模板调用规范化共享当前版本的源码及 Token。
 - `inlineCollectionAPIs(...)` 复用同一份词法分析结果处理 SET / MAP、LINKEDLIST、PRIORITYQUEUE、PRIORITYMAP 和 IDPOOL 调用，仅替换对象和方法名，保留端口模板实参、嵌套调用参数与调试映射。
 
 ## src/apiinline/apiinline.hpp
@@ -139,7 +140,7 @@
 
 ## src/apiinline/utils.cpp
 
-**文件功能**：提供 API inline 共用的文本处理、libclang token 化、字段 pack/unpack 和 debug map 工具。
+**文件功能**：提供 API inline 共用的文本处理、Clang 词法分析、字段 pack/unpack 和 debug map 工具。
 
 **主要函数**
 - `parseRequestCall(...)` 在 `utils.hpp` 声明，解析请求模板下标和实参起止位置，供前端流水线分析与 RTL 内联共用。
@@ -154,8 +155,9 @@
 - `enumDefaultValueExpr(...)`：计算 enum 类型的默认初始成员表达式。
 - `defaultValueExprForType(...)`：生成类型默认值表达式。
 - `findMatching(...)`：在 token 序列中查找匹配括号位置。
-- `splitTopLevelArgs(...)`：按顶层逗号拆分调用参数。
-- `tokenizeWithLibclang(...)`：使用 libclang 对源码进行 token 化，可同时访问同一翻译单元的 AST。
+- `splitTopLevelArgRanges(...)` 按顶层逗号切分 `TokenRange`。寄存器实参和嵌套数组下标直接引用原 Token 区间，`splitTopLevelArgs(...)` 为需要文本的调用者提取字符串。
+- `tokenizeWithLibclang(...)` 在没有 AST 访问回调时调用 `lexTokens`，用 Clang 的 C++20 原始词法器读取注释、字面量和标识符，保留字节偏移。传入回调时创建翻译单元，供流水线条件求值等语义分析使用。
+- `InlineTokenCache::get` 逐段核对源码字节，分行变化不影响命中。改写后首次读取会重新分词并替换旧版本。引用和区间只在当前版本有效。[词法专项](regression/apiinline_tokens.cpp) 对比两条路径并检查同长度改写、嵌套参数及缓存失效，由 [apiinline_tokens.py](regression/apiinline_tokens.py) 运行。
 - `applyReplacementsWithDebug` 稳定排序替换项，按输出行维护映射。同一插入点的各组辅助函数可通过 `Replacement::origin` 分别指定资源声明位置。
 - `normalizeTemplateLambdaCalls(...)`：识别生成的泛型 lambda，并将其 `name<...>(...)` 调用规范为 C++20 的 `name.template operator()<...>(...)`。
 
@@ -164,12 +166,12 @@
 **文件功能**：声明 API inline 共用数据结构和工具函数。
 
 **主要函数/类型**
-- `TokenInfo`：保存一个 libclang token 的文本、类型和源码区间。
+- `TokenInfo` 保存文本、类型及源码起止字节偏移。`TokenRange` 是只读区间，`InlineTokenCache::Snapshot` 持有整段源码及对应的 Token。
 - `Replacement`：描述一次源码替换的起止位置和替换文本。
 - `InlineCode`：保存 inline 后代码行及其 debug 映射。
 - `packFlatFieldValueExpr(...)`：声明字段打包表达式生成函数。
 - `unpackFlatFieldValueExpr(...)`：声明字段解包表达式生成函数。
-- `tokenizeWithLibclang(...)`：声明 libclang token 化入口及可选的 AST 访问回调。
+- `tokenizeWithLibclang(...)` 声明词法分析入口及可选的 AST 访问回调。
 - `normalizeTemplateLambdaCalls(...)`：声明生成泛型 lambda 调用语法的规范化入口。
 
 ## src/breakpoint.hpp
@@ -332,7 +334,7 @@
 | [call_analysis.hpp](src/module/call_analysis.hpp) | 声明静态调用分析所用的源码拼接、编译期分支过滤和调用索引提取接口。 |
 
 - 工程通过 `top_module_instance` 和可选的 `sim_top` 持有根节点。`children` 持有子实例，`parent` 为弱引用。允许根节点时用 `parent.lock()`，必须存在父节点时用 `requireParent()`。`visitToRoot` 逐层读取祖先。
-- 实例保存 `clock_div`、`clock_domain` 和 `clock_phase`。`clockBoundary()` 确定本域更新图边界及全局调度入口，`maxRequestPipelineLatency()` 只统计域内请求。
+- 实例保存 `clock_div`、`clock_domain` 和 `clock_phase`。`clockBoundary()` 确定本域更新图边界及全局调度入口，`requestPipelineLastStage` 根据有效调用及写回计算最后等待级，`maxRequestPipelineLatency()` 只统计本时钟域。
 - `VulTempPipeline` 保存延迟、端点、函数体、源码位置及 `decomp` 常量表达式。`VulStaticPipeline` 保存求值结果、请求级数、调用与外层返回位置。`VulPipelineCall` 记录调用范围、实参起点、数组下标和具体端口。
 
 ## src/module/ 静态化和调度
@@ -346,10 +348,10 @@
 | `async.cpp` | `staticalizeAsync` 检查分频接口、队列配置、别名独占和只读上下文。`bindAsyncQueues` 按层级传递类型和宽度，检查方向及端口单一绑定。`planClocks` 按上游源、倍率和相位自顶向下分配时钟，自底向上解析终端时钟和必要的 RTL 布线。`testConstants` 生成两类测试台一致的源掩码。 |
 | `children.cpp` | `staticalizeChildren`；子实例时钟源、分频倍率、相位范围、维度与统一 PARAM 赋值，`PARAM(name)=COORD(dim)` 降低为坐标绑定。 |
 | `connections.cpp` | `concreteChildExpr` 求值具体子实例坐标。`staticalizeConnections` 解析连接索引并检查源侧循环变量绑定，保留目的侧完整表达式供展开时求值，处理通配边界连接与子接口引出；QUERY 支持多通配，记录返回值外层形状与逐实例槽位。 |
-| `call_analysis.cpp` | `joinCode`、`transactionCallIndices`、`activeConstexprCode` 供调度阶段提取静态有效调用并保留诊断偏移。`activeConstexprCode` 在源码不含 `constexpr` 时直接返回原文，跳过引号屏蔽与正则匹配。 |
+| `call_analysis.cpp` | `joinCode` 保留源码行映射。`activeConstexprCode` 在源码不含 `constexpr` 时直接返回，否则按区间搜索并屏蔽舍弃分支。`TransactionText` 一次屏蔽字面量，`indices` 按端口名查找调用，`lineIndex` 提供诊断行号。 |
 | `scheduling_stages.hpp` | 定义各阶段传递的 `Domain`、`CallGraph`、`TickCallers`、`OrderGraph` 和 `LocalOrders`。逻辑块编号的高 32 位为实例 ID，低 32 位为 0 表示 Tick，其余为服务槽位。 |
 | `scheduling.cpp` | `setupUpdateSequence` 分时钟域调用 `setupLocalSequence`。`indexDomain` 广度优先收集本域实例和独立时钟边界，索引端口、别名与服务。`Domain::resolve` 沿转发连接按声明顺序展开广播目标。 |
-| `scheduling_calls.cpp` | `buildCallGraph` 从域内实例提取调用边和分级的流水线入口。`analyzeCalls` 检查调用环、重复调用及多更新源，按调用顺序排列测试台回调，返回各服务的 Tick 调用者。流水线请求单独检查，不产生 Tick 优先级约束。 |
+| `scheduling_calls.cpp` | `buildCallGraph` 在单次时钟域分析中使用 `CallCache`，按模块特化和 Tick 序号或服务名与槽号复用 `findCalls` 得到的调用位置、行号和坐标表达式。`scanCalls` 在每个物理实例上重新绑定端口、别名与连接，外部实现读取声明的调用关系。`analyzeCalls` 检查调用环、重复调用及多更新源，按调用顺序排列测试台回调，返回各服务的 Tick 调用者。流水线请求单独检查，不产生 Tick 优先级约束。 |
 | `scheduling_order.cpp` | `priorityEdges` 根据服务优先级和 Tick 调用者生成约束。`projectEdges` 将约束投影到最近公共祖先。`sortUpdates` 对本地 Tick 和继承时钟的直接子实例做拓扑排序，每次选当前就绪的最小实例 ID，成环时报告实例和调用关系。 |
 | `detail.hpp` | `vulmodule::detail::InstantiationContext` 与内部阶段声明，含异步端口静态化和具体子实例解析。共享目标实例、临时模块、配置／类型库和逻辑块编号。 |
 
@@ -526,8 +528,8 @@
 | `clocks.cpp` | `emitClockSchedule` 按时钟分组直接调用顶层及独立调度的子实例。计算和提交共用边沿快照，按两侧有效沿的并集统一提交队列，最后推进相位。 |
 | `array.cpp` | `ChildLayout` 按具体类分组，记录每个物理实例在组内的下标。`emitChildStorage` 生成连续对象数组、初始化、复位和提交循环。`emitSchedule` 按已分析的顺序合并连续调度。本地顺序仅包含继承时钟的子实例。所有子实例保留初始化和复位。`indexExpression` 选择常量、等差下标或静态表。 |
 | `headers.hpp` / `headers.cpp` | 仿真与 Verilator 驱动共用 `genStaticConfigHeaderCode`、`genStaticBundle`、`genStaticBundleHeaderCode`、`genStaticGlobalHelperHeaderCode` 和 `genStaticProjectHeaderCode`。只生成工程头文件时可直接包含 `headers.hpp`。 |
-| `module.cpp` | `genStaticModuleCodeHpp` 为每组参数生成一个类，组装声明、实现与局部 Tick 调度。授权测试台直接访问嵌套实例，含多级请求流水线的时钟边界使用本域调度器，只有一级请求的域不分配调度器。普通流水线用长度为 `latency−1` 的环形缓冲保存各输出和 valid，执行时读最老槽位，提交时覆盖该槽位并推进共享游标。无效输入只更新 valid，复位时计算初值并填满所有槽位。 |
-| `pipeline.cpp` | `emitRequestPipeline` 为延迟为 1 的请求流水线生成同步函数，跳过协程帧和调度器。多级请求流水线通过协程保存输入副本和局部变量，首次挂起时取得时间轮索引。`checkpoints` 生成请求包装函数，两条路径都按值保存 ARG、按引用保存 RESP，先求实参再调用。只有流水线外层的 return 转到写回位置。 |
+| `module.cpp` | `genStaticModuleCodeHpp` 为每组参数生成一个类，组装声明、实现与局部 Tick 调度。授权测试台直接访问嵌套实例，只在域内存在需要跨级等待的请求流水线时生成调度器。普通流水线用长度为 `latency−1` 的环形缓冲保存各输出和 valid，执行时读最老槽位，提交时覆盖该槽位并推进共享游标。无效输入只更新 valid，复位时计算初值并填满所有槽位。 |
+| `pipeline.cpp` | `emitRequestPipeline` 在有效请求均位于第一级且没有延迟写回时直接调用同步函数。未使用和 `if constexpr` 舍弃的请求不占等待级。可能执行的后级调用或延迟 OREG、OVALID 写回使用协程保存输入副本和局部变量，首次挂起时取得时间轮索引。`checkpoints` 生成请求包装函数，两条路径都按值保存 ARG、按引用保存 RESP，先求实参再调用。只有流水线外层的 return 转到写回位置。 |
 | `transactions.cpp` | `emitTransactions`；Request、Service、Query 包装及边界 Service 转发，阵列内的请求携带运行时对象下标，直接调用父类包装函数。共享子类对应多种父类时用 `std::visit` 选择父类。`ServiceCallGuard` 为模块和 Main 生成按端口检查的每周期调用断言，定义 `NDEBUG` 后省去标记存储和清理。 |
 | `resources.cpp` | `emitResources` 生成状态组件实例、复位代码、周期提交和资源清单。预制件显式列出的 ROM 数据由包统一复制，生成代码引用包内相对路径。`keyTraits` 为组相联表和优先级组件生成哈希函数，为组相联表生成完整键比较。流水线端点使用独立存储和半寄存器包装，普通输出由流水线计算函数复位。 |
 | `hierarchy.cpp` | `emitHierarchy`；为父类中每种子类的每个 REQUEST 生成一个包装函数。`emitNeighborDispatch` 处理相邻偏移和边界端口，`emitRoutes` 保持广播顺序，`emitDispatch` 合并目标相同的调用。同一子服务数组的恒等映射直接转发编译期下标，其余子服务和通配 QUERY 共用数组下标映射。 |
@@ -535,7 +537,7 @@
 | `harness.cpp` | `genStaticTestHarnessCodeHpp`、`genStaticTestHarnessHpp`、`genStaticTestMainHpp`；测试绑定、trace／断点集成及 main。接入全局时钟调度与队列提交。调试构建中 Main 的服务在判断握手前检查调用次数，提交和复位时清空标记。仅在本域最大请求流水线延迟大于 1 时配置共享协程调度器的环形队列，提交时推进时钟，复位时清空任务。 |
 | `detail.hpp` | `simgen::detail::ModuleGenContext`；引用参数组的代表实例和追踪表，声明异步端口生成阶段，保存子实例布局、父类集合、类名及各代码段／调试映射，生命周期覆盖所有阶段。 |
 
-[请求流水线专项](regression/generator_pipeline_requests.py) 用 `pipeline_requests` 验证同一模块中的同步调用和协程共存，用 `pipeline_bubbles` 的一级配置核对提前返回、握手、空泡、写回和复位。
+[请求流水线专项](regression/generator_pipeline_requests.py) 用 `pipeline_requests` 验证同一模块中的同步调用和协程共存，用 `pipeline_bubbles` 的一级配置核对提前返回、握手、空泡、写回和复位。另检查显式长延迟下舍弃的后级调用、仅 OREG 写回和仅 OVALID 写回。
 
 ## src/stringop.hpp
 
@@ -657,6 +659,7 @@
 
 **文件功能**：读取 VULC++ 工程、递归实例化模块，传递时钟源、相对倍率和相位，实例树完成后绑定异步队列并规划时钟树，建立仿真 harness 与顶层的连接。
 
+- `projectSources` 按需遍历一次工程目录，跳过预制件目录和缓存，按模块名建立 `ModuleIndex`。`find_module_file` 优先使用明确指定的顶层和已选文件。重名在引用时诊断，旧扩展名仅在缺少 `.vul` 时提供迁移提示。导入组件时还会检查未引用的同名工程模块。见 [路径回归](regression/smoke_paths.py)。
 - 从顶层遍历可达的无条件子模块，在解析工程头文件前导入用到的公开符号。条件分支在绑定后按需解析。实例化、配置和实现选择委托给 `vulcomponent::BuildSession`。
 - header 按命令行项目目录 → Main PROJECT → Top 文件级 PROJECT → Top 所在目录回退；全缺失时警告并跳过。`VulStaticProject::project_dir_path` 保存最终目录，供子模块和工具资源复制共用。`module_parser.cpp` 在全局 header 解析前扫描文件级 PROJECT，并在 VERSION 选择前移除该元数据。
 - `parseVcppStaticProjectImpl(...)`：交给会话展开具体实例，传入测试台顶层实参。通过 `VulTickBlock::external_requests` 记录 TestMain 的外部调用，按端口下标展开测试台回调表；子 Request 驱动的顶层内部 Service 不添加虚构的外部调用源。
@@ -697,7 +700,7 @@
 | `collections/` | `idpool`、`linkedlist`、`map` 的 C++ 与 SystemVerilog 实现。 |
 | `memory/` | `storage.hpp` 实现寄存器和寄存器数组，`ram.hpp` 与 `ram_generic.sv` 提供存储器模型。 |
 | `queues/` | `queue`、`priorityqueue`、`asyncqueue` 的 C++ 与 SystemVerilog 实现。 |
-| `runtime/` | `main.cpp` 提供仿真入口，`pipeline.hpp` 管理流水线协程，`trace.hpp` 声明采样接口和断点条件，`vcdrecord.hpp` 记录数值变化、处理事务清零和断点历史导出。 |
+| `runtime/` | `main.cpp` 提供仿真入口，`pipeline.hpp` 管理流水线协程，`trace.hpp` 声明采样接口和断点条件，`vcdrecord.hpp` 处理事务清零及断点历史。`update_bits` 原地更新各信号的位串并识别同周期恢复的值，`append_value_change` 直接写入输出缓冲区。普通记录使用 `to_chars` 写时间戳，断点导出复用行缓冲。见 [波形回归](regression/generator_trace.py)。 |
 
 ## regression/generator_trace.py
 

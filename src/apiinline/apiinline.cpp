@@ -24,13 +24,13 @@ namespace apiinline {
 
 namespace {
 
-InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const VulStaticBundleLib &lib, InlineCode code) {
+InlineCode inlineCollectionAPIs(const VulStaticModuleInstance &module, const VulStaticBundleLib &lib,
+                                InlineCode code, InlineTokenCache &cache) {
     if (module.maps.empty() && module.linked_lists.empty() &&
         module.priority_queues.empty() && module.id_pools.empty() && module.async_ports.empty()) return code;
-    const string source = joinLines(code.lines);
+    const auto &[source, tokens] = cache.get(code.lines);
     const auto start = findLogicSubmoduleFunctionStart(source);
     if (start == string::npos) return code;
-    const auto tokens = tokenizeWithLibclang(source);
     vector<Replacement> edits;
     auto rewrite = [&](const string &name, const string &prefix) {
         for (size_t i = 0; i + 3 < tokens.size(); ++i) {
@@ -87,12 +87,13 @@ InlineCode inlineAPIs(
     const vector<string> &logic_hls_codes,
     const VulDebugLocs &logic_hls_debug
 ) {
-    InlineCode codes = inlineRegisterAPIs(module, bundlelib, logic_hls_codes, logic_hls_debug);
-    codes = inlineCollectionAPIs(module, bundlelib, std::move(codes));
-    codes = inlineQueueAPIs(module, bundlelib, codes.lines, codes.debug);
-    codes = inlineMemoryAPIs(module, bundlelib, codes.lines, codes.debug);
-    codes = inlineRequestAPIs(module, bundlelib, codes.lines, codes.debug);
-    codes = normalizeTemplateLambdaCalls(codes.lines, codes.debug);
+    InlineTokenCache cache;
+    InlineCode codes = inlineRegisterAPIs(module, bundlelib, logic_hls_codes, logic_hls_debug, &cache);
+    codes = inlineCollectionAPIs(module, bundlelib, std::move(codes), cache);
+    codes = inlineQueueAPIs(module, bundlelib, codes.lines, codes.debug, &cache);
+    codes = inlineMemoryAPIs(module, bundlelib, codes.lines, codes.debug, &cache);
+    codes = inlineRequestAPIs(module, bundlelib, codes.lines, codes.debug, &cache);
+    codes = normalizeTemplateLambdaCalls(codes.lines, codes.debug, &cache);
     return codes;
 }
 

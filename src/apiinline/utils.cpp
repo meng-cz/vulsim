@@ -14,7 +14,15 @@
 
 #include "apiinline/utils.hpp"
 
+#include <clang/Basic/IdentifierTable.h>
+#include <clang/Lex/Lexer.h>
+#include <clang/Lex/LiteralSupport.h>
+#include <llvm/ADT/SmallString.h>
+#include <llvm/TargetParser/Host.h>
+#include <llvm/TargetParser/Triple.h>
+
 #include <algorithm>
+#include <string_view>
 #include <unordered_set>
 
 namespace apiinline {
@@ -26,6 +34,65 @@ struct ClangString {
     ~ClangString() { clang_disposeString(value); }
     string str() const { return clang_getCString(value); }
 };
+
+// clang_tokenize normalizes identifier spellings but reports byte offsets
+// in the original file, including any line splices or universal characters.
+string identifierSpelling(const clang::Token &token, const clang::LangOptions &options) {
+    const auto raw = token.getRawIdentifier();
+    string spelling;
+    if (token.needsCleaning()) {
+        for (auto p = raw.begin(); p < raw.end();) {
+            const auto c = clang::Lexer::getCharAndSizeNoWarn(p, options);
+            spelling += c.Char;
+            p += c.Size;
+        }
+    } else {
+        spelling.assign(raw.data(), raw.size());
+    }
+    if (token.hasUCN()) {
+        llvm::SmallString<64> expanded;
+        clang::expandUCNs(expanded, spelling);
+        spelling.assign(expanded.begin(), expanded.end());
+    }
+    return spelling;
+}
+
+vector<TokenInfo> lexTokens(const string &code) {
+    static const auto options = [] {
+        clang::LangOptions opts;
+        vector<string> includes;
+        clang::LangOptions::setLangDefaults(opts, clang::Language::CXX,
+            llvm::Triple(llvm::sys::getDefaultTargetTriple()), includes, clang::LangStandard::lang_cxx20);
+        // These driver options are separate from the language standard.
+        opts.GNUKeywords = false;
+        opts.CXXOperatorNames = true;
+        opts.Char8 = true;
+        return opts;
+    }();
+    // Only look up predefined keywords. Never intern user names across jobs.
+    static const clang::IdentifierTable keywords(options);
+    clang::Lexer lexer({}, options, code.data(), code.data(), code.data() + code.size());
+    lexer.SetCommentRetentionState(true);
+    vector<TokenInfo> out;
+    clang::Token token;
+    while (true) {
+        lexer.LexFromRawLexer(token);
+        if (token.is(clang::tok::eof)) break;
+        const unsigned end = lexer.getCurrentBufferOffset();
+        const unsigned start = end - token.getLength();
+        if (token.is(clang::tok::raw_identifier)) {
+            auto spelling = identifierSpelling(token, options);
+            const auto found = keywords.find(spelling);
+            const bool keyword = found != keywords.end() && found->second->getTokenID() != clang::tok::identifier;
+            out.push_back({std::move(spelling), keyword ? CXToken_Keyword : CXToken_Identifier, start, end});
+        } else {
+            const auto kind = token.isLiteral() ? CXToken_Literal :
+                              token.is(clang::tok::comment) ? CXToken_Comment : CXToken_Punctuation;
+            out.push_back({code.substr(start, token.getLength()), kind, start, end});
+        }
+    }
+    return out;
+}
 
 } // namespace
 
@@ -169,7 +236,7 @@ string defaultValueExprForType(
 }
 
 int findMatching(
-    const vector<TokenInfo> &tokens,
+    TokenRange tokens,
     int open_idx,
     const string &open_spelling,
     const string &close_spelling
@@ -195,13 +262,8 @@ string sourceBetween(const string &code, const TokenInfo &first, const TokenInfo
     return code.substr(first.start, last.end - first.start);
 }
 
-vector<string> splitTopLevelArgs(
-    const string &code,
-    const vector<TokenInfo> &tokens,
-    int first_idx,
-    int last_idx
-) {
-    vector<string> args;
+vector<TokenRange> splitTopLevelArgRanges(TokenRange tokens, int first_idx, int last_idx) {
+    vector<TokenRange> args;
     if (first_idx > last_idx) {
         return args;
     }
@@ -221,19 +283,23 @@ vector<string> splitTopLevelArgs(
         else if (s == "<") ++angle_depth;
         else if (s == ">") --angle_depth;
         else if (s == "," && paren_depth == 0 && bracket_depth == 0 && brace_depth == 0 && angle_depth == 0) {
-            if (start_idx <= i - 1) {
-                args.push_back(sourceBetween(code, tokens[start_idx], tokens[i - 1]));
-            } else {
-                args.push_back("");
-            }
+            args.push_back(tokens.subspan(start_idx, i - start_idx));
             start_idx = i + 1;
         }
     }
-    if (start_idx <= last_idx) {
-        args.push_back(sourceBetween(code, tokens[start_idx], tokens[last_idx]));
-    } else if (first_idx <= last_idx + 1) {
-        args.push_back("");
-    }
+    args.push_back(tokens.subspan(start_idx, last_idx + 1 - start_idx));
+    return args;
+}
+
+vector<string> splitTopLevelArgs(
+    const string &code,
+    const vector<TokenInfo> &tokens,
+    int first_idx,
+    int last_idx
+) {
+    vector<string> args;
+    for (auto arg : splitTopLevelArgRanges(tokens, first_idx, last_idx))
+        args.push_back(arg.empty() ? string{} : sourceBetween(code, arg.front(), arg.back()));
     return args;
 }
 
@@ -247,6 +313,8 @@ bool overlapsExisting(const vector<Replacement> &repls, uint32_t start, uint32_t
 }
 
 vector<TokenInfo> tokenizeWithLibclang(const string &code, CXCursorVisitor visitor, CXClientData data) {
+    if (!visitor) return lexTokens(code);
+
     const char *args[] = {
         "-std=c++20",
         "-xc++",
@@ -275,7 +343,7 @@ vector<TokenInfo> tokenizeWithLibclang(const string &code, CXCursorVisitor visit
         return out;
     }
 
-    if (visitor) clang_visitChildren(clang_getTranslationUnitCursor(tu), visitor, data);
+    clang_visitChildren(clang_getTranslationUnitCursor(tu), visitor, data);
     CXFile file = clang_getFile(tu, filename.c_str());
     CXSourceLocation start = clang_getLocationForOffset(tu, file, 0);
     CXSourceLocation end = clang_getLocationForOffset(tu, file, static_cast<unsigned>(code.size()));
@@ -304,6 +372,23 @@ vector<TokenInfo> tokenizeWithLibclang(const string &code, CXCursorVisitor visit
     clang_disposeTranslationUnit(tu);
     clang_disposeIndex(index);
     return out;
+}
+
+// Avoid joining identical bytes again, even if line boundaries have moved.
+static bool sameSource(std::string_view cached, const vector<string> &lines) {
+    for (const auto &line : lines) {
+        if (!cached.starts_with(line)) return false;
+        cached.remove_prefix(line.size());
+    }
+    return cached.empty();
+}
+
+const InlineTokenCache::Snapshot &InlineTokenCache::get(const vector<string> &lines) {
+    if (sameSource(current.code, lines)) return current;
+    auto code = joinLines(lines);
+    current.tokens = lexTokens(code);
+    current.code = std::move(code);
+    return current;
 }
 
 string applyReplacements(string code, vector<Replacement> repls) {
@@ -402,10 +487,11 @@ InlineCode applyReplacementsWithDebug(
 
 InlineCode normalizeTemplateLambdaCalls(
     const vector<string> &lines,
-    const VulDebugLocs &debug
+    const VulDebugLocs &debug,
+    InlineTokenCache *cache
 ) {
-    const string code = joinLines(lines);
-    const vector<TokenInfo> tokens = tokenizeWithLibclang(code);
+    InlineTokenCache local;
+    const auto &tokens = (cache ? *cache : local).get(lines).tokens;
     unordered_set<string> template_lambdas;
 
     // A generated generic lambda has the token shape

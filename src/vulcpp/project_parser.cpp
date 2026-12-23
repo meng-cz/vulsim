@@ -382,71 +382,73 @@ VulStaticProject parseVcppStaticProjectImpl(
 
     unordered_map<ModuleName, path> module_file_path_cache;
     module_file_path_cache[top_path.stem().string()] = top_path;
-    std::optional<vector<path>> project_sources;
-    auto projectSources = [&]() -> const vector<path> & {
+    // Keep the summary of selected files separate from the search index.
+    // A standalone top with no component imports need not walk the tree.
+    struct ModuleFiles {
+        vector<path> sources;
+        path legacy; // First migration hint, ignored if a .vul exists.
+    };
+    using ModuleIndex = unordered_map<ModuleName, ModuleFiles>;
+    std::optional<ModuleIndex> project_sources;
+    auto rejectCollision = [&](const path &source) {
+        const auto match = imports.candidates.find(source.stem().string());
+        if (match != imports.candidates.end())
+            throw VulException("Component module " + match->first + " conflicts with project module: " +
+                               source.string() + " and " + match->second.front().string());
+    };
+    auto projectSources = [&]() -> const ModuleIndex & {
         if (project_sources) return *project_sources;
-        auto &sources = project_sources.emplace();
-        const auto canonical_project = canonical(proj_dir);
+        auto &index = project_sources.emplace();
+        const auto root = canonical(proj_dir);
         const auto cache = imports.options.cache.empty() ? path{} : weakly_canonical(absolute(imports.options.cache));
-        for (auto it = recursive_directory_iterator(canonical_project); it != recursive_directory_iterator(); ++it) {
+        for (auto it = recursive_directory_iterator(root); it != recursive_directory_iterator(); ++it) {
             const auto &entry = *it;
             if (entry.is_directory()) {
                 if (imports.directories.contains(entry.path()) || entry.path() == cache) it.disable_recursion_pending();
-            } else if (entry.is_regular_file()) {
-                if (auto match = imports.candidates.find(entry.path().stem().string());
-                    match != imports.candidates.end() &&
-                    std::find(match->second.begin(),match->second.end(),entry.path()) != match->second.end()) continue;
-                sources.push_back(proj_dir / entry.path().lexically_relative(canonical_project));
+                continue;
+            }
+            const auto &file = entry.path();
+            const auto ext = file.extension();
+            const bool module = ext == vulsource::ModuleExtension;
+            if (!module && ext != ".h" && ext != ".hpp" && ext != ".cpp") continue;
+            if (!entry.is_regular_file()) continue;
+            const auto name = file.stem().string();
+            if (auto match = imports.candidates.find(name); match != imports.candidates.end() &&
+                std::find(match->second.begin(), match->second.end(), file) != match->second.end()) continue;
+            auto &files = index[name];
+            if (module) {
+                auto &source = files.sources.emplace_back(proj_dir / file.lexically_relative(root));
+                if (!imports.candidates.empty()) rejectCollision(source);
+            } else if (files.legacy.empty()) {
+                files.legacy = proj_dir / file.lexically_relative(root);
             }
         }
-        return sources;
+        return index;
     };
     if (!imports.candidates.empty()) {
-        auto rejectCollision = [&](const path &source) {
-            const auto match = imports.candidates.find(source.stem().string());
-            if (match != imports.candidates.end())
-                throw VulException("Component module " + match->first + " conflicts with project module: " +
-                    source.string() + " and " + match->second.front().string());
-        };
         imports.validateTop(top_path);
         rejectCollision(top_path);
-        for (const auto &source : projectSources())
-            if (source.extension() == vulsource::ModuleExtension) rejectCollision(source);
+        projectSources(); // Component name collisions apply even to unused modules.
     }
 
-    auto find_module_file = [&](const ModuleName& mod_name) -> std::optional<path> {
-        auto iter = module_file_path_cache.find(mod_name);
-        if (iter != module_file_path_cache.end()) {
-            return iter->second;
+    auto find_module_file = [&](const ModuleName &name) -> std::optional<path> {
+        if (auto known = module_file_path_cache.find(name); known != module_file_path_cache.end())
+            return known->second;
+        const auto &index = projectSources();
+        auto found = index.find(name);
+        if (found == index.end()) return std::nullopt;
+        const auto &files = found->second;
+        if (files.sources.empty()) {
+            vulsource::requireExtension(files.legacy, vulsource::ModuleExtension, "Module");
+            return std::nullopt;
         }
-        const string candidate = mod_name + string(vulsource::ModuleExtension);
-        {
-            // find in project directory recursively
-            vector<path> found_paths;
-            for (const auto &source : projectSources()) {
-                if (source.filename() == candidate) {
-                    found_paths.push_back(source);
-                }
-            }
-            if (found_paths.size() > 1) {
-                string err_str = "Error: Multiple files found for module " + mod_name + ":";
-                for (const auto& p : found_paths) {
-                    err_str += "\n  " + p.string();
-                }
-                throw VulException(err_str);
-            } else if (!found_paths.empty()) {
-                module_file_path_cache[mod_name] = found_paths.front();
-                return found_paths.front();
-            }
+        // Unused duplicates are legal. Report every path in traversal order on lookup.
+        if (files.sources.size() > 1) {
+            string message = "Error: Multiple files found for module " + name + ":";
+            for (const auto &file : files.sources) message += "\n  " + file.string();
+            throw VulException(message);
         }
-        // Legacy files are diagnostic hints only, never module inputs.
-        for (const auto &source : projectSources()) {
-            if (source.stem() == mod_name &&
-                (vulsource::isLegacyHeader(source) || vulsource::hasExtension(source, ".cpp"))) {
-                vulsource::requireExtension(source, vulsource::ModuleExtension, "Module");
-            }
-        }
-        return std::nullopt;
+        return module_file_path_cache.emplace(name, files.sources.front()).first->second;
     };
 
     vulcomponent::BuildSession session(project,imports,component_backend,find_module_file);

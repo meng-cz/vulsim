@@ -15,6 +15,7 @@
 #include "call_analysis.hpp"
 #include "configexpr.hpp"
 #include "cppparse.hpp"
+#include <algorithm>
 #include <cctype>
 #include <regex>
 
@@ -56,7 +57,7 @@ string maskQuotedText(string text) {
         const char quote = text[i]; text[i++] = ' ';
         for (; i < text.size(); ++i) {
             const char c = text[i]; text[i] = c == '\n' ? '\n' : ' ';
-            if (c == '\\') { if (++i < text.size()) text[i] = ' '; }
+            if (c == '\\') { if (++i < text.size() && text[i] != '\n') text[i] = ' '; }
             else if (c == quote) break;
         }
     }
@@ -64,8 +65,13 @@ string maskQuotedText(string text) {
 }
 } // namespace
 
-vector<std::pair<size_t, string>> transactionCallIndices(string text, const string &name) {
-    text = maskQuotedText(std::move(text));
+TransactionText::TransactionText(string code) : text(maskQuotedText(std::move(code))) {}
+
+size_t TransactionText::lineIndex(size_t offset) const {
+    return std::count(text.begin(), text.begin() + offset, '\n');
+}
+
+vector<std::pair<size_t, string>> TransactionText::indices(const string &name) const {
     vector<std::pair<size_t, string>> out;
     if (name.empty()) return out;
     for (size_t start = text.find(name); start != string::npos; start = text.find(name, start + name.size())) {
@@ -131,8 +137,7 @@ string activeConstexprCode(string text, const VulStaticConfigLib &config) {
     std::smatch match;
     size_t search = 0;
     while (search < text.size()) {
-        const string tail = searchable.substr(search);
-        if (!std::regex_search(tail, match, pattern)) break;
+        if (!std::regex_search(searchable.cbegin() + search, searchable.cend(), match, pattern)) break;
         const size_t begin = search + match.position();
         const size_t paren = begin + match.length() - 1;
         const size_t endparen = balancedEnd(text, paren, '(', ')');

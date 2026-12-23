@@ -19,13 +19,46 @@
 #include "errormsg.hpp"
 #include "port_shape.h"
 #include <algorithm>
+#include <optional>
 #include <set>
 
 namespace vulmodule::scheduling {
 namespace {
-void scanCalls(const Domain &domain, BlockId source, const vector<string> &lines,
-               uint32_t slot, const VulDebugLocs &locations, vector<BlockId> &edges) {
+// Only source facts belong to a specialization. A request on two instances
+// of the same definition can lead to entirely different services.
+struct CallSite {
+    size_t offset;
+    size_t line;
+    string name;
+    string coordinates;
+};
+using CallSites = vector<CallSite>;
+// Empty port names denote Tick blocks, indexed by declaration order. Services
+// are indexed by name and slot because IDX and IDX_DIM affect active branches.
+using BodyKey = std::pair<string, size_t>;
+using ModuleCalls = std::map<BodyKey, CallSites>;
+using CallCache = std::unordered_map<const vulcomponent::Definition *, ModuleCalls>;
+
+CallSites findCalls(const VulStaticModuleInstance &inst, const vector<string> &lines,
+                    const string &service, uint32_t slot) {
     using namespace vulmodule::detail;
+    auto config = inst.connection_config;
+    config["IDX"] = slot;
+    const vector<ConfigRealValue> scalar;
+    const auto &shape = service.empty() ? scalar : inst.services.at(service).port_dims;
+    TransactionText text(activeConstexprCode(lowerPortIndexDims(joinCode(lines), shape, config), config));
+    CallSites result;
+    auto scan = [&](const string &name) {
+        for (auto &[offset, expression] : text.indices(name))
+            result.push_back({offset, text.lineIndex(offset), name, std::move(expression)});
+    };
+    for (const auto &[name, _] : inst.requests) scan(name);
+    for (const auto &[name, _] : inst.child_service_shapes) scan(name);
+    return result;
+}
+
+void scanCalls(const Domain &domain, CallCache &cache, BlockId source, const vector<string> &lines,
+               size_t index, const VulDebugLocs &locations, vector<BlockId> &edges) {
     const auto &inst = domain.instances.at(ownerId(source));
     if (inst->definition && inst->definition->body != vulcomponent::BodyKind::NativeVul) {
         const auto caller = isTick(source) ? string("tick") : domain.services.at(source).port;
@@ -36,39 +69,41 @@ void scanCalls(const Domain &domain, BlockId source, const vector<string> &lines
                     domain.resolve({inst->instance_id, name, i, false}, edges);
         return;
     }
+    if (lines.empty()) return;
+    // Synthetic nodes have no definition and must never share an entry.
+    ModuleCalls local;
+    auto &bodies = inst->definition ? cache[inst->definition.get()] : local;
+    const auto *service = isTick(source) ? nullptr : &domain.services.at(source);
+    const uint32_t slot = service ? service->index : 0;
+    const BodyKey key{service ? service->port : "", index};
+    auto [body, inserted] = bodies.try_emplace(key);
+    if (inserted) body->second = findCalls(*inst, lines, key.first, slot);
 
-    // Expand ports in lexical call order, independent of hash map iteration.
+    // Bind actual port shapes, aliases and routes at each physical instance.
+    // Preserve diagnostic order during lookup and lexical order in the graph.
     std::multimap<size_t, BlockId> ordered;
-    auto config = inst->connection_config;
-    config["IDX"] = slot;
-    vector<ConfigRealValue> service_shape;
-    if (!isTick(source)) service_shape = inst->services.at(domain.services.at(source).port).port_dims;
-    const string text = activeConstexprCode(lowerPortIndexDims(joinCode(lines), service_shape, config), config);
-    auto scan = [&](const string &name) {
-        for (const auto &[offset, expression] : transactionCallIndices(text, name)) {
-            const size_t line_index = std::count(text.begin(), text.begin() + offset, '\n');
-            string location;
-            if (line_index < locations.size() && locations[line_index].valid())
-                location = " at " + locations[line_index].file + ":" + std::to_string(locations[line_index].line);
-            VulErrorContextGuard call_guard("Analyzing transaction call '" + name + "' in " +
-                                             inst->concatInstancePath("::", true) + location);
-            const bool request = inst->requests.contains(name);
-            const auto &dims = request ? inst->requests.at(name).port_dims : inst->child_service_shapes.at(name);
-            vector<BlockId> targets;
-            for (auto idx : portCallSlots(dims, expression, config)) {
-                if (request) {
-                    domain.resolve({inst->instance_id, name, idx, false}, targets);
-                } else {
-                    const auto found = domain.aliases.find({inst->instance_id, name, idx});
-                    if (found == domain.aliases.end()) throw VulException("Child service alias index out of range: " + name);
-                    domain.resolve(found->second, targets);
-                }
+    std::optional<VulStaticConfigLib> indexed;
+    for (const auto &[offset, line, name, expression] : body->second) {
+        string location;
+        if (line < locations.size() && locations[line].valid())
+            location = " at " + locations[line].file + ":" + std::to_string(locations[line].line);
+        VulErrorContextGuard call_guard("Analyzing transaction call '" + name + "' in " +
+                                         inst->concatInstancePath("::", true) + location);
+        const bool request = inst->requests.contains(name);
+        const auto &dims = request ? inst->requests.at(name).port_dims : inst->child_service_shapes.at(name);
+        if (!expression.empty() && !indexed) indexed.emplace(inst->connection_config)["IDX"] = slot;
+        vector<BlockId> targets;
+        for (auto idx : portCallSlots(dims, expression, indexed ? *indexed : inst->connection_config)) {
+            if (request) {
+                domain.resolve({inst->instance_id, name, idx, false}, targets);
+            } else {
+                const auto found = domain.aliases.find({inst->instance_id, name, idx});
+                if (found == domain.aliases.end()) throw VulException("Child service alias index out of range: " + name);
+                domain.resolve(found->second, targets);
             }
-            for (auto target : targets) ordered.emplace(offset, target);
         }
-    };
-    for (const auto &[name, _] : inst->requests) scan(name);
-    for (const auto &[name, _] : inst->child_service_shapes) scan(name);
+        for (auto target : targets) ordered.emplace(offset, target);
+    }
     for (const auto &[_, target] : ordered) edges.push_back(target);
 }
 
@@ -160,6 +195,7 @@ void visitStages(const Domain &domain, const CallGraph &calls,
 
 CallGraph buildCallGraph(const Domain &domain) {
     CallGraph calls;
+    CallCache cache;
     for (const auto &[id, inst] : domain.instances) {
         for (const auto &pipe : inst->pipelines) {
             std::map<int, vector<BlockId>> stages;
@@ -175,11 +211,12 @@ CallGraph buildCallGraph(const Domain &domain) {
         // External SV has no VUL tick body. Its declared calls still determine
         // which TestMain callbacks must wait for sim_execute and in what order.
         if (inst->definition && inst->definition->external()) {
-            scanCalls(domain, source, {}, 0, {}, calls.edges[source]);
+            scanCalls(domain, cache, source, {}, 0, {}, calls.edges[source]);
             continue;
         }
-        for (const auto &tick : inst->tick_blocks) {
-            scanCalls(domain, source, tick.codelines, 0, tick.codelines_debug, calls.edges[source]);
+        for (size_t i = 0; i < inst->tick_blocks.size(); ++i) {
+            const auto &tick = inst->tick_blocks[i];
+            scanCalls(domain, cache, source, tick.codelines, i, tick.codelines_debug, calls.edges[source]);
             // TestMain's externally callable services have synthetic callers.
             for (const auto &port : tick.external_requests)
                 for (uint32_t idx = 0; idx < inst->requests.at(port).array_size; ++idx)
@@ -187,7 +224,7 @@ CallGraph buildCallGraph(const Domain &domain) {
         }
     }
     for (const auto &[id, node] : domain.services)
-        scanCalls(domain, id, node.logic->codelines, node.index, node.logic->codelines_debug, calls.edges[id]);
+        scanCalls(domain, cache, id, node.logic->codelines, node.index, node.logic->codelines_debug, calls.edges[id]);
     return calls;
 }
 

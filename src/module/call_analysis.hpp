@@ -21,7 +21,15 @@
 namespace vulmodule::detail {
 
 string joinCode(const vector<string> &lines);
-vector<std::pair<std::size_t, string>> transactionCallIndices(string text, const string &name);
 string activeConstexprCode(string text, const VulStaticConfigLib &config);
+
+// Mask literals once for all port names while preserving diagnostic offsets.
+class TransactionText {
+    string text;
+public:
+    explicit TransactionText(string code);
+    vector<std::pair<std::size_t, string>> indices(const string &name) const;
+    std::size_t lineIndex(std::size_t offset) const;
+};
 
 } // namespace vulmodule::detail

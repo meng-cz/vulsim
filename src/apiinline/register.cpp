@@ -191,10 +191,11 @@ string writeRegisterBlock(
 }
 
 string inlineRegisterReadsInExpr(
-    const string &expr,
+    const string &code,
+    TokenRange tokens,
     const unordered_map<string, RegisterInfo> &registers
 ) {
-    vector<TokenInfo> tokens = tokenizeWithLibclang(expr);
+    if (tokens.empty()) return {};
     vector<Replacement> repls;
     for (int i = 0; i < static_cast<int>(tokens.size()); ++i) {
         auto reg_it = registers.find(tokens[i].spelling);
@@ -246,8 +247,8 @@ string inlineRegisterReadsInExpr(
         if (!info.reg->dims.empty() && i + 1 < static_cast<int>(tokens.size()) && tokens[i + 1].spelling == "[") {
             int close_idx = findMatching(tokens, i + 1, "[", "]");
             if (close_idx >= 0 && i + 2 <= close_idx - 1 && !overlapsExisting(repls, tokens[i].start, tokens[close_idx].end)) {
-                string idx_expr = sourceBetween(expr, tokens[i + 2], tokens[close_idx - 1]);
-                idx_expr = inlineRegisterReadsInExpr(idx_expr, registers);
+                const auto indices = tokens.subspan(i + 2, close_idx - i - 2);
+                string idx_expr = inlineRegisterReadsInExpr(code, indices, registers);
                 repls.push_back(Replacement{
                     tokens[i].start,
                     tokens[close_idx].end,
@@ -267,7 +268,13 @@ string inlineRegisterReadsInExpr(
             });
         }
     }
-    return applyReplacements(expr, std::move(repls));
+    // Keep source offsets absolute while checking overlaps, then rebase only
+    // the edits on this argument. Nested indices share the parent's tokens.
+    for (auto &edit : repls) {
+        edit.start -= tokens.front().start;
+        edit.end -= tokens.front().start;
+    }
+    return applyReplacements(sourceBetween(code, tokens.front(), tokens.back()), std::move(repls));
 }
 
 } // namespace
@@ -276,7 +283,8 @@ InlineCode inlineRegisterAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,
     const vector<string> &logic_hls_codes,
-    const VulDebugLocs &logic_hls_debug
+    const VulDebugLocs &logic_hls_debug,
+    InlineTokenCache *cache
 ) {
     unordered_map<string, RegisterInfo> registers;
     for (const auto &reg : module.registers) {
@@ -302,8 +310,8 @@ InlineCode inlineRegisterAPIs(
         return {logic_hls_codes, logic_hls_debug};
     }
 
-    string code = joinLines(logic_hls_codes);
-    vector<TokenInfo> tokens = tokenizeWithLibclang(code);
+    InlineTokenCache local;
+    const auto &[code, tokens] = (cache ? *cache : local).get(logic_hls_codes);
     if (tokens.empty()) {
         return {logic_hls_codes, logic_hls_debug};
     }
@@ -410,12 +418,12 @@ InlineCode inlineRegisterAPIs(
             if (open_idx < static_cast<int>(tokens.size()) && tokens[open_idx].spelling == "(") {
                 int close_idx = findMatching(tokens, open_idx, "(", ")");
                 if (close_idx >= 0) {
-                    vector<string> args = splitTopLevelArgs(code, tokens, open_idx + 1, close_idx - 1);
+                    const auto args = splitTopLevelArgRanges(tokens, open_idx + 1, close_idx - 1);
                     const bool is_array = !info.reg->dims.empty();
                     if (method_name == "holdnext" || method_name == "resetnext") {
                         string idx_expr;
                         if (is_array && args.size() == 1) {
-                            idx_expr = inlineRegisterReadsInExpr(args[0], registers);
+                            idx_expr = inlineRegisterReadsInExpr(code, args[0], registers);
                         } else if (!args.empty()) {
                             continue;
                         }
@@ -436,10 +444,10 @@ InlineCode inlineRegisterAPIs(
                     string idx_expr;
                     string value_expr;
                     if (is_array && args.size() >= 2) {
-                        idx_expr = inlineRegisterReadsInExpr(args[0], registers);
-                        value_expr = inlineRegisterReadsInExpr(args[1], registers);
+                        idx_expr = inlineRegisterReadsInExpr(code, args[0], registers);
+                        value_expr = inlineRegisterReadsInExpr(code, args[1], registers);
                     } else if (!is_array && args.size() >= 1) {
-                        value_expr = inlineRegisterReadsInExpr(args[0], registers);
+                        value_expr = inlineRegisterReadsInExpr(code, args[0], registers);
                     } else {
                         continue;
                     }

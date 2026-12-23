@@ -36,10 +36,27 @@ bool VulStaticModuleInstance::clockBoundary() const {
     return clock_div > 1 || !clock_domain.empty();
 }
 
+int VulStaticModuleInstance::requestPipelineLastStage(const VulStaticPipeline &pipe) const {
+    if (pipe.latency == 1) return 1;
+    // Only live calls and writeback can suspend. A declared but unused
+    // request, including one discarded by if constexpr, has no checkpoint.
+    int last = 1;
+    for (const auto &call : pipe.calls) {
+        if (call.slots.empty()) continue;
+        last = std::max(last, pipe.requests.at(call.name));
+        if (last == pipe.latency) return last;
+    }
+    for (const auto &reg : registers)
+        if (pipelineOutput(reg.role) &&
+            std::find(pipe.endpoints.begin(), pipe.endpoints.end(), reg.name) != pipe.endpoints.end())
+            return pipe.latency; // OVALID is a writeback even without an OREG.
+    return last;
+}
+
 int VulStaticModuleInstance::maxRequestPipelineLatency() const {
     int maximum = 0;
     for (const auto &pipe : pipelines)
-        if (!pipe.requests.empty()) maximum = std::max(maximum, pipe.latency);
+        if (!pipe.requests.empty()) maximum = std::max(maximum, requestPipelineLastStage(pipe));
     for (const auto &child : children)
         if (!child->clockBoundary()) maximum = std::max(maximum, child->maxRequestPipelineLatency());
     return maximum;

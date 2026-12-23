@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise alternate generator entry points without another Verilator build."""
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -50,9 +51,37 @@ VERSION(chosen) {
         generate(tool, base / (tool + "-conflict"), "-m", main, error="Both header directory and single-header")
 
 
+def check_module_lookup(base):
+    project = base / "lookup"
+    left, right = project / "a", project / "b"
+    for folder in (left, right):
+        folder.mkdir(parents=True)
+        (folder / "Unused.vul").write_text("not a reachable module")
+    for name in ("header.uh", "Main.utb", "Top.vul"):
+        shutil.copyfile(ROOT / "regression/array" / name, project / name)
+    (right / "Top.vul").write_text("the explicit TOP takes precedence")
+    (right / "PE.hpp").write_text("migration hint only")
+    (right / "PE.VUL").write_text("wrong case")
+    source = left / "PE.vul"
+    shutil.copyfile(ROOT / "regression/array/PE.vul", source)
+    main = project / "Main.utb"
+    generate("vulsimgen", base / "lookup-ok", "-m", main)
+    duplicate = right / "PE.vul"
+    shutil.copyfile(source, duplicate)
+    log = generate("vulsimgen", base / "lookup-duplicate", "-m", main,
+                   error="Multiple files found for module PE:")
+    if any(str(path) not in log for path in (source, duplicate)):
+        raise AssertionError("duplicate module diagnostic must include both paths")
+    source.unlink()
+    duplicate.unlink()
+    generate("vulsimgen", base / "lookup-legacy", "-m", main,
+             error="PE.hpp' must use .vul (case-sensitive)")
+
+
 with tempfile.TemporaryDirectory(prefix="vul-smoke-") as tmp:
     base = Path(tmp)
     check_headers(base)
+    check_module_lookup(base)
     # Two-dimensional child coordinates, relative connections and wildcard aliases.
     trace = base / "trace"
     generate("vulsimgen", trace, "-m", "regression/array/Main.utb", "--trace", "top::mesh[*][*].sum")

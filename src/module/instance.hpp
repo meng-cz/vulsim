@@ -144,6 +144,7 @@ struct VulStaticModuleInstance {
     vector<ConfigRealValue> instance_array_indices; // empty for scalar instance or top
 
     bool clockBoundary() const;
+    int requestPipelineLastStage(const VulStaticPipeline &pipe) const;
     int maxRequestPipelineLatency() const;
     VulDebugLoc declaration(const string &name) const;
     shared_ptr<VulStaticModuleInstance> requireParent() const;

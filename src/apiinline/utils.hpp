@@ -18,6 +18,7 @@
 #include "module/common.hpp"
 
 #include <clang-c/Index.h>
+#include <span>
 
 namespace apiinline {
 
@@ -26,6 +27,23 @@ struct TokenInfo {
     CXTokenKind kind;
     uint32_t start = 0;
     uint32_t end = 0;
+};
+
+using TokenRange = std::span<const TokenInfo>;
+
+// One inlining run owns the latest source and all of its token spellings.
+// Views remain valid until the next get() with different source text.
+class InlineTokenCache {
+public:
+    struct Snapshot {
+        string code;
+        vector<TokenInfo> tokens;
+    };
+
+    const Snapshot &get(const vector<string> &lines);
+
+private:
+    Snapshot current;
 };
 
 struct Replacement {
@@ -72,13 +90,15 @@ string defaultValueExprForType(
 );
 
 int findMatching(
-    const vector<TokenInfo> &tokens,
+    TokenRange tokens,
     int open_idx,
     const string &open_spelling,
     const string &close_spelling
 );
 
 string sourceBetween(const string &code, const TokenInfo &first, const TokenInfo &last);
+
+vector<TokenRange> splitTopLevelArgRanges(TokenRange tokens, int first_idx, int last_idx);
 
 vector<string> splitTopLevelArgs(
     const string &code,
@@ -89,6 +109,7 @@ vector<string> splitTopLevelArgs(
 
 bool overlapsExisting(const vector<Replacement> &repls, uint32_t start, uint32_t end);
 
+// Raw C++20 lexing unless an AST visitor explicitly needs a translation unit.
 vector<TokenInfo> tokenizeWithLibclang(const string &code, CXCursorVisitor visitor = nullptr,
                                       CXClientData data = nullptr);
 
@@ -106,7 +127,8 @@ InlineCode applyReplacementsWithDebug(
 
 InlineCode normalizeTemplateLambdaCalls(
     const vector<string> &lines,
-    const VulDebugLocs &debug
+    const VulDebugLocs &debug,
+    InlineTokenCache *cache = nullptr
 );
 
 bool parseRequestCall(const string &code, const vector<TokenInfo> &tokens, int name_idx,

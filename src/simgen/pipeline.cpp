@@ -21,7 +21,7 @@ namespace simgen::detail {
 
 // Evaluate arguments before the outer request, even for send(poll()). Use
 // the same ARG copies and RESP references with and without a suspension.
-static apiinline::InlineCode checkpoints(ModuleGenContext &ctx, const VulStaticPipeline &pipe) {
+static apiinline::InlineCode checkpoints(ModuleGenContext &ctx, const VulStaticPipeline &pipe, bool scheduled) {
     using namespace apiinline;
     auto &out = ctx.decl_private_field;
     vector<Replacement> replacements;
@@ -40,7 +40,7 @@ static apiinline::InlineCode checkpoints(ModuleGenContext &ctx, const VulStaticP
         const string invoke = "[" + captures + "]() { return __vul_pipeline_owner->" +
             target + "(" + req.signatureArgNameList() + "); }";
         out.push_back("auto " + helper + "(" + params + ") {\n");
-        if (pipe.latency == 1) {
+        if (!scheduled) {
             out.push_back("return " + invoke + "();\n}\n");
             replacements.push_back({call.begin, call.args_begin, helper + "("});
             continue;
@@ -73,14 +73,12 @@ void emitRequestPipeline(ModuleGenContext &ctx, const VulStaticPipeline &pipe) {
             writes.push_back("__vul_pipeline_owner->__vul_store_" + name + ".setnext(" + name + ");\n");
         }
     }
-    // All request stages are in [1, latency]. At latency 1 even writeback
-    // happens in this activation, with setnext still committed on the edge.
-    const bool scheduled = pipe.latency > 1;
+    const bool scheduled = ctx.mod.requestPipelineLastStage(pipe) > 1;
     out.push_back("struct " + prefix + "_scope {\n" + ctx.mod_class_name + " *__vul_pipeline_owner;\n");
     if (scheduled) out.push_back("vulpipeline::Scheduler::Owner __vul_tasks{};\n");
     if (!ov.empty()) out.push_back("bool __vul_pipeline_completed = false;\n");
     vulDebugAppendLines(out, ctx.decl_private_field_debug, ctx.mod.helper_codes, ctx.mod.helper_codes_debug);
-    auto body = checkpoints(ctx, pipe);
+    auto body = checkpoints(ctx, pipe, scheduled);
     out.push_back((scheduled ? "vulpipeline::Task compute(" : "void compute(") + signature + ") {\n");
     out.insert(out.end(), locals.begin(), locals.end());
     out.push_back("{\n");

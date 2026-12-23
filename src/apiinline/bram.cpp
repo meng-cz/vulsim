@@ -219,7 +219,8 @@ InlineCode inlineMemoryAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,
     const vector<string> &logic_hls_codes,
-    const VulDebugLocs &logic_hls_debug
+    const VulDebugLocs &logic_hls_debug,
+    InlineTokenCache *cache
 ) {
     unordered_map<string, MemoryInfo> memories;
     for (const auto &bram : module.brams) {
@@ -250,8 +251,8 @@ InlineCode inlineMemoryAPIs(
         return {logic_hls_codes, logic_hls_debug};
     }
 
-    string code = joinLines(logic_hls_codes);
-    vector<TokenInfo> tokens = tokenizeWithLibclang(code);
+    InlineTokenCache local;
+    const auto &[code, tokens] = (cache ? *cache : local).get(logic_hls_codes);
     vector<Replacement> repls;
     const size_t logic_func_pos = findLogicSubmoduleFunctionStart(code);
     for (const auto &[name, info] : memories) {

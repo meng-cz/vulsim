@@ -269,7 +269,8 @@ InlineCode inlineRequestAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,
     const vector<string> &logic_hls_codes,
-    const VulDebugLocs &logic_hls_debug
+    const VulDebugLocs &logic_hls_debug,
+    InlineTokenCache *cache
 ) {
     unordered_map<string, RequestInfo> requests;
     for (const auto &[name, req] : module.requests)
@@ -278,8 +279,8 @@ InlineCode inlineRequestAPIs(
         return {logic_hls_codes, logic_hls_debug};
     }
 
-    string code = joinLines(logic_hls_codes);
-    vector<TokenInfo> tokens = tokenizeWithLibclang(code);
+    InlineTokenCache local;
+    const auto &[code, tokens] = (cache ? *cache : local).get(logic_hls_codes);
     vector<Replacement> repls;
     for (const auto &[name, dims] : module.child_service_shapes) {
         if (dims.empty()) continue;

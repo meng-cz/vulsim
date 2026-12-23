@@ -1,6 +1,7 @@
 // Exercise scheduler stages without invoking the parser or a code generator.
 #include "module/scheduling_stages.hpp"
 #include "module/instance.hpp"
+#include "elaboration/definition.hpp"
 #include "errormsg.hpp"
 #include <iostream>
 #include <stdexcept>
@@ -80,6 +81,46 @@ void testConnections() {
     expectError("Transaction crosses a clock boundary", [&] { indexDomain(root); });
 }
 
+void testSpecializedCalls() {
+    auto root = instance(1, "root");
+    auto shared = std::make_shared<vulcomponent::Definition>();
+    auto other = std::make_shared<vulcomponent::Definition>();
+    for (unsigned id : {2, 3, 4}) {
+        auto driver = instance(id, "driver" + std::to_string(id), root);
+        driver->definition = id == 4 ? other : shared;
+        driver->connection_config["REVERSE"] = id == 4;
+        auto &send = driver->requests["send"];
+        auto &receive = driver->services["receive"];
+        send.array_size = receive.array_size = 2;
+        send.port_dims = receive.port_dims = {2};
+        driver->serv_logic_blocks["receive"].codelines = {
+            "if constexpr (REVERSE) send<1 - IDX_DIM(0)>(); else send<IDX>();"};
+        driver->tick_blocks.emplace_back().codelines = {"send<1>();"};
+        driver->tick_blocks.emplace_back().codelines = {R"vul(debug("send<1>()");)vul", "local();"};
+        driver->child_service_shapes["local"] = {};
+        auto sink = instance(id + 10, "sink" + std::to_string(id), root);
+        sink->services["in"] = receive;
+        sink->serv_logic_blocks["in"] = {};
+    }
+    auto domain = indexDomain(root);
+    for (unsigned id : {2, 3, 4}) {
+        for (unsigned slot : {0, 1})
+            domain.outgoing[{id, "send", slot, false}] = {{id + 10, "in", slot, true}};
+        domain.aliases[{id, "local", 0}] = {id + 10, "in", 0, true};
+    }
+    auto calls = buildCallGraph(domain);
+    for (unsigned id : {2, 3, 4}) {
+        const auto first = domain.serviceIds.at({id + 10, "in", 0, true});
+        const auto second = domain.serviceIds.at({id + 10, "in", 1, true});
+        check(calls.edges.at(tickId(id)) == std::vector{second, first}, "tick order or physical route");
+        for (unsigned slot : {0, 1}) {
+            const auto service = domain.serviceIds.at({id, "receive", slot, true});
+            const auto target = (id == 4 ? 1 - slot : slot) ? second : first;
+            check(calls.edges.at(service) == std::vector{target}, "definition or service slot reused");
+        }
+    }
+}
+
 void testUpdateOrder() {
     auto root = instance(10, "root");
     auto high = instance(7, "high", root);
@@ -118,6 +159,7 @@ void testUpdateOrder() {
 
 int main() try {
     testConnections();
+    testSpecializedCalls();
     testUpdateOrder();
     std::cout << "Scheduling stage checks passed\n";
 } catch (const std::exception &error) {

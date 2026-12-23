@@ -299,7 +299,8 @@ InlineCode inlineQueueAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,
     const vector<string> &logic_hls_codes,
-    const VulDebugLocs &logic_hls_debug
+    const VulDebugLocs &logic_hls_debug,
+    InlineTokenCache *cache
 ) {
     unordered_map<string, QueueInfo> queues;
     for (const auto &queue : module.queues) {
@@ -323,8 +324,8 @@ InlineCode inlineQueueAPIs(
         return {logic_hls_codes, logic_hls_debug};
     }
 
-    string code = joinLines(logic_hls_codes);
-    vector<TokenInfo> tokens = tokenizeWithLibclang(code);
+    InlineTokenCache local;
+    const auto &[code, tokens] = (cache ? *cache : local).get(logic_hls_codes);
     vector<Replacement> repls;
     const size_t logic_func_pos = findLogicSubmoduleFunctionStart(code);
     for (const auto &[name, info] : queues) {

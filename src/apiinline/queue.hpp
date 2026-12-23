@@ -31,7 +31,8 @@ InlineCode inlineQueueAPIs(
     const VulStaticModuleInstance &module,
     const VulStaticBundleLib &bundlelib,
     const vector<string> &logic_hls_codes,
-    const VulDebugLocs &logic_hls_debug
+    const VulDebugLocs &logic_hls_debug,
+    InlineTokenCache *cache = nullptr
 );
 
 } // namespace apiinline

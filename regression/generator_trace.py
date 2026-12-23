@@ -157,7 +157,7 @@ void VulTestMain::simulation() {
     if (std::getenv("VUL_TEST_EXIT")) {
         if (*std::getenv("VUL_TEST_EXIT") == '1') {
             auto id = trace_registe_signal("runtime.pulse", 1, true);
-            trace_init("exit.vcd", 1, 1000);
+            trace_init("exit.vcd", UINT64_MAX, 1000);
             trace_record(id, 1);
             trace_commit();
         }
@@ -178,6 +178,10 @@ void VulTestMain::simulation() {
     rejected([&] { trace_record(vector_id, std::array<uint64_t, 3>{5, 1, 1}); }, "High words");
     rejected([&] { trace_record(narrow_id, std::vector<uint64_t>{0,1}); }, "High words");
     rejected([&] { trace_record(narrow_id, uint64_t(256)); }, "exceeds declared width");
+    trace_commit();
+    // Multiple writes restoring a wide value must not emit a change or timestamp.
+    trace_record(array_id, std::array<uint64_t, 3>{0, 0, 0});
+    trace_record(array_id, std::array<uint64_t, 3>{11, 13, 1});
     trace_commit();
 }
 '''
@@ -203,12 +207,16 @@ def runtime_case(directory):
         "runtime.array": (129, [(1 << 128) | (9 << 64) | 7, (1 << 128) | (13 << 64) | 11]),
         "runtime.narrow": (8, [17]),
     })
+    if "#3\n" in (case / "runtime.vcd").read_text():
+        raise AssertionError("unchanged wide signal emitted a timestamp")
     for enabled in ("0", "1"):
         result = subprocess.run([executable], cwd=case, env={**os.environ, "VUL_TEST_EXIT": enabled},
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
         if result.returncode != 1 or result.stdout:
             raise AssertionError((enabled, result.returncode, result.stdout))
     check_vcd(case / "exit.vcd", {"runtime.pulse": (1, [1])})
+    if read_vcd(case / "exit.vcd", timed=True)[1]["logic.runtime.pulse"] != [((1 << 64) - 1, 1)]:
+        raise AssertionError("incorrect maximum VCD timestamp")
     print("generator trace check PASS: runtime compatibility and invalid values", flush=True)
 
 
