@@ -4,16 +4,14 @@
 #include "type.h"
 #include "layout.hpp"
 #include "stringop.hpp"
-#include "vulcpp/common.hpp"
-#include "vulcpp/declaration_args.hpp"
-#include "vulcpp/module_handlers.hpp"
-#include "vulcpp/versioning.hpp"
+#include "vulir/arguments.hpp"
+#include "elaboration/module_handlers.hpp"
 
 #include <cctype>
 #include <sstream>
 
 namespace vulgeneric {
-using cppparse::MacroEntry;
+using vulir::Declaration;
 using stringop::trim;
 
 namespace {
@@ -22,15 +20,11 @@ const map<string, string> kinds{
     {"TYPE_PARAMETER", "type"}, {"OPTION_PARAMETER", "option"}
 };
 
-bool isBundle(const string &kind) {
-    return kind == "STRUCT" || kind == "ENUM" || kind == "ALIAS";
-}
-
 bool isConstant(const string &kind) {
     return kind == "CONFIG" || kind == "DERIVED" || kind == "EXPORT_VALUE";
 }
 
-string location(const VCPPModuleContext &context, const MacroEntry &entry) {
+string location(const VCPPModuleContext &context, const Declaration &entry) {
     auto loc = context.toDebugLoc(entry.pos);
     return loc.file + ":" + std::to_string(loc.line) + ":" + std::to_string(loc.column);
 }
@@ -85,7 +79,7 @@ ConfigRealValue evaluateNumber(const string &raw, const string &expr, const conf
 class Resolver {
     VCPPModuleContext &context;
     const VulBindingContext &request;
-    VulTempModule &module;
+    VulBoundModule &module;
     VulBindings &bound;
     const Scope scope;
     PackedLayout layout;
@@ -93,12 +87,12 @@ class Resolver {
     std::set<string> booleans;
     std::set<string> option_literals;
     map<string, string> types;
-    map<string, MacroEntry> declarations, aliases, children;
+    map<string, Declaration> declarations, aliases, children;
     map<string, VulBindings> child_specs;
     map<string, VulTempInstance> instances;
     string pending_selection;
     vector<string> stack;
-    vector<MacroEntry> constraints, bundles;
+    vector<Declaration> constraints, bundles;
     vector<string> child_order;
     std::set<string> resolved;
     VulBindingRecord *record = nullptr;
@@ -115,7 +109,7 @@ class Resolver {
     };
 
     void fillRecord(VulBindingRecord &result, const char *origin, const string &expression,
-                    const MacroEntry *entry) {
+                    const Declaration *entry) {
         result.origin = origin;
         result.expression = expression;
         if (entry) {
@@ -127,7 +121,7 @@ class Resolver {
     }
 
     VulBindingRecord *beginRecord(std::shared_ptr<VulBindingTrace> &trace, const string &name,
-                                  const char *origin, const string &expression, const MacroEntry *entry = nullptr) {
+                                  const char *origin, const string &expression, const Declaration *entry = nullptr) {
         if (!request.trace) return nullptr;
         if (!trace) trace = std::make_shared<VulBindingTrace>();
         auto &result = (*trace)[name];
@@ -361,34 +355,64 @@ class Resolver {
         return signature.toString();
     }
 
-    void aliasType(const string &id, const string &target) {
+    void aliasType(const Declaration &entry, const string &target) {
+        const auto &id = entry.args.at(0);
         types[id] = target;
-        VulTempBundle alias;
-        alias.name = id;
-        alias.is_alias = true;
-        alias.members.push_back({"target", target, {}});
-        module.bundles.push_back(std::move(alias));
+        module.bundles.push_back({"alias", entry.id, {{"name", id}, {"type", target}}});
+    }
+
+    // Each specialization owns its expanded expressions. Other instances
+    // keep the original dimensions, member types and enum initializers.
+    vulir::Node expandBundle(vulir::Node bundle) {
+        if (bundle.kind == "alias") {
+            auto &target = bundle.attrs.at("type");
+            target = expand(target);
+            if (bundle.dims)
+                for (auto &dim : *bundle.dims) dim = expand(dim);
+        }
+        for (auto &member : bundle.members) {
+            member.type = expand(member.type);
+            for (auto &dim : member.dims) dim = expand(dim);
+        }
+        for (auto &item : bundle.enum_items)
+            if (item.value) item.value = expand(*item.value);
+        return bundle;
+    }
+
+    // Expand only a selected declaration. Guarded lists are walked separately
+    // so a reference in an inactive branch cannot request a child export.
+    void expandDeclaration(Declaration &entry) {
+        for (auto &arg : entry.args) arg = expand(arg);
+        for (auto &line : entry.body) line = expand(line);
+        for (auto &field : entry.fields) field.type = expand(field.type);
+        if (entry.hash) {
+            entry.hash->type = expand(entry.hash->type);
+            entry.hash->expr = expand(entry.hash->expr);
+        }
+        for (auto &endpoint : entry.endpoints) expandDeclaration(endpoint);
+        for (auto &state : entry.states) expandDeclaration(state);
     }
 
     // Move caller-local types used across the boundary into a stable,
     // nominally scoped declaration. Keep their original C++ names as aliases.
-    void shareType(MacroEntry entry) {
-        const auto id = entry.args.at(0);
-        VCPPModuleContext scratch;
-        for (auto &arg : entry.args) arg = expand(arg);
-        for (auto &line : entry.body) line = expand(line);
-        VCPPModuleHandlerRegistry::instance().run(scratch, entry);
-        auto &bundle = scratch.temp.bundles.at(0);
+    void shareType(const Declaration &entry) {
+        const auto &id = entry.args.at(0);
+        auto bundle = expandBundle(*entry.bundle);
+        if (bundle.kind == "alias") {
+            auto &target = bundle.attrs.at("type");
+            target = type(target);
+            if (!bundle.dims || bundle.dims->empty()) {
+                aliasType(entry, target);
+                return;
+            }
+            for (auto &dim : *bundle.dims) dim = std::to_string(number(dim));
+        }
         for (auto &member : bundle.members) {
             member.type = type(member.type);
             for (auto &dim : member.dims) dim = std::to_string(number(dim));
         }
-        for (auto &item : bundle.enum_members)
-            if (!item.value.empty()) item.value = std::to_string(number(item.value));
-        if (bundle.is_alias && bundle.members.front().dims.empty()) {
-            aliasType(id, bundle.members.front().type);
-            return;
-        }
+        for (auto &item : bundle.enum_items)
+            if (item.value) item.value = std::to_string(number(*item.value));
         auto concrete = staticalizeBundle(bundle, values);
         std::ostringstream identity;
         identity << (request.scope.empty() ? module.name : request.scope) << ':' << id << ':' << entry.name;
@@ -396,7 +420,7 @@ class Resolver {
             identity << '/' << m.name << ':' << m.type.toString();
             for (auto n : m.dims) identity << '[' << n << ']';
         }
-        for (const auto &e : bundle.enum_members) identity << '/' << e.name << '=' << e.value;
+        for (const auto &e : bundle.enum_items) identity << '/' << e.name << '=' << e.value.value_or("");
         for (const auto &[n, v] : bound.parameters) identity << '/' << n << '=' << v;
         for (const auto &[n, v] : bound.types) identity << '/' << n << '=' << v;
         for (const auto &[n, v] : bound.options) identity << '/' << n << '=' << v;
@@ -405,13 +429,13 @@ class Resolver {
         auto &globals = request.global_bundles;
         if (std::none_of(globals.begin(), globals.end(), [&](auto &b) { return b.name == name; })) {
             globals.push_back(std::move(concrete));
-            if (bundle.is_alias) {
+            if (bundle.kind == "alias") {
                 name = canonicalType({name, 0}, globals).type;
                 if (name != globals.back().name) globals.pop_back();
             }
         }
         layout.type({name, 0});
-        aliasType(id, name);
+        aliasType(entry, name);
     }
 
     void resolve(const string &id) {
@@ -444,7 +468,7 @@ class Resolver {
                 selected = frozen && frozen->exported_types.contains(id) ? frozen->exported_types.at(id) : type(expression);
                 bound.exported_types[id] = selected;
             }
-            aliasType(id, selected);
+            aliasType(entry, selected);
         } else if (kind == "OPTION_PARAMETER") {
             const string selected = args.options.contains(id) ? args.options.at(id) : expression;
             std::ostringstream choices;
@@ -458,7 +482,7 @@ class Resolver {
             }
             if (!bound.options.contains(id))
                 throw VulException("E_ARG: OPTION(" + id + ")=" + selected + ", expected one of" + choices.str());
-        } else if (isBundle(kind)) {
+        } else if (entry.bundle) {
             shareType(entry);
         } else if (kinds.contains(kind)) {
             const bool is_bool = kind == "BOOL_PARAMETER";
@@ -480,7 +504,6 @@ class Resolver {
                 bound.booleans.insert(id);
             }
             bound.parameters[id] = values[id] = value;
-            module.params.push_back({id, expression});
         } else {
             bool boolean = false;
             ConfigRealValue value;
@@ -502,73 +525,52 @@ class Resolver {
         resolved.insert(id);
     }
 
-    VulTempInstance bindChild(MacroEntry entry, const vector<string> &args, const vector<const MacroEntry *> &sites,
+    // Sites run from the instance to the last alias. Keep their bindings
+    // separate so diagnostics and override history refer to the right site.
+    VulTempInstance bindChild(VulTempInstance inst, const vector<const Declaration *> &sites,
                               const VulArgumentExpressions *overrides) {
-        entry.args.resize(2);
-        entry.args[0] = args[0];
-        VulArguments arguments;
-        if (overrides) {
-            arguments = evaluateInputs(*overrides, &entry);
-            for (const auto &[id, value] : arguments.values)
-                entry.args.push_back("PARAM(" + id + ")=" + std::to_string(value));
-        }
+        auto &arguments = inst.arguments;
+        if (overrides) arguments = evaluateInputs(*overrides, &inst);
         std::set<string> fixed;
-        for (size_t i = 2; i < args.size(); ++i) {
-            auto attr = parseKeyValueArg(args[i]);
-            if (!attr) throw VulException("E_ARG: malformed argument: " + args[i]);
-            const auto &[key, expression] = *attr;
-            const auto open = key.find('(');
-            if (open == string::npos) {
-                entry.args.push_back(expand(args[i]));
-                continue;
-            }
-            auto id = trim(key.substr(open + 1, key.size() - open - 2));
-            if (!fixed.insert(id).second) throw VulException("E_ARG: alias argument already bound: " + id);
-            const bool replaced = overrides && overrides->contains(id);
-            VulBindingRecord *assignment = nullptr;
-            if (request.trace) {
-                auto &site = *sites.at(i);
-                const bool alias = site.name == "MODULE_ALIAS";
-                const auto *origin = alias ? "alias" : "instance";
-                if (replaced) {
-                    auto prior = std::make_shared<VulBindingRecord>();
-                    assignment = prior.get();
-                    fillRecord(*assignment,origin,expression,&site);
-                    if (key.starts_with("PARAM(") && parseCoordinateBindingValue(expression))
-                        assignment->origin = "coordinate";
-                    arguments.trace->at(id).replaces = std::move(prior);
-                } else assignment = beginRecord(arguments.trace,id,origin,expression,&site);
-                if (alias) assignment->alias = site.args[0];
-            }
-            if (replaced) continue;
-            Recording trace(record,assignment);
-            if (key.starts_with("TYPE(")) {
-                arguments.types[id] = type(expression);
-            } else if (key.starts_with("OPTION(")) {
-                auto value = trim(expression);
-                if (declarations.contains(value)) resolve(value);
-                arguments.options[id] = bound.options.contains(value) ? bound.options.at(value) : value;
-                if (record && bound.options.contains(value)) record->dependencies[value] = bound.options.at(value);
-            } else if (auto axis = parseCoordinateBindingValue(expression)) {
-                auto dimension = number(*axis);
-                if (record) {
-                    record->origin = "coordinate";
-                    record->coordinate_axis = dimension;
+        for (const auto *site : sites) {
+            for (const auto &[id, form, expression] : site->bindings) {
+                if (!fixed.insert(id).second) throw VulException("E_ARG: alias argument already bound: " + id);
+                const bool replaced = overrides && overrides->contains(id);
+                VulBindingRecord *assignment = nullptr;
+                if (request.trace) {
+                    const bool alias = site->name == "MODULE_ALIAS";
+                    const auto *origin = form == "coord" ? "coordinate" : alias ? "alias" : "instance";
+                    const auto display = form == "coord" ? "COORD(" + expression + ")" : expression;
+                    if (replaced) {
+                        auto prior = std::make_shared<VulBindingRecord>();
+                        assignment = prior.get();
+                        fillRecord(*assignment, origin, display, site);
+                        arguments.trace->at(id).replaces = std::move(prior);
+                    } else assignment = beginRecord(arguments.trace, id, origin, display, site);
+                    if (alias) assignment->alias = site->args[0];
                 }
-                entry.args.push_back(key + "=COORD(" + std::to_string(dimension) + ")");
-            } else {
-                bool boolean = false;
-                auto value = number(expression, &boolean);
-                if (boolean) arguments.booleans.insert(id);
-                arguments.values[id] = value;
-                entry.args.push_back(key + "=" + std::to_string(value));
+                if (replaced) continue;
+                Recording trace(record, assignment);
+                if (form == "type") {
+                    arguments.types[id] = type(expression);
+                } else if (form == "option") {
+                    auto value = trim(expression);
+                    if (declarations.contains(value)) resolve(value);
+                    arguments.options[id] = bound.options.contains(value) ? bound.options.at(value) : value;
+                    if (record && bound.options.contains(value)) record->dependencies[value] = bound.options.at(value);
+                } else if (form == "coord") {
+                    auto dimension = number(expression);
+                    if (record) record->coordinate_axis = dimension;
+                    inst.coordinate_bindings.emplace_back(dimension, id);
+                } else {
+                    bool boolean = false;
+                    auto value = number(expression, &boolean);
+                    if (boolean) arguments.booleans.insert(id);
+                    arguments.values[id] = value;
+                }
             }
         }
-        VCPPModuleContext scratch;
-        VCPPModuleHandlerRegistry::instance().run(scratch, entry);
-        auto &inst = scratch.temp.instances.at(0);
-        inst.arguments = std::move(arguments);
-        return std::move(inst);
+        return inst;
     }
 
     VulArguments elementArguments(const VulTempInstance &decl, const vector<ConfigRealValue> &coordinates) {
@@ -576,8 +578,7 @@ class Resolver {
             return decl.element_binding->arguments;
         auto args = decl.arguments;
         std::set<ConfigRealValue> axes;
-        for (const auto &[axis, id] : decl.coordinate_bindings) {
-            auto dim = number(axis);
+        for (const auto &[dim, id] : decl.coordinate_bindings) {
             if (dim < 0 || dim >= static_cast<ConfigRealValue>(coordinates.size()))
                 throw VulException("E_BIND: COORD dimension out of range for " + decl.name);
             if (!axes.insert(dim).second)
@@ -594,21 +595,26 @@ class Resolver {
         Recording pause(record,nullptr);
         const auto &entry = children.at(name);
         VulErrorContextGuard guard{"binding child " + name + " at " + location(context, entry)};
-        vector<string> args = entry.args;
-        vector<const MacroEntry *> sites;
-        if (request.trace) sites.resize(args.size(),&entry);
+        vector<const Declaration *> sites{&entry};
+        auto shape = entry;
+        auto &target = shape.args[0];
         std::set<string> seen;
-        while (aliases.contains(args[0])) {
-            if (!seen.insert(args[0]).second) throw VulException("E_CYCLE: recursive MODULE_ALIAS " + args[0]);
-            const auto &alias = aliases.at(args[0]);
-            args[0] = alias.args[1];
-            args.insert(args.end(), alias.args.begin() + 2, alias.args.end());
-            if (request.trace) sites.resize(args.size(),&alias);
+        while (aliases.contains(target)) {
+            if (!seen.insert(target).second) throw VulException("E_CYCLE: recursive MODULE_ALIAS " + target);
+            const auto &alias = aliases.at(target);
+            sites.push_back(&alias);
+            target = alias.args[1];
         }
-        auto *overrides = request.overrides ? request.overrides(args[0],name) : nullptr;
+        auto *overrides = request.overrides ? request.overrides(target, name) : nullptr;
         auto *indices = overrides ? request.override_indices : nullptr;
         bool element = indices && !indices->empty();
-        auto base = bindChild(entry,args,sites,element ? nullptr : overrides);
+        // Dimensions and clocks belong to the instance, even when a single
+        // element gets different arguments from a test override.
+        for (size_t i = 2; i < shape.args.size(); ++i) shape.args[i] = expand(shape.args[i]);
+        VCPPModuleContext scratch;
+        VCPPModuleHandlerRegistry::instance().run(scratch, shape);
+        const auto &prototype = scratch.temp.instances.at(0);
+        auto base = bindChild(prototype, sites, element ? nullptr : overrides);
         auto &decl = instances.emplace(name,std::move(base)).first->second;
         if (indices && indices->size() != decl.array_dims.size())
             throw VulException("E_BIND: --instance must specify all coordinates of " + name);
@@ -620,7 +626,7 @@ class Resolver {
                 if (indices->at(i) >= number(decl.array_dims[i]))
                     throw VulException("E_BIND: --instance coordinate out of range for " + name);
             }
-            auto variant = bindChild(entry,args,sites,overrides);
+            auto variant = bindChild(prototype, sites, overrides);
             decl.element_binding = std::make_shared<VulElementBinding>(
                 VulElementBinding{*indices,elementArguments(variant,*indices)});
             pending_selection.clear();
@@ -671,8 +677,8 @@ class Resolver {
 
     // Walk guards before expanding references in their bodies. An inactive
     // group is syntax-checked without resolving parameters or child exports.
-    void stagedDeclarations(const MacroEntry &entry, vector<MacroEntry> *selected) {
-        for (auto &item : parseNestedMacroEntriesPreservingPositions(entry, context)) {
+    void stagedDeclarations(const Declaration &entry, vector<Declaration> *selected) {
+        for (auto item : entry.nested) {
             VulErrorContextGuard guard{item.name + " at " + location(context, item)};
             if (item.name == "WHEN") {
                 if (!item.has_body) throw VulException("E_ARG: WHEN expects a block");
@@ -687,58 +693,57 @@ class Resolver {
                 if (item.name == "PIPEVAR") typeSyntax(item.args.at(1));
                 continue;
             }
-            for (auto &arg : item.args) arg = expand(arg);
-            for (auto &line : item.body) line = expand(line);
+            expandDeclaration(item);
             selected->push_back(std::move(item));
         }
     }
 
-    void checkInactive(const MacroEntry &entry, bool compile_time) {
+    void checkInactive(const Declaration &entry, bool compile_time) {
         const auto &kind = entry.name;
         const auto &args = entry.args;
         auto syntax = [&](const string &expr) { number(expr, nullptr, true); };
         if (kind == "REQUIRE") syntax(args[0]);
         if (isConstant(kind) || kind == "PARAMETER" || kind == "BOOL_PARAMETER") syntax(args[1]);
         if ((kind == "EXPORT_TYPE" || kind == "TYPE_PARAMETER" || kind == "REGISTER" ||
-             kind == "WIRE" || kind == "ALIAS" || kind == "QUEUE" || kind == "ASYNCQUEUE" ||
+             kind == "WIRE" || kind == "QUEUE" || kind == "ASYNCQUEUE" ||
              kind == "BRAM" || kind == "LINKEDLIST") && args.size() > 1)
             typeSyntax(args[1]);
         if (kind == "USE_CHILD_QUERY") typeSyntax(args[3]);
+        for (const auto &binding : entry.bindings) {
+            if (binding.form == "param" || binding.form == "coord") syntax(binding.value);
+            else if (binding.form == "type") typeSyntax(binding.value);
+        }
         for (const auto &arg : args) {
             auto attr = parseKeyValueArg(arg);
             if (!attr) continue;
             const auto &[key, value] = *attr;
             if (key == "dims") {
                 for (const auto &dim : splitTopLevelCsv(value)) syntax(dim);
-            } else if (key.starts_with("PARAM(")) {
-                if (auto axis = parseCoordinateBindingValue(value)) syntax(*axis);
-                else syntax(value);
-            } else if (key.starts_with("TYPE(") || key == "type") typeSyntax(value);
+            } else if (key == "type") typeSyntax(value);
             else if (key == "clock_div" || key == "clock_phase" || key == "width" ||
                      key == "enq_width" || key == "deq_width" || key == "ports") syntax(value);
         }
         // The public declaration for an inherited implementation may itself
-        // be inactive. normalizeDeclaration already checked its syntax.
+        // be inactive. The IR already describes its syntax.
         if (compile_time || kind == "CHILD_INSTANCE" || kind == "SERVICE_IMPL" || kind == "QUERY_IMPL") return;
-        if (scope == Scope::Interface) validateInterfaceEntries({entry}, context);
         if (kind == "STAGED_PIPELINE") stagedDeclarations(entry, nullptr);
         VCPPModuleContext scratch;
-        VCPPModuleHandlerRegistry::instance().run(scratch, entry);
-        auto checkTransaction = [&](const auto &port) {
-            for (const auto &arg : port.args) typeSyntax(arg.first);
-            for (const auto &ret : port.rets) typeSyntax(ret.first);
-        };
-        for (const auto &port : scratch.temp.services) checkTransaction(port);
-        for (const auto &port : scratch.temp.requests) checkTransaction(port);
-        for (const auto &use : scratch.temp.child_service_uses) checkTransaction(use.signature);
-        for (const auto &q : scratch.temp.queries) typeSyntax(q.ret_type);
-        for (const auto &bundle : scratch.temp.bundles) {
+        if (entry.bundle) {
+            const auto &bundle = *entry.bundle;
+            scratch.declareName(bundle.attrs.at("name"), kind, entry);
+            if (bundle.kind == "alias") typeSyntax(bundle.attrs.at("type"));
+            if (bundle.dims)
+                for (const auto &dim : *bundle.dims) syntax(dim);
             for (const auto &field : bundle.members) {
                 typeSyntax(field.type);
                 for (const auto &dim : field.dims) syntax(dim);
             }
-            for (const auto &item : bundle.enum_members) if (!item.value.empty()) syntax(item.value);
+            for (const auto &item : bundle.enum_items) if (item.value) syntax(*item.value);
+            return;
         }
+        VCPPModuleHandlerRegistry::instance().run(scratch, entry);
+        for (const auto &field : entry.fields) typeSyntax(field.type);
+        for (const auto &q : scratch.temp.queries) typeSyntax(q.ret_type);
     }
 
     // Classify value-only guards by the depth of their dependencies so a
@@ -773,8 +778,8 @@ class Resolver {
             }
             return result;
         };
-        std::multimap<size_t, MacroEntry> ready;
-        std::erase_if(constraints, [&](const MacroEntry &constraint) {
+        std::multimap<size_t, Declaration> ready;
+        std::erase_if(constraints, [&](const Declaration &constraint) {
             auto level = depth(depth, constraint.args[0]);
             if (!level) return false;
             ready.emplace(*level, constraint);
@@ -785,7 +790,7 @@ class Resolver {
 
     // Collect declarations before resolving any references. A discarded
     // branch is parsed using private scratch state; names never leak out.
-    void collect(const vector<MacroEntry> &entries, vector<MacroEntry> &active, bool enabled) {
+    void collect(const vector<Declaration> &entries, vector<Declaration> &active, bool enabled) {
         for (const auto &entry : entries) {
             const auto &kind = entry.name;
             if (kind == "WHEN") continue;
@@ -798,7 +803,7 @@ class Resolver {
             if (scope == Scope::Body && (parameter || exported))
                 throw VulException("E_INTERFACE: default implementation cannot contain '" + kind +
                     "'; declare module interface ports and parameters in INTERFACE at " + location(context, entry));
-            if (scope == Scope::Interface && (kind == "CONFIG" || kind == "MODULE_ALIAS" || isBundle(kind) ||
+            if (scope == Scope::Interface && (kind == "CONFIG" || kind == "MODULE_ALIAS" || entry.bundle ||
                                               kind == "CHILD_INSTANCE"))
                 throw VulException("E_INTERFACE: INTERFACE may only contain PARAMETER and public declarations; got '" +
                                    kind + "' at " + location(context, entry));
@@ -816,11 +821,11 @@ class Resolver {
                 context.declareName(entry.args[1], kind, entry);
                 children.emplace(entry.args[1], entry);
                 child_order.push_back(entry.args[1]);
-            } else if (compile_time || isBundle(kind)) {
+            } else if (compile_time || entry.bundle) {
                 const auto &id = entry.args[0];
                 context.declareName(id, kind, entry);
                 declarations.emplace(id, entry);
-                if (isBundle(kind)) bundles.push_back(entry);
+                if (entry.bundle) bundles.push_back(entry);
                 if (kind == "OPTION_PARAMETER") {
                     for (size_t i = 2; i < entry.args.size(); ++i) {
                         const auto &item = entry.args[i];
@@ -840,9 +845,8 @@ class Resolver {
             if (entry.name != "WHEN") continue;
             if (!entry.has_body) throw VulException("E_ARG: WHEN expects a block at " + location(context, entry));
             VulErrorContextGuard guard{"evaluating WHEN at " + location(context, entry)};
-            auto nested = parseNestedMacroEntriesPreservingPositions(entry, context);
             if (!enabled) number(entry.args[0], nullptr, true);
-            collect(nested, active, enabled && number(entry.args[0]));
+            collect(entry.nested, active, enabled && number(entry.args[0]));
         }
     }
 
@@ -864,7 +868,7 @@ class Resolver {
         for (const auto &[name, _] : request.args.options) check(name, "option");
     }
 
-    void checkConstraint(const MacroEntry &constraint) {
+    void checkConstraint(const Declaration &constraint) {
         const auto &args = constraint.args;
         VulErrorContextGuard guard{"checking REQUIRE(" + args[0] + ") at " + location(context, constraint)};
         if (number(args[0])) return;
@@ -877,7 +881,7 @@ class Resolver {
     }
 
 public:
-    VulArguments evaluateInputs(const VulArgumentExpressions &expressions, MacroEntry *child = nullptr) {
+    VulArguments evaluateInputs(const VulArgumentExpressions &expressions, VulTempInstance *child = nullptr) {
         Inputs inputs{expressions, {}, {}, {}};
         // Keep test-only names out of the parent symbol table. A literal
         // shared with an option in the parent has the same identity there.
@@ -889,7 +893,7 @@ public:
                     auto dimension = number(*axis);
                     if (record) record->coordinate_axis = dimension;
                     inputs.coordinate_axes[id] = dimension;
-                    child->args.push_back("PARAM(" + id + ")=COORD(" + std::to_string(dimension) + ")");
+                    child->coordinate_bindings.emplace_back(dimension, id);
                 }
             }
             if (arg.kind != VulArgumentExpression::Option || arg.choices.empty()) continue;
@@ -920,11 +924,11 @@ public:
         types.insert(bound.exported_types.begin(), bound.exported_types.end());
     }
 
-    void run(vector<MacroEntry> &entries) {
-        vector<MacroEntry> active;
+    void run(vector<Declaration> &entries) {
+        vector<Declaration> active;
         collect(entries, active, true);
-        auto before = [](const MacroEntry &a, const MacroEntry &b) {
-            return std::tie(a.pos.line, a.pos.column) < std::tie(b.pos.line, b.pos.column);
+        auto before = [](const Declaration &a, const Declaration &b) {
+            return a.order < b.order;
         };
         // Preserve ordering even when guarded declarations interleave with
         // unconditional ones (notably forward declarations and TICK_IMPL).
@@ -939,42 +943,28 @@ public:
         for (const auto &[id, decl] : declarations)
             if (kinds.contains(decl.name)) resolve(id);
         for (const auto &[id, decl] : declarations)
-            if (!isBundle(decl.name)) resolve(id);
+            if (!decl.bundle) resolve(id);
         for (const auto &[id, _] : children) instance(id);
 
         // Keep strictly local bundle declarations in their original scope
         // and order. Only a reference across a template boundary hoists one.
         for (auto &entry : active) {
-            for (auto &arg : entry.args) arg = expand(arg);
+            expandDeclaration(entry);
             if (entry.name == "STAGED_PIPELINE") stagedDeclarations(entry, &entry.selected_body);
-            else for (auto &line : entry.body) line = expand(line);
             // Independently declared structures with the same local name
             // must not become interchangeable at a transaction boundary.
             auto promote = [&](const string &name) {
                 auto decl = declarations.find(trim(name));
-                if (decl != declarations.end() && isBundle(decl->second.name)) resolve(decl->first);
+                if (decl != declarations.end() && decl->second.bundle) resolve(decl->first);
             };
             if (entry.name == "QUERY") promote(entry.args[1]);
             if (entry.name == "USE_CHILD_QUERY") promote(entry.args[3]);
-            if (entry.name == "SERVICE" || entry.name == "REQUEST" || entry.name == "USE_CHILD_SERVICE") {
-                for (const auto &arg : entry.args) {
-                    if (!arg.starts_with("ARG(") && !arg.starts_with("RESP(")) continue;
-                    const auto first = arg.find('(') + 1;
-                    promote(arg.substr(first, arg.rfind(')') - first));
-                }
-            }
+            for (const auto &field : entry.fields) promote(field.type);
         }
-        for (const auto &entry : bundles) {
-            if (!resolved.contains(entry.args[0])) {
-                auto concrete = entry;
-                for (auto &arg : concrete.args) arg = expand(arg);
-                for (auto &line : concrete.body) line = expand(line);
-                context.local_names.erase(entry.args[0]);
-                VCPPModuleHandlerRegistry::instance().run(context, concrete);
-            }
-        }
+        for (const auto &entry : bundles)
+            if (!resolved.contains(entry.args[0]))
+                module.bundles.push_back(expandBundle(*entry.bundle));
         for (const auto &id : child_order) module.instances.push_back(std::move(instances.at(id)));
-        module.is_bound = true;
         entries = std::move(active);
     }
 };
@@ -993,7 +983,7 @@ pair<ConfigRealValue, bool> evaluateHeaderConstant(const string &expression,
     return {value, boolean};
 }
 
-void specialize(vector<MacroEntry> &entries, VCPPModuleContext &context, Scope scope) {
+void specialize(vector<Declaration> &entries, VCPPModuleContext &context, Scope scope) {
     Resolver(context, scope).run(entries);
 }
 
@@ -1008,7 +998,7 @@ VulArguments evaluateArguments(VulStaticProject &project, const VulArgumentExpre
     return Resolver(context, Scope::Module).evaluateInputs(bindings);
 }
 
-vector<VulParameterSchema> parameterSchema(const vector<MacroEntry> &entries) {
+vector<VulParameterSchema> parameterSchema(const vector<Declaration> &entries) {
     vector<VulParameterSchema> result;
     std::set<string> seen;
     for (const auto &entry : entries) {

@@ -277,7 +277,7 @@ struct Planner {
         }
     }
 
-    void run(vector<ServiceCallback> &callbacks, std::ostream *explain) {
+    void run(vector<ServiceCallback> &callbacks, std::ostream *explain, bool hardware_only) {
         buildCallGraph(domain, &calls);
         auto root = domain.members.front();
         for (const auto &m : domain.members) {
@@ -304,7 +304,7 @@ struct Planner {
         const auto plan = ordered(actions, "E_SP_ORDER: cyclic action order: ",
                                   [&](size_t i) { return describeRoot(i); });
         const bool harness = !root->definition;
-        const bool simulation = harness && !root->filepath.empty();
+        const bool simulation = harness && !hardware_only;
         if (harness) root = ConcreteChildIndex(*root).at("top");
         // Settle each external request synchronously. The remaining actions
         // share one sim_execute() phase and follow the complete action plan.
@@ -330,8 +330,9 @@ struct Planner {
 };
 } // namespace
 
-void scheduleActions(const Domain &domain, vector<ServiceCallback> &callbacks, std::ostream *explain) {
-    Planner{domain}.run(callbacks,explain);
+void scheduleActions(const Domain &domain, vector<ServiceCallback> &callbacks,
+                     std::ostream *explain, bool hardware_only) {
+    Planner{domain}.run(callbacks, explain, hardware_only);
 }
 
 } // namespace vulmodule::scheduling

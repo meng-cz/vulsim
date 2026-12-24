@@ -13,35 +13,28 @@
 // limitations under the License.
 
 #include "project_parser.hpp"
-#include "module/instance.hpp"
-#include "component/package.hpp"
-#include "module/instantiate.hpp"
-#include "elaboration/session.hpp"
-
+#include "reader.hpp"
+#include "errormsg.hpp"
 #include "module_parser.hpp"
 #include "test_parser.hpp"
-#include "types/specialize.hpp"
 #include "source_files.hpp"
-#include "../configexpr.hpp"
-#include "../instance_graph.h"
 #include "../cppparse.hpp"
 #include "../stringop.hpp"
 #include "../toposort.hpp"
-#include "../validate.hpp"
 
 #include <algorithm>
-#include <assert.h>
-#include <deque>
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <optional>
-#include <sstream>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 
 using namespace cppparse;
 using namespace stringop;
+
+namespace vulcpp {
+using Dependencies = std::map<std::filesystem::path, vector<std::filesystem::path>>;
 
 static bool isHeaderSourceFile(const std::filesystem::path &p) {
     return vulsource::hasExtension(p, vulsource::HeaderExtension);
@@ -96,7 +89,7 @@ static vector<string> scanHeaderIncludes(const std::filesystem::path &header_fil
 }
 
 static vector<std::filesystem::path> collectHeaderParseOrder(
-    const std::filesystem::path &header_dir, const vulcomponent::Imports &imports
+    const std::filesystem::path &header_dir, const Search &imports, Dependencies &dependencies
 ) {
     using namespace std::filesystem;
 
@@ -149,7 +142,8 @@ static vector<std::filesystem::path> collectHeaderParseOrder(
                 }
             }
             if (!included_key.empty()) {
-                edges_former_to_latter[included_key].insert(key);
+                if (edges_former_to_latter[included_key].insert(key).second)
+                    dependencies[file_path].push_back(item_to_path.at(included_key));
             }
         }
     }
@@ -173,69 +167,8 @@ static vector<std::filesystem::path> collectHeaderParseOrder(
     return out;
 }
 
-static bool sameHeaderType(const VulStaticBundle &first, const VulStaticBundle &second) {
-    if (first.is_alias != second.is_alias || first.members.size() != second.members.size() ||
-        first.enum_members.size() != second.enum_members.size())
-        return false;
-
-    for (size_t i = 0; i < first.members.size(); ++i) {
-        const auto &left = first.members[i];
-        const auto &right = second.members[i];
-        if (left.name != right.name || left.type != right.type || left.dims != right.dims)
-            return false;
-    }
-
-    uint64_t next_value = 0;
-    for (size_t i = 0; i < first.enum_members.size(); ++i) {
-        const auto &left = first.enum_members[i];
-        const auto &right = second.enum_members[i];
-        const auto left_value = left.has_value ? static_cast<uint64_t>(left.value) : next_value;
-        const auto right_value = right.has_value ? static_cast<uint64_t>(right.value) : next_value;
-        if (left.name != right.name || left_value != right_value)
-            return false;
-        next_value = left_value + 1;
-    }
-    return true;
-}
-
-void importGlobalHeaderModule(
-    VulStaticProject &project,
-    const VulTempModule &header_module
-) {
-    for (const auto& item : header_module.configs) {
-        VulErrorContextGuard _err{"evaluating global header constant " + item.name};
-        auto [value, boolean] = vulgeneric::evaluateHeaderConstant(
-            item.value, project.global_configlib, project.global_booleans);
-        const auto [existing, inserted] = project.global_configlib.emplace(item.name, value);
-        if (!inserted && (existing->second != value || project.global_booleans.contains(item.name) != boolean))
-            throw VulException("Conflicting global header constant '" + item.name +
-                "': component value " + std::to_string(existing->second) +
-                ", project value " + std::to_string(value));
-        if (boolean) project.global_booleans.insert(item.name);
-    }
-    for (const auto& item : header_module.bundles) {
-        VulErrorContextGuard _err{"staticalizing global header bundle " + item.name};
-        VulStaticBundle static_bundle = staticalizeBundle(item, project.global_configlib);
-        const auto existing = std::find_if(project.global_bundlelib.begin(), project.global_bundlelib.end(),
-            [&](const auto &bundle) { return bundle.name == item.name; });
-        if (existing == project.global_bundlelib.end()) {
-            project.global_bundlelib.push_back(std::move(static_bundle));
-        } else if (!sameHeaderType(*existing, static_bundle)) {
-            throw VulException("Conflicting global header type '" + item.name +
-                "': component and project definitions differ");
-        }
-    }
-    project.global_helper_codes.insert(
-        project.global_helper_codes.end(),
-        header_module.helper_codes.begin(),
-        header_module.helper_codes.end()
-    );
-    project.global_helper_debug.insert(project.global_helper_debug.end(),
-        header_module.helper_codes_debug.begin(), header_module.helper_codes_debug.end());
-}
-
 static vector<std::filesystem::path> projectHeaderFiles(
-    const std::filesystem::path &proj_dir, const vulcomponent::Imports &imports
+    const std::filesystem::path &proj_dir, const Search &imports, Dependencies &dependencies
 ) {
     using namespace std::filesystem;
 
@@ -253,55 +186,74 @@ static vector<std::filesystem::path> projectHeaderFiles(
     if (has_header_dir && has_header_uh) {
         throw VulException("Both header directory and single-header file exist in project root; keep only one header system");
     }
-    if (has_header_dir) return collectHeaderParseOrder(header_dir, imports);
+    if (has_header_dir) return collectHeaderParseOrder(header_dir, imports, dependencies);
     if (has_header_uh) return {header_uh};
     return {};
 }
 
-void parseProjectHeaders(VulStaticProject &project, const vector<std::filesystem::path> &header_files,
-                         const vector<string> &extra_headers) {
-    unordered_map<string, string> project_header_names;
-    std::set<std::filesystem::path> parsed;
-    auto read = [&](const std::filesystem::path &header_path) {
-        VulErrorContextGuard _err{"parsing global header file " + header_path.string()};
-        vulsource::requireExtension(header_path, vulsource::HeaderExtension, "Header");
-        if (!extra_headers.empty() && !parsed.insert(std::filesystem::canonical(header_path)).second) return;
-        VulTempModule fake_module = parseTempModule(
-            header_path.stem().string(),
-            header_path.string(),
-            &project_header_names,
-            true
-        );
-        for (const auto &config : fake_module.configs) {
-            const auto [existing, inserted] = project.global_names.emplace(config.name, "CONFIG");
-            if (!inserted && existing->second != "CONFIG")
-                throw VulException("Conflicting global header symbol '" + config.name +
-                    "': component defines " + existing->second + ", project defines CONFIG");
-        }
-        for (const auto &bundle : fake_module.bundles) {
-            const auto &kind = project_header_names.at(bundle.name);
-            const auto [existing, inserted] = project.global_names.emplace(bundle.name, kind);
-            if (!inserted && existing->second != kind)
-                throw VulException("Conflicting global header symbol '" + bundle.name +
-                    "': component defines " + existing->second + ", project defines " + kind);
-        }
-        importGlobalHeaderModule(project, fake_module);
-    };
-    for (const auto &file : header_files) read(file);
-    for (const auto &file : extra_headers) read(file);
+namespace {
+// Keep one unit under construction outside the project. Only complete
+// operations cross the same format gate used by in-memory editors.
+void submit(Project &project, const vulir::VulOperation &operation) {
+    auto result = project.execute(operation);
+    if (!result.ok()) vulir::raiseDiagnostic(std::move(result.status));
 }
 
-VulStaticProject parseVcppStaticProjectImpl(
-    const string &project_dir,
-    const string &top_file_path,
-    const string &main_file_path,
-    const vulcomponent::Imports &imports,
-    VulComponentBackend component_backend,
-    const string &library,
-    std::ostream *explain
-) {
-    VulStaticProject project;
+struct Loader {
+    Project &project;
+    vulir::Environment environment;
 
+    string add(const string &name, const std::filesystem::path &file, vulir::FileRole role,
+               vector<string> dependencies = {}) {
+        vulir::Design part;
+        auto &unit = readUnit(part, name, file, role, false, project.document().units.size() + 1);
+        unit.dependencies = std::move(dependencies);
+        const auto id = unit.id;
+        for (auto &slot : part.document.imports) submit(project, vulir::AddImport{std::move(slot)});
+        vulir::AddUnit add{std::move(unit)};
+        add.origins = std::move(part.document.origins);
+        submit(project, add);
+        environment.sources.merge(part.environment.sources);
+        environment.assets.merge(part.environment.assets);
+        return id;
+    }
+
+    void headers(const vector<std::filesystem::path> &headers, const vector<string> &extra_headers,
+                 const Dependencies &dependencies) {
+        std::map<std::filesystem::path, string> ids;
+        auto read = [&](const std::filesystem::path &path) {
+            vulsource::requireExtension(path, vulsource::HeaderExtension, "Header");
+            auto canonical = std::filesystem::canonical(path);
+            if (ids.contains(canonical)) return;
+            vector<string> requires_ids;
+            if (auto it = dependencies.find(path); it != dependencies.end())
+                for (const auto &dependency : it->second)
+                    requires_ids.push_back(ids.at(std::filesystem::canonical(dependency)));
+            ids.emplace(std::move(canonical), add({}, path, vulir::FileRole::Header, std::move(requires_ids)));
+        };
+        for (const auto &file : headers) read(file);
+        for (const auto &file : extra_headers) read(file);
+    }
+
+    void finish() {
+        submit(project, vulir::SetEnvironment{std::move(environment)});
+        project.clearHistory(); // loading establishes the initial undo baseline
+    }
+};
+} // namespace
+
+void readHeaders(Project &project, const vector<std::filesystem::path> &headers,
+                 const vector<string> &extra_headers) {
+    Loader loader{project, project.design().environment};
+    loader.headers(headers, extra_headers, {});
+    loader.finish();
+}
+
+Project readProject(const string &project_dir, const string &top_file_path,
+                    const string &main_file_path, Search imports) {
+    Project project;
+    Loader loader{project, {}};
+    for (auto &slot : imports.imports) submit(project, vulir::AddImport{std::move(slot)});
     using namespace std::filesystem;
 
     if (!main_file_path.empty()) {
@@ -310,7 +262,6 @@ VulStaticProject parseVcppStaticProjectImpl(
     if (!top_file_path.empty()) {
         vulsource::requireExtension(top_file_path, vulsource::ModuleExtension, "Top module");
     }
-    bool is_sim = !main_file_path.empty();
 
     path main_path;
     string scanned_top_module_path;
@@ -364,12 +315,13 @@ VulStaticProject parseVcppStaticProjectImpl(
 
     path proj_dir;
     vector<path> header_files;
+    Dependencies dependencies;
     for (const auto &candidate : project_candidates) {
         std::error_code ec;
         if (!is_directory(candidate, ec)) continue;
         // Retain the highest-priority existing directory if no headers are found.
         if (proj_dir.empty()) proj_dir = candidate;
-        header_files = projectHeaderFiles(candidate, imports);
+        header_files = projectHeaderFiles(candidate, imports, dependencies);
         if (!header_files.empty()) {
             proj_dir = candidate;
             break;
@@ -380,29 +332,31 @@ VulStaticProject parseVcppStaticProjectImpl(
         for (const auto &candidate : project_candidates) std::cerr << "\n  " << candidate.string();
         std::cerr << std::endl;
     }
-    project.project_dir_path = proj_dir.lexically_normal().string();
+    loader.environment.project_dir = proj_dir.lexically_normal().string();
 
-    unordered_map<ModuleName, path> module_file_path_cache;
-    module_file_path_cache[top_path.stem().string()] = top_path;
-    // Keep the summary of selected files separate from the search index.
+    loader.headers(header_files, imports.headers, dependencies);
     // A standalone top with no component imports need not walk the tree.
     struct ModuleFiles {
         vector<path> sources;
         path legacy; // First migration hint, ignored if a .vul exists.
     };
-    using ModuleIndex = unordered_map<ModuleName, ModuleFiles>;
-    std::optional<ModuleIndex> project_sources;
-    auto rejectCollision = [&](const path &source) {
+    using ModuleIndex = unordered_map<string, ModuleFiles>;
+    auto rejectCollision = [](const Search &imports, const path &source) {
         const auto match = imports.candidates.find(source.stem().string());
         if (match != imports.candidates.end())
             throw VulException("Component module " + match->first + " conflicts with project module: " +
                                source.string() + " and " + match->second.front().string());
     };
-    auto projectSources = [&]() -> const ModuleIndex & {
+    if (imports.validate_top) imports.validate_top(top_path);
+    imports.validate_top = {};
+    const bool check_conflicts = !imports.candidates.empty();
+    if (check_conflicts) rejectCollision(imports, top_path);
+    auto projectSources = [proj_dir, imports = std::move(imports), rejectCollision,
+                           project_sources = std::optional<ModuleIndex>{}]() mutable -> const ModuleIndex & {
         if (project_sources) return *project_sources;
         auto &index = project_sources.emplace();
         const auto root = canonical(proj_dir);
-        const auto cache = imports.options.cache.empty() ? path{} : weakly_canonical(absolute(imports.options.cache));
+        const auto cache = imports.cache.empty() ? path{} : weakly_canonical(absolute(imports.cache));
         for (auto it = recursive_directory_iterator(root); it != recursive_directory_iterator(); ++it) {
             const auto &entry = *it;
             if (entry.is_directory()) {
@@ -420,22 +374,17 @@ VulStaticProject parseVcppStaticProjectImpl(
             auto &files = index[name];
             if (module) {
                 auto &source = files.sources.emplace_back(proj_dir / file.lexically_relative(root));
-                if (!imports.candidates.empty()) rejectCollision(source);
+                if (!imports.candidates.empty()) rejectCollision(imports, source);
             } else if (files.legacy.empty()) {
                 files.legacy = proj_dir / file.lexically_relative(root);
             }
         }
         return index;
     };
-    if (!imports.candidates.empty()) {
-        imports.validateTop(top_path);
-        rejectCollision(top_path);
-        projectSources(); // Component name collisions apply even to unused modules.
-    }
+    // Component name collisions apply even to unused modules.
+    if (check_conflicts) projectSources();
 
-    auto find_module_file = [&](const ModuleName &name) -> std::optional<path> {
-        if (auto known = module_file_path_cache.find(name); known != module_file_path_cache.end())
-            return known->second;
+    auto find_module_file = [projectSources = std::move(projectSources)](const string &name) mutable -> std::optional<path> {
         const auto &index = projectSources();
         auto found = index.find(name);
         if (found == index.end()) return std::nullopt;
@@ -450,162 +399,35 @@ VulStaticProject parseVcppStaticProjectImpl(
             for (const auto &file : files.sources) message += "\n  " + file.string();
             throw VulException(message);
         }
-        return module_file_path_cache.emplace(name, files.sources.front()).first->second;
+        return files.sources.front();
     };
 
-    vulcomponent::BuildSession session(project,imports,component_backend,find_module_file);
-    // Headers can refer to types and constants exported by a child package.
-    // Follow the active project declarations before evaluating any headers;
-    // private component hierarchies stay within their own selected package.
-    if (!imports.candidates.empty()) {
-        std::deque<path> pending{top_path};
-        unordered_set<ModuleName> visited{top_path.stem().string()};
-        while (!pending.empty()) {
-            auto source = pending.front();
-            pending.pop_front();
-            for (const auto &name : scanChildModuleNames(source.string())) {
-                if (!visited.insert(name).second) continue;
-                if (imports.candidates.contains(name)) {
-                    session.load(name);
-                } else if (auto child = find_module_file(name)) {
-                    pending.push_back(*child);
-                }
-            }
+    const auto top = top_path.stem().string();
+    loader.add(top, top_path, vulir::FileRole::Module);
+    std::optional<string> harness;
+    if (!main_path.empty()) harness = loader.add({}, main_path, vulir::FileRole::Harness);
+    submit(project, vulir::SelectTop{top, std::move(harness)});
+    loader.finish();
+
+    // Unused duplicates, closed branches and unselected versions must not
+    // trigger project searches. Each requested module is read only once.
+    // The provider owns immutable external definitions. Builds copy the
+    // callback, so keep a common cache scoped to this one input project.
+    auto lookup = [find_module_file = std::move(find_module_file),
+                   children = std::make_shared<std::map<string, vulir::Design>>()]
+                  (const string &name) mutable -> std::optional<vulir::UnitView> {
+        auto it = children->find(name);
+        if (it == children->end()) {
+            auto path = find_module_file(name);
+            if (!path) return std::nullopt;
+            vulir::Design child;
+            readUnit(child, name, *path, vulir::FileRole::Module);
+            it = children->emplace(name, std::move(child)).first;
         }
-    }
-    parseProjectHeaders(project, header_files, imports.headers);
-    if (!main_file_path.empty()) {
-        VulErrorContextGuard _err{"reading test harness module from " + main_path.string()};
-        project.test_harness = parseTestModule(main_path.string(), project.global_configlib,
-                                               project.global_bundlelib, project.global_booleans, !imports.report.empty());
-    }
-
-    shared_ptr<VulStaticModuleInstance> top_instance = std::make_shared<VulStaticModuleInstance>();
-    top_instance->module_name = top_path.stem().string();
-    if (is_sim) {
-        top_instance->instance_path = {"sim", "top"};
-    } else {
-        top_instance->instance_path = {"top"};
-    }
-    top_instance->filepath = top_path.string();
-    const auto instance_count = session.elaborate(top_instance,project.test_harness.top_arguments,library);
-    if (!main_file_path.empty()) {
-        VulErrorContextGuard guard("binding test ports from " + main_path.string());
-        bindTestPortTypes(project.test_harness,*top_instance,project.global_bundlelib,project.global_configlib);
-    }
-    printf("Successfully parsed project. Summary:\n");
-    for (const auto& [mod_name, mod_path] : module_file_path_cache)
-        printf("  [%s]: %s\n",mod_name.c_str(),mod_path.string().c_str());
-    for (const auto &[name,files] : project.used_components) {
-        const auto &package = *project.components.at(name);
-        printf("  [%s]: component %s\n",package.module.c_str(),package.origin.string().c_str());
-    }
-    printf("Instance hierarchy:\n");
-    vector<pair<shared_ptr<VulStaticModuleInstance>, size_t>> dfs_stack;
-    bool has_stages = false;
-    dfs_stack.reserve(64);
-    dfs_stack.push_back({top_instance, 1});
-    while (!dfs_stack.empty()) {
-        auto [node, depth] = dfs_stack.back();
-        dfs_stack.pop_back();
-        for (const auto &tick : node->tick_blocks)
-            has_stages |= !tick.staged_pipeline.empty();
-
-        for (size_t i = 0; i < depth; ++i) {
-            putchar(' ');
-        }
-        const std::string instance_path_str = node->concatInstancePath("::", true);
-        printf("%s [%s]%s\n", instance_path_str.c_str(), node->module_name.c_str(),
-               node->component ? (" " + node->component->implementation.source.string()).c_str() : "");
-
-        for (size_t i = node->children.size(); i > 0; --i) {
-            dfs_stack.push_back({node->children[i - 1], depth + 1});
-        }
-    }
-    printf("Total instances: %d\n", instance_count);
-
-    if (!is_sim && !has_stages) {
-        printf("No main file provided, skipping simulation setup.\n");
-        session.finish();
-        return project;
-    }
-
-    // A hardware-only build still needs the same action/port checks and
-    // local logic order. Represent open top-level pins with synthetic routes.
-    printf("Setting up transaction hierarchy and update sequence...\n");
-
-    shared_ptr<VulStaticModuleInstance> fake_main = std::make_shared<VulStaticModuleInstance>();
-    fake_main->instance_path = {"sim", "main"};
-    fake_main->module_name = "TestMain";
-    fake_main->instance_id = instance_count + 1;
-    fake_main->tick_blocks.push_back(VulTickBlock());
-
-    auto &sim_top = project.sim_top;
-    sim_top = std::make_shared<VulStaticModuleInstance>();
-    sim_top->instance_path = {"sim"};
-    sim_top->module_name = "SimTop";
-    sim_top->filepath = main_file_path;
-    sim_top->instance_id = instance_count + 2;
-    sim_top->tick_blocks.push_back(VulTickBlock());
-
-    for (const auto &req_entry: project.top_module_instance->requests) {
-        fake_main->services[req_entry.first] = req_entry.second;
-        VulLogicBlock logic_block;
-        logic_block.block_id = fake_main->services.size();
-        logic_block.with_priority = false;
-        fake_main->serv_logic_blocks[req_entry.first] = logic_block;
-        VulReqServConnection conn;
-        conn.req_instance = "top";
-        conn.req_name = req_entry.first;
-        conn.serv_instance = "main";
-        conn.serv_name = req_entry.first;
-        sim_top->req_connections.push_back(conn);
-    }
-    for (const auto &serv_entry: project.top_module_instance->services) {
-        // CR-S services already have a hardware caller inside the top module.
-        // Do not invent a second TestMain caller for these internal transactions.
-        if (project.top_module_instance->child_driven_ports.contains(serv_entry.first)) continue;
-        fake_main->requests[serv_entry.first] = serv_entry.second;
-        // Only bound test requests can demand an immediate result. Other
-        // service pins still participate in the module's local logic order.
-        if (!has_stages || !is_sim || project.test_harness.requests.contains(serv_entry.first))
-            fake_main->tick_blocks[0].external_requests.push_back(serv_entry.first);
-        VulReqServConnection conn;
-        conn.req_instance = "main";
-        conn.req_name = serv_entry.first;
-        conn.serv_instance = "top";
-        conn.serv_name = serv_entry.first;
-        sim_top->req_connections.push_back(conn);
-    }
-
-    VulStaticInstanceDecl main_decl;
-    main_decl.name = "main";
-    main_decl.module_name = "TestMain";
-    sim_top->instances["main"] = main_decl;
-    VulStaticInstanceDecl top_decl;
-    top_decl.name = "top";
-    top_decl.module_name = project.top_module_instance->module_name;
-    sim_top->instances["top"] = top_decl;
-
-    sim_top->children.push_back(fake_main);
-    sim_top->children.push_back(project.top_module_instance);
-
-    fake_main->parent = sim_top;
-    if (is_sim) project.top_module_instance->parent = sim_top;
-
-    // The project subtree was expanded before validation. Only the harness is new.
-    materializeLocalConnections(*sim_top);
-    auto &callbacks = project.test_harness.callback_order;
-    for (const auto &name : project.test_harness.service_order) {
-        auto it = fake_main->services.find(name);
-        if (it == fake_main->services.end()) continue; // Diagnosed during harness binding.
-        for (uint32_t idx = 0; idx < it->second.array_size; ++idx) callbacks.push_back({{name, idx}});
-    }
-    setupUpdateSequence(sim_top, callbacks, explain);
-    if (!is_sim) sim_top.reset();
-
-    session.finish();
-    printf("Setup complete.\n");
-
+        const auto &child = it->second;
+        return vulir::UnitView{child.document.units.front(), child.environment};
+    };
+    project.setLookup(std::move(lookup));
     return project;
 }
+} // namespace vulcpp

@@ -1,6 +1,7 @@
 #include "generator_detail.hpp"
 #include "errormsg.hpp"
 #include "toposort.hpp"
+#include "vulir/emission.hpp"
 
 #include <miniz/miniz.h>
 
@@ -644,11 +645,15 @@ fs::path Selection::resolveSimulationFile(const fs::path &module_source, const s
 
 void Package::copyFiles(const Files &files, const fs::path &output) const {
     VulErrorContextGuard context("copying component " + module);
-    if (!artifact_key.empty() && !simulation.empty() && simulation.front().kind == "cpp_model")
-        return detail::copyGeneratedModel(*this, files, output / outputPath());
+    const auto destination = vulir::outputPath(output, outputPath());
+    if (!artifact_key.empty() && !simulation.empty() && simulation.front().kind == "cpp_model") {
+        for (const auto *list : {&files.sources, &files.support})
+            for (const auto &file : *list) vulir::outputPath(destination, file);
+        return detail::copyGeneratedModel(*this, files, destination);
+    }
     for (const auto *list : {&files.sources, &files.support})
         for (const auto &file : *list)
-            copyFile(root / file, output / outputPath() / file);
+            copyFile(root / file, vulir::outputPath(destination, file));
 }
 
 Imports::Imports(const std::vector<std::string> &packages, const std::vector<std::string> &libraries) {
@@ -700,8 +705,13 @@ Imports::Imports(const std::vector<std::string> &packages, const std::vector<std
         if (fs::is_directory(path)) directories.insert(path);
     };
 
-    for (const auto &path : packages) add(direct, path, true);
-    for (const auto &library : libraries) {
+    for (size_t i = 0; i < packages.size(); ++i) {
+        slots.emplace("component." + std::to_string(i), "component");
+        add(direct, packages[i], true);
+    }
+    for (size_t i = 0; i < libraries.size(); ++i) {
+        slots.emplace("library." + std::to_string(i), "library");
+        const auto &library = libraries[i];
         if (!fs::is_directory(library))
             throw VulException("Component library is not a directory: " + library);
         VulErrorContextGuard context("indexing component library " + library);

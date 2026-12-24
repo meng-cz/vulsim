@@ -50,6 +50,8 @@ VULIDE、自动化测试、IP核库、更多示例项目等正在规划中。
 - [14. VulCPP 多端口编号池 IDPOOL](./doc/userguide/14-idpool.md)
 - [15. 分频时钟、独立时钟域与 ASYNCQUEUE](./doc/userguide/15-asyncqueue.md) · [嵌套分频示例](./example/asyncqueue/Top.vul) · [独立时钟 CDC 示例](./example/cdc/Main.utb)
 
+开发工具链或编辑器时，可查阅 [VULIR 工程接口](./doc/vulir/README.md)、[设计组件表](./doc/vulir/02-components.md)和[工程操作表](./doc/vulir/03-operations.md)。
+
 介绍PPT：[Vul（泺源）项目介绍与工作整理](./doc/LuoYuan20260708-FULL.pdf)
 
 ## 依赖

@@ -31,32 +31,11 @@ using std::unique_ptr;
 using std::unordered_map;
 using std::unordered_set;
 
-typedef string BundleName;
-typedef string BMemberName;
-typedef string BMemberType;
-typedef string BundleTag;
+namespace vulir { struct Node; }
 
-struct VulTempEnumMember {
-    BMemberName         name;
-    ConfigValue         value;
-};
-
-struct VulTempBundleMember {
-    BMemberName         name;
-    BMemberType         type;
-    vector<ConfigValue> dims; // only for array types
-};
-VulTempBundleMember parseMemberDeclaration(const string &decl);
-
-struct VulTempBundle {
-    BundleName                      name;
-    string                          comment;
-    vector<VulTempBundleMember>     members;
-    vector<VulTempEnumMember>       enum_members;   // if not empty, other members must be empty
-    bool                            is_alias = false; // if true, all other fields only contain single member: alias_target
-};
-
-using VulTempBundleLib = vector<VulTempBundle>;
+using BundleName = string;
+using BMemberName = string;
+using BMemberType = string;
 
 inline constexpr std::string_view UIntClassName = "Int";
 
@@ -81,7 +60,6 @@ struct VulStaticTypeSignature {
 
 VulStaticTypeSignature parseTypeSignature(const string &type_str, const VulStaticConfigLib &config_lib);
 
-
 struct VulStaticEnumMember {
     BMemberName         name;
     ConfigRealValue     value;
@@ -103,7 +81,7 @@ struct VulStaticBundle {
 
 using VulStaticBundleLib = std::vector<VulStaticBundle>;
 
-VulStaticBundle staticalizeBundle(const VulTempBundle &item, const VulStaticConfigLib &config_lib);
+VulStaticBundle staticalizeBundle(const vulir::Node &node, const VulStaticConfigLib &config_lib);
 
 VulStaticBundleLib mergeStaticBundleLibs(const VulStaticBundleLib &global_lib, const VulStaticBundleLib &local_lib);
 

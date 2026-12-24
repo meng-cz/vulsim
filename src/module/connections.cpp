@@ -235,7 +235,7 @@ void staticalizeConnections(InstantiationContext &ctx) {
         for (size_t d = 0; d < expr.index_exprs.size(); ++d)
             if (stringop::trim(expr.index_exprs[d]) == "*") shape.push_back(decl.array_dims[d]);
         instance.child_service_shapes[temp_use.alias_name] = shape;
-        if (!temp_use.signature.param_order.empty())
+        if (!temp_use.signature.fields.empty())
             instance.child_service_signatures.emplace(temp_use.alias_name,
                 staticalizeReqServ(temp_use.signature, local_config_lib));
         ConfigRealValue count = 1; for (auto dim : shape) count *= dim;

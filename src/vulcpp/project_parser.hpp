@@ -14,20 +14,27 @@
 
 #pragma once
 
-#include "../project.h"
+#include "vulir/operations.hpp"
 
-struct VulTempModule;
+#include <filesystem>
+#include <set>
 
-void importGlobalHeaderModule(VulStaticProject &project, const VulTempModule &header_module);
-void parseProjectHeaders(VulStaticProject &project, const vector<std::filesystem::path> &header_files,
-                         const vector<string> &extra_headers);
+namespace vulcpp {
+// Resolved project search boundaries. No backend, specialization state or
+// executable component providers are needed to read a project.
+struct Search {
+    std::map<std::string, std::vector<std::filesystem::path>> candidates;
+    std::set<std::filesystem::path> directories;
+    std::filesystem::path cache;
+    std::vector<std::string> headers;
+    std::vector<vulir::Import> imports;
+    std::function<void(const std::filesystem::path &)> validate_top;
+};
 
-VulStaticProject parseVcppStaticProjectImpl(
-    const string &project_dir,
-    const string &top_file_path,
-    const string &main_file_path,
-    const vulcomponent::Imports &imports,
-    VulComponentBackend component_backend,
-    const string &library = {},
-    std::ostream *explain = nullptr
-);
+using Project = vulir::Project;
+
+Project readProject(const std::string &project_dir, const std::string &top_file_path,
+                    const std::string &main_file_path, Search search = {});
+void readHeaders(Project &, const std::vector<std::filesystem::path> &headers,
+                 const std::vector<std::string> &extra_headers);
+} // namespace vulcpp

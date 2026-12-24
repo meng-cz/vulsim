@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "cppparse.hpp"
+#include "cppparse/source.hpp"
 #include "stringop.hpp"
 #include "errormsg.hpp"
 #include <fstream>
@@ -67,6 +67,10 @@ TrimResult stripComments(const std::vector<std::string>& input) {
                 if (c == '*' && j + 1 < line.size() && line[j + 1] == '/') {
                     in_block_comment = false;
                     ++j;
+                    // A block comment separates tokens. Mask through the closing
+                    // slash so the next token keeps its original byte column,
+                    // including when the comment started on a previous line.
+                    processed.resize(j + 1, ' ');
                 }
                 continue;
             }

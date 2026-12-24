@@ -26,3 +26,11 @@ VulStaticProject parseVcppStaticProject(
     const string &library = {},
     std::ostream *explain = nullptr
 );
+
+void parseProjectHeaders(VulStaticProject &project, const vector<std::filesystem::path> &headers,
+                         const vector<string> &extra_headers);
+
+namespace vulcpp {
+vulir::Design readPackage(const std::string &name, const std::filesystem::path &,
+                          vulir::FileRole, const vulcomponent::Selection *model = nullptr);
+} // namespace vulcpp

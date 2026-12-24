@@ -1,7 +1,7 @@
 #include "creator.hpp"
 #include "generator_detail.hpp"
-#include "vulcpp/module_parser.hpp"
-#include "vulcpp/project_parser.hpp"
+#include "vcpp.hpp"
+#include "vulir/project.hpp"
 
 #include <json/json.hpp>
 
@@ -156,8 +156,8 @@ std::vector<TemplateFile> previewComponent(const ComponentDraft &draft) {
     writeFile(source / "manifest.json", manifest.dump(2) + "\n");
 
     VulStaticProject project;
-    auto header = parseTempModule(draft.module, header_file.string(), &project.global_names, true);
-    importGlobalHeaderModule(project, header);
+    auto design = vulcpp::readPackage(draft.module, header_file, vulir::FileRole::Header);
+    vulir::bindHeaders(project, design);
     validateHeaderTypes(project.global_bundlelib);
     std::vector<std::string> command{"python3", cli.string(), "stub", draft.module,
                                      "-c", source.string(), "-o", output.string()};

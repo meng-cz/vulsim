@@ -14,7 +14,7 @@
 
 #include "call_analysis.hpp"
 #include "configexpr.hpp"
-#include "cppparse.hpp"
+#include "cppparse/source.hpp"
 #include <clang/Frontend/ASTUnit.h>
 #include <clang/Tooling/Tooling.h>
 #include <algorithm>

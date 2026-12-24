@@ -22,7 +22,7 @@
 class VCPPModuleHandler {
 public:
     virtual ~VCPPModuleHandler() = default;
-    virtual void run(VCPPModuleContext &context, const cppparse::MacroEntry &entry) = 0;
+    virtual void run(VCPPModuleContext &context, const vulir::Declaration &entry) = 0;
     virtual string name() const = 0;
 };
 
@@ -30,7 +30,7 @@ class VCPPModuleHandlerRegistry {
 public:
     static VCPPModuleHandlerRegistry& instance();
     bool register_handler(std::unique_ptr<VCPPModuleHandler> handler);
-    void run(VCPPModuleContext &context, const cppparse::MacroEntry &entry);
+    void run(VCPPModuleContext &context, const vulir::Declaration &entry);
 
 private:
     // Reference handlers in other translation units explicitly so the static

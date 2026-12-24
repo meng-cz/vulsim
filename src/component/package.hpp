@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types/argument_expressions.hpp"
+#include "vulir/input.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -91,6 +92,11 @@ struct Selection {
     ) const;
 };
 
+// Private files belong only to the selected implementation. Reading a
+// package unit is delegated by the driver, never hardwired to a parser.
+using PackageReader = std::function<vulir::Design(const std::string &, const std::filesystem::path &,
+                                                  vulir::FileRole, const Selection *)>;
+
 using Index = std::map<std::string, std::shared_ptr<const Package>>;
 using Extractions = std::vector<std::shared_ptr<const std::filesystem::path>>;
 // Ordered candidates, indexed before parsing the design. Only selected packages
@@ -99,6 +105,8 @@ struct Imports {
     Imports() = default;
     Imports(const std::vector<std::string> &packages, const std::vector<std::string> &libraries);
 
+    // Logical bindings for the component and library roots indexed below.
+    std::map<std::string, std::string> slots;
     std::map<std::string, std::vector<std::filesystem::path>> candidates;
     std::set<std::filesystem::path> directories;
     BuildTarget target;

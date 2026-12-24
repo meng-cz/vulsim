@@ -1,0 +1,76 @@
+#pragma once
+
+#include "operations.hpp"
+#include "emission.hpp"
+#include "project.h"
+
+namespace vulir {
+// The optional entry replaces the entire selection for this call only.
+// The backend override applies to analysis. Each generator sets its own.
+struct BuildOptions : EmitOptions {
+    optional<Entry> entry;
+    optional<VulComponentBackend> backend;
+    vulcomponent::Imports imports;
+    vulcomponent::PackageReader packages;
+    std::filesystem::path config_dir = "config";
+    std::ostream *explain = nullptr;
+    bool require_reachable = false;
+
+    VulComponentBackend backendFor(const Document &doc) const {
+        const auto &selected = entry ? entry : doc.entry;
+        return backend.value_or(selected && selected->harness ?
+            VulComponentBackend::Simulation : VulComponentBackend::RTL);
+    }
+};
+
+// A snapshot of the highest state reached for this request. A failed
+// generation may have passed all semantic checks. No result is reused
+// across edits, undo/redo, different options or changes to dependencies.
+struct ProjectStatus {
+    ProjectState state = ProjectState::Editable;
+    Diagnostic status;
+    optional<Entry> entry;
+    optional<vulcomponent::BuildTarget> target;
+    bool ok() const noexcept { return status.ok(); }
+};
+
+struct Analysis : ProjectStatus {
+    VulStaticProject project;
+    vector<string> reachable, unreachable; // module unit IDs in document order
+};
+
+struct GeneratedFiles : ProjectStatus {
+    std::map<string, string> files; // normalized relative path -> binary-safe contents
+    std::set<string> executables;
+};
+
+// The combined dispatcher is only linked by clients that need both backends.
+// Single-backend clients can read the same status directly from their result.
+inline ProjectStatus Project::assess(ProjectState requested, const BuildOptions &options) const {
+    switch (requested) {
+        case ProjectState::Editable:
+            return {ProjectState::Editable, checkFormat(), document().entry};
+        case ProjectState::Valid:
+            return analyze(options);
+        case ProjectState::Buildable:
+            if (options.backendFor(document()) == VulComponentBackend::Simulation)
+                return simgen(options);
+            return rtlgen(options);
+    }
+    return {ProjectState::Editable, failure(ErrorCode::IR_UNSUPPORTED, "Unknown project state")};
+}
+
+inline ProjectStatus Project::assess(ProjectState requested) const {
+    return assess(requested, {});
+}
+
+void bindComponentHeader(VulStaticProject &, UnitView);
+void bindHeaders(VulStaticProject &, const Design &);
+
+// The in-memory Core entry. A complete project needs no module provider.
+// The text driver supplies a lazy provider for its project search path.
+VulStaticProject elaborate(const Design &, const vulcomponent::Imports &imports = {},
+                           VulComponentBackend backend = VulComponentBackend::Simulation,
+                           const string &library = {}, std::ostream *explain = nullptr,
+                           UnitLookup lookup = {}, vulcomponent::PackageReader packages = {});
+} // namespace vulir

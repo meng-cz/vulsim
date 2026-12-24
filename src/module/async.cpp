@@ -42,7 +42,7 @@ void staticalizeAsync(InstantiationContext &ctx) {
                                                 std::to_string(max) + "]: " + expr);
         return static_cast<uint32_t>(n);
     };
-    vulgeneric::PackedLayout layout(ctx.local_config_library);
+    vulgeneric::PackedLayout layout(ctx.bundle_scope);
     auto typeOf = [&](const string &type) {
         auto t = parseTypeSignature(type, ctx.local_config_lib);
         layout.type(t);
@@ -105,7 +105,7 @@ void staticalizeAsync(InstantiationContext &ctx) {
             if (!claimed.contains({name, enq}))
                 throw VulException("Unconnected ASYNCQUEUE endpoint " + name + (enq ? ".enq" : ".deq"));
 
-    for (const auto &tick : temp.tick_blocks) checkCalls(m, tick, false);
+    for (const auto &tick : temp.tick_blocks) checkCalls(m, tick.codelines, false);
     for (const auto &service : temp.services) {
         checkCalls(m, service.codelines, false);
         if (!service.cond.empty()) checkCalls(m, {service.cond}, true);

@@ -1,17 +1,16 @@
 #include "module_handlers.hpp"
 #include "apiinline/utils.hpp"
-#include "declaration_args.hpp"
 #include "type.h"
 #include <algorithm>
 
 namespace {
-using namespace cppparse;
+using vulir::Declaration;
 
 string location(const VulDebugLoc &loc) {
     return loc.file + ":" + std::to_string(loc.line) + ":" + std::to_string(loc.column);
 }
 
-string checkedName(const VCPPModuleContext &ctx, const MacroEntry &entry) {
+string checkedName(const VCPPModuleContext &ctx, const Declaration &entry) {
     const auto &name = entry.args.at(0);
     if (!isValidIdentifier(name) || name.starts_with("__vul_"))
         throw VulException("E_SP_NAME: invalid " + entry.name + " name '" + name +
@@ -19,43 +18,29 @@ string checkedName(const VCPPModuleContext &ctx, const MacroEntry &entry) {
     return name;
 }
 
-VulStageField field(const VCPPModuleContext &ctx, const MacroEntry &entry) {
+VulStageField field(const VCPPModuleContext &ctx, const Declaration &entry) {
     return {checkedName(ctx, entry), entry.args.at(1), ctx.toDebugLoc(entry.pos),
             entry.body, ctx.bodyDebugLocs(entry)};
 }
 
-// STATE is a declaration prefix followed by arbitrary C++ statements. Mask the
-// prefix in place so even multiple declarations on one line retain their offsets.
-VulStage parseStage(const VCPPModuleContext &ctx, const MacroEntry &entry) {
+// The structured state declarations are separate from the stage's C++ body.
+VulStage parseStage(const VCPPModuleContext &ctx, const Declaration &entry) {
     VulStage stage{checkedName(ctx, entry), ctx.toDebugLoc(entry.pos)};
     VulErrorContextGuard guard("STAGE " + stage.name + " at " + location(stage.declaration_loc));
     if (!entry.has_body) throw VulException("E_SP_POS: STAGE requires a body");
+    for (const auto &state : entry.states) stage.states.push_back(field(ctx, state));
     stage.codelines_debug = ctx.bodyDebugLocs(entry);
     string code;
     for (const auto &line : entry.body) code += line + "\n";
     const auto tokens = apiinline::tokenizeWithLibclang(code);
     auto position = [&](unsigned offset) {
-        auto line = std::count(code.begin(), code.begin() + offset, '\n');
-        auto pos = entry.body_pos.at(line);
+        const size_t line = std::count(code.begin(), code.begin() + offset, '\n');
+        if (line >= entry.body_pos.size() || entry.body_pos[line].line < 0) return entry.pos;
+        auto pos = entry.body_pos[line];
         pos.column += offset - (code.rfind('\n', offset) + 1);
         return pos;
     };
-    size_t i = 0;
-    while (i + 1 < tokens.size() && tokens[i].spelling == "STATE" && tokens[i+1].spelling == "(") {
-        auto pos = position(tokens[i].start);
-        int end = apiinline::findMatching(tokens, i + 1, "(", ")");
-        if (end < 0 || ++end >= tokens.size())
-            throw VulException("E_SP_POS: expected STATE(name, type) with ';' or a reset block");
-        if (tokens[end].spelling == "{") end = apiinline::findMatching(tokens, end, "{", "}");
-        else if (tokens[end].spelling != ";") end = -1;
-        if (end < 0) throw VulException("E_SP_POS: malformed STATE initializer");
-        auto declaration = parseMacroFragment(apiinline::sourceBetween(code, tokens[i], tokens[end]), pos);
-        stage.states.push_back(field(ctx, normalizeDeclaration(declaration, ctx.getOriginalPosition(pos))));
-        for (auto j = tokens[i].start; j < tokens[end].end; ++j)
-            if (code[j] != '\n') code[j] = ' ';
-        i = end + 1;
-    }
-    for (; i + 1 < tokens.size(); ++i) {
+    for (size_t i = 0; i + 1 < tokens.size(); ++i) {
         if (tokens[i+1].spelling != "(") continue;
         if (i && (tokens[i-1].spelling == "." || tokens[i-1].spelling == "->" ||
                   tokens[i-1].spelling == "::")) continue;
@@ -71,7 +56,7 @@ VulStage parseStage(const VCPPModuleContext &ctx, const MacroEntry &entry) {
 }
 
 // The specializer has already selected the declarations in source order.
-void collect(const VCPPModuleContext &ctx, const MacroEntry &entry, VulStagedPipeline &pipe) {
+void collect(const VCPPModuleContext &ctx, const Declaration &entry, VulStagedPipeline &pipe) {
     for (const auto &item : entry.selected_body) {
         VulErrorContextGuard guard(item.name + " at " + location(ctx.toDebugLoc(item.pos)));
         if (item.name == "STAGE") {
@@ -87,20 +72,14 @@ void collect(const VCPPModuleContext &ctx, const MacroEntry &entry, VulStagedPip
 
 class StagedHandler : public VCPPModuleHandler {
     string name() const override { return "STAGED_PIPELINE"; }
-    void run(VCPPModuleContext &ctx, const MacroEntry &entry) override {
+    void run(VCPPModuleContext &ctx, const Declaration &entry) override {
         VulStagedPipeline pipe{checkedName(ctx, entry), ctx.toDebugLoc(entry.pos)};
         VulErrorContextGuard guard(name() + " " + pipe.name + " at " + location(pipe.declaration_loc));
-        if (ctx.is_global_header || !entry.has_body)
+        if (!entry.has_body)
             throw VulException("E_SP_POS: STAGED_PIPELINE requires a module implementation body");
         ctx.declareName(pipe.name, name(), entry);
-        for (size_t i = 1; i < entry.args.size(); ++i) {
-            auto arg = parseMacroFragment(entry.args[i], entry.arg_pos.at(i));
-            const auto kind = arg.name;
-            if (kind != "IREG" && kind != "OREG" && kind != "OVALID")
-                throw VulException("E_SP_POS: invalid endpoint " + kind);
-            arg = normalizeDeclaration(arg, ctx.getOriginalPosition(arg.pos));
-            if (arg.args.size() > 2 || (kind != "IREG" && arg.has_body))
-                throw VulException("E_SP_POS: " + kind + " prohibits ports and output reset blocks");
+        for (const auto &arg : entry.endpoints) {
+            const auto &kind = arg.name;
             const auto id = checkedName(ctx, arg);
             if (ctx.local_names.contains(id))
                 throw VulException("E_SP_NAME: duplicate endpoint " + id + " at " + location(ctx.toDebugLoc(arg.pos)));

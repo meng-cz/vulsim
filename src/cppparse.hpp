@@ -14,21 +14,10 @@
 
 #pragma once
 
+#include "cppparse/source.hpp"
 #include <array>
-#include <cstdint>
-#include <vector>
-#include <string>
 
 namespace cppparse {
-
-struct TrimResult {
-    std::vector<std::string> lines;   // 去注释后的代码
-    std::vector<uint32_t> mapping;    // 新行号 -> 原始行号（1-based）
-};
-
-std::vector<std::string> readFileLines(const std::string& filename);
-
-TrimResult stripComments(const std::vector<std::string>& input);
 
 struct LinePosition {
     int32_t line;   // 0-based line number
@@ -65,12 +54,10 @@ struct MacroEntry {
     bool has_body = false;
     std::vector<std::string> body;
     std::vector<LinePosition> body_pos;
-    // Declarations selected during specialization of a structured body.
-    // Keep their original coordinates, including multiple entries on a line.
-    std::vector<MacroEntry> selected_body;
 };
 
 MacroEntry parseMacroFragment(const std::string& text, LinePosition origin);
+std::vector<MacroEntry> takeDeclarationPrefix(MacroEntry &entry, const std::string &name);
 
 std::vector<MacroEntry> findAllMacroEntries(const std::vector<std::string>& code);
 // Stop after an embedded INTERFACE block. A file without one is a flat

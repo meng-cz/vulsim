@@ -119,7 +119,7 @@ VulStaticTypeSignature canonicalType(VulStaticTypeSignature type, const VulStati
     throw VulException("E_CYCLE: recursive type alias " + type.type);
 }
 
-void canonicalizePorts(VulTempModule &module, const VulStaticBundleLib &globals) {
+void canonicalizePorts(VulBoundModule &module, const VulStaticBundleLib &globals) {
     map<string, string> aliases;
     std::optional<ArrayAliases> arrays;
     for (const auto &b : globals) {
@@ -132,8 +132,8 @@ void canonicalizePorts(VulTempModule &module, const VulStaticBundleLib &globals)
         }
     }
     for (const auto &b : module.bundles)
-        if (b.is_alias && b.members.at(0).dims.empty())
-            aliases[b.name] = b.members.front().type;
+        if (b.kind == "alias" && (!b.dims || b.dims->empty()))
+            aliases[b.attrs.at("name")] = b.attrs.at("type");
     auto resolve = [&](string &spelling) {
         size_t n = 0;
         while (aliases.contains(spelling)) {
@@ -142,8 +142,7 @@ void canonicalizePorts(VulTempModule &module, const VulStaticBundleLib &globals)
         }
     };
     auto transaction = [&](auto &port) {
-        for (auto &arg : port.args) resolve(arg.first);
-        for (auto &ret : port.rets) resolve(ret.first);
+        for (auto &field : port.fields) resolve(field.type);
     };
     for (auto &port : module.requests) transaction(port);
     for (auto &port : module.services) transaction(port);

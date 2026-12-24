@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = r'''
 #include "vulcpp/declaration_args.hpp"
 #include "vulcpp/common.hpp"
+#include "vulcpp/pipeline_reader.hpp"
 #include <stdexcept>
 
 void check(bool condition, const char *message) {
@@ -52,8 +53,36 @@ int main() {
                "PIPELINE(latency=2, name=p, IREG(x, Word), OREG(y, Word)) { y=x; }");
     equivalent("PIPELINE(p, 2, 1, IREG(x, Word), OREG(y, Word)) { y=x; }",
                "PIPELINE(decomp=1, name=p, latency=2, IREG(x, Word), OREG(y, Word)) { y=x; }");
-    equivalent("PIPELINE(p, REQUEST(r, 3)) { r(); }",
-               "PIPELINE(p, decomp=0, REQUEST(r, 3)) { r(); }");
+    const auto inferred = parse("PIPELINE(p, REQUEST(r, 3)) { r(); }");
+    const auto explicit_zero = parse("PIPELINE(p, decomp=0, REQUEST(r, 3)) { r(); }");
+    check(inferred.args[1].empty() && inferred.args[2].empty(), "preserve omitted latency and decomp");
+    check(explicit_zero.args[1].empty() && explicit_zero.args[2] == "0", "preserve explicit decomp");
+    auto endpoints = vulcpp::readEndpoints(parse(
+        "PIPELINE(p, N+1, IREG(name=x, type=T) { x=1; }, REQUEST(r, stage=N), OREG(y, T)) {}"));
+    check(endpoints.size() == 3 && endpoints[0].name == "IREG" && endpoints[0].has_body &&
+          endpoints[1].name == "PIPELINE_REQUEST" && endpoints[1].args.at(1) == "N" &&
+          endpoints[2].name == "OREG", "ordered symbolic endpoints");
+    auto stage = cppparse::findAllMacroEntries({
+        "STAGE(s) { STATE(a, T); STATE(type=TYPEOF(child, Word), name=b) {",
+        "  if (flag) { b = 1; }",
+        "} a.setnext(b.get()); auto label = \"STATE()\"; }"
+    }).at(0);
+    const auto before = stage.body;
+    const auto states = vulcpp::readStates(stage);
+    check(states.size() == 2 && !states[0].has_body && states[1].has_body &&
+          states[1].args.at(1) == "TYPEOF(child, Word)" && states[1].body.at(0) == before.at(1) &&
+          states[1].pos.column > states[0].pos.column, "state prefix and reset");
+    check(stage.body.at(0).find_first_not_of(' ') == std::string::npos &&
+          stage.body.at(1).find_first_not_of(' ') == std::string::npos &&
+          stage.body.at(2) == " " + before.at(2).substr(1), "stage body coordinates and literals");
+    check(vulcpp::readStates(stage).empty(), "prefix extracted only once");
+    for (const auto &invalid : {"STAGED_PIPELINE(p, IVALID(iv)) {}",
+                                "STAGED_PIPELINE(p, IREG(x, T, ports=1)) {}",
+                                "PIPELINE(p, 2, IREG(x, T), OREG(y, T) {}) {}"}) {
+        try { vulcpp::readEndpoints(parse(invalid)); }
+        catch (const VulException &) { continue; }
+        throw std::runtime_error("invalid endpoint accepted");
+    }
     rejected("PIPELINE(p, 2, decomp=0, decomp=1, REQUEST(r, 1)) {}", "more than once");
     rejected("PIPELINE(p, decomp=1, IREG(x, Word), OREG(y, Word)) {}", "requires parameter 'latency'");
     equivalent("STAGED_PIPELINE(p, IREG(x, Word), OVALID(v)) {}",
@@ -262,7 +291,7 @@ with tempfile.TemporaryDirectory(prefix="vul-declarations-") as directory:
     compiler = shlex.split(os.environ.get("CXX", "c++"))
     source = path / "declarations.cpp"
     source.write_text(SOURCE)
-    sources = ["vulcpp/declaration_args.cpp", "vulcpp/common.cpp", "errormsg.cpp", "type.cpp",
+    sources = ["vulcpp/declaration_args.cpp", "vulcpp/pipeline_reader.cpp", "vulcpp/common.cpp", "vulir/arguments.cpp", "errormsg.cpp", "type.cpp",
                "cppparse/source.cpp", "cppparse/scanning.cpp", "cppparse/macro_entries.cpp"]
     executable = path / "declarations"
     subprocess.run(compiler + ["-std=c++20", "-I", str(ROOT / "src"), str(source)]

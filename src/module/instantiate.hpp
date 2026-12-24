@@ -16,19 +16,14 @@
 
 #include "bundlelib.h"
 
-struct VulTempModule;
+struct VulBoundModule;
 struct VulStaticModuleInstance;
-
-VulStaticConfigLib resolveModuleParameters(
-    const VulTempModule &temp, const VulStaticConfigLib &overrides, VulStaticConfigLib &scope
-);
 
 void bindChildAsyncFacts(VulStaticModuleInstance &child);
 
 void instantiateModule(
     VulStaticModuleInstance &instance,
-    const VulTempModule &temp,
-    const VulStaticConfigLib &param_overrides,
+    const VulBoundModule &temp,
     const VulStaticConfigLib &global_config,
     const VulStaticBundleLib &global_bundles
 );

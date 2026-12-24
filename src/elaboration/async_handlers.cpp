@@ -1,10 +1,10 @@
 #include "module_handlers.hpp"
-#include "common.hpp"
+#include "vulir/arguments.hpp"
 
 namespace {
-using cppparse::MacroEntry;
+using vulir::Declaration;
 
-map<string, string> attributes(const MacroEntry &entry, size_t start, const unordered_set<string> &allowed) {
+map<string, string> attributes(const Declaration &entry, size_t start, const unordered_set<string> &allowed) {
     if (entry.has_body || entry.args.size() < start)
         throw VulException(entry.name + " requires a declaration without a body");
     map<string, string> attrs;
@@ -20,8 +20,7 @@ map<string, string> attributes(const MacroEntry &entry, size_t start, const unor
 template<bool Enq>
 class AsyncEndpoint : public VCPPModuleHandler {
     string name() const override { return Enq ? "ASYNCENQ" : "ASYNCDEQ"; }
-    void run(VCPPModuleContext &ctx, const MacroEntry &e) override {
-        if (ctx.is_global_header) throw VulException(name() + " requires module scope");
+    void run(VCPPModuleContext &ctx, const Declaration &e) override {
         auto attrs = attributes(e, 1, {"type", "width"});
         ctx.declareName(e.args[0], name(), e);
         ctx.temp.async_ports.push_back({e.args[0], attrs["type"], attrs["width"], Enq});
@@ -30,8 +29,7 @@ class AsyncEndpoint : public VCPPModuleHandler {
 
 class AsyncQueue : public VCPPModuleHandler {
     string name() const override { return "ASYNCQUEUE"; }
-    void run(VCPPModuleContext &ctx, const MacroEntry &e) override {
-        if (ctx.is_global_header) throw VulException(name() + " requires module scope");
+    void run(VCPPModuleContext &ctx, const Declaration &e) override {
         auto attrs = attributes(e, 3, {"enq_width", "deq_width", "enq", "deq", "enq_alias", "deq_alias"});
         VulTempAsyncQueue q;
         q.name = e.args[0];
@@ -55,8 +53,7 @@ class AsyncQueue : public VCPPModuleHandler {
 
 class ConnectAsync : public VCPPModuleHandler {
     string name() const override { return "CONNECT_ASYNCQUEUE"; }
-    void run(VCPPModuleContext &ctx, const MacroEntry &e) override {
-        if (ctx.is_global_header) throw VulException(name() + " requires module scope");
+    void run(VCPPModuleContext &ctx, const Declaration &e) override {
         const auto &a = e.args;
         if (e.has_body || a.size() < 2 || a.size() > 4)
             throw VulException("CONNECT_ASYNCQUEUE expects child.port, queue.enq/queue.deq or parent port");

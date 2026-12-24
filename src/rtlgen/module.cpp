@@ -116,7 +116,7 @@ RTLGenResult genModuleRTL(
     const VulDebugLocs &global_helper_debug
 ) {
     VulStaticConfigLib local_configlib = configlib;
-    for (const auto &entry : module.local_parameters) {
+    for (const auto &entry : module.bindings.parameters) {
         local_configlib[entry.first] = entry.second;
     }
     for (const auto &entry : module.local_consts) {

@@ -16,16 +16,17 @@
 
 #include "schedule.hpp"
 #include "transactions.hpp"
-#include "types/binding.hpp"
 #include <unordered_map>
 
-struct VulStaticTestHarnessModule {
-    VulArguments top_arguments;
-    string top_module_path;
-    string project_dir_path;
+struct VulTestService : VulStaticReqServ {
+    string cond;
+    VulDebugLoc cond_debug;
+    vector<string> codelines;
+};
 
-    unordered_map<ReqServName, VulTempReq>      requests;
-    unordered_map<ReqServName, VulTempServ>      services;
+struct VulStaticTestHarnessModule {
+    unordered_map<ReqServName, VulStaticReqServ> requests;
+    unordered_map<ReqServName, VulTestService>   services;
     vector<ServiceCallback>                     callback_order; // resolved TestMain callbacks, including array indices
     vector<ReqServName>                         service_order; // deterministic TestMain callback order
     unordered_map<ReqServName, VulStaticQuery>  queries;

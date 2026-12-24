@@ -77,12 +77,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
         if (is_arrayed) {
             member_field.push_back("template <uint32_t IDX>\n");
         }
-        if (journal) {
-            auto signature = port;
-            for (size_t i = 0; i < signature.args.size(); ++i) signature.args[i].name = req.args[i].second;
-            for (size_t i = 0; i < signature.rets.size(); ++i) signature.rets[i].name = req.rets[i].second;
-            arglists = vuljournal::inputsByValue(signature);
-        }
+        if (journal) arglists = vuljournal::inputsByValue(req);
         member_field.push_back(rettype + " " + callname + "(" + arglists + ") {\n");
         const auto invoke = child_instptr_name + "->" + req_entry.first + (is_arrayed ? "<IDX>" : "") +
                             "(" + argnames + ");\n";
@@ -100,22 +95,12 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
         member_field.push_back("\n");
     }
 
-    for (const auto &query_entry : test_module.queries) {
-        const string &query_name = query_entry.first;
-        const auto &decl_query = query_entry.second;
-        auto top_query_it = top_module.queries.find(query_name);
-        if (top_query_it == top_module.queries.end()) {
-            throw VulException("TestMain QUERY '" + query_name + "' not found in top module '" + top_module.module_name + "'");
-        }
-        const auto &top_query = top_query_it->second;
-        if (!(decl_query.ret_type == top_query.ret_type)) {
-            throw VulException("TestMain QUERY '" + query_name + "' return type mismatch with top module query");
-        }
-        member_field.push_back(top_query.ret_type.toString() + " " + query_name + "() const {\n");
+    for (const auto &[query_name, query] : test_module.queries) {
+        member_field.push_back(query.ret_type.toString() + " " + query_name + "() const {\n");
         if (journal) {
             vector<FlatField> fields;
             uint32_t width = 0;
-            flatten_type_signature(top_query.ret_type,*journal,"value",width,fields);
+            flatten_type_signature(query.ret_type,*journal,"value",width,fields);
             member_field.push_back(CodeTab + "auto value = " + child_instptr_name + "->" + query_name + "();\n");
             vuljournal::query(member_field,query_name,fields);
             member_field.push_back(CodeTab + "return value;\n");
@@ -161,7 +146,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
             member_field.push_back("template <uint32_t IDX = 0>\n");
         }
         member_field.push_back("void __impl_" + serv_name + "(" + arglists + ") {\n");
-        vulDebugAppendLines(member_field, member_field_debug, lowerPortIndexDims(serv.codelines, resolved.port_dims, top_module.connection_config), serv.codelines_debug);
+        vulDebugAppendLines(member_field, member_field_debug, lowerPortIndexDims(serv.codelines, resolved.port_dims, top_module.connection_config));
         member_field.push_back("}\n");
         if (serv.has_handshake) {
             if (is_arrayed) {

@@ -2,20 +2,19 @@
 #include "session.hpp"
 #include "rtl_ports.hpp"
 #include "types/specialize.hpp"
-#include "vulcpp/common.hpp"
-#include "vulcpp/declaration_args.hpp"
-#include "vulcpp/versioning.hpp"
+#include "vulir/arguments.hpp"
+#include "ports.hpp"
 
 #include <set>
 
 namespace vulcomponent {
 namespace {
-using namespace cppparse;
+using vulir::Declaration;
 using namespace rtlgen::detail;
 
 // Use the frontend's attribute rules and RTL pin names here. A concrete
 // preview cannot recover a discarded branch, a type alias or a dimension.
-Json declarations(const vector<MacroEntry> &entries, const VCPPModuleContext &context) {
+Json declarations(const vector<Declaration> &entries, const VCPPModuleContext &context) {
     Json result = Json::array();
     // Required type parameters may have no concrete preview yet. Diagnose
     // duplicate names in the same branch even in purely symbolic mode.
@@ -29,18 +28,21 @@ Json declarations(const vector<MacroEntry> &entries, const VCPPModuleContext &co
         Json item = {{"kind",kind},{"args",entry.args}};
         if (kind == "WHEN") {
             if (!entry.has_body) throw VulException("E_INTERFACE: WHEN requires a body");
-            item["body"] = declarations(parseNestedMacroEntriesPreservingPositions(entry,context),context);
+            item["body"] = declarations(entry.nested,context);
         } else if (entry.has_body) {
             throw VulException("E_INTERFACE: expected a public declaration without a body");
         } else if (kind == "REQUEST" || kind == "SERVICE") {
             const bool service = kind == "SERVICE";
-            VulTempReqServBase port{};
+            VulBoundPort port;
             ReqServParseOptions attrs;
             attrs.allow_handshake = true;
             attrs.allow_priority = service;
-            parseReqArgsAndRets(entry.args,1,port,&attrs,kind);
+            bindSignature(entry, port, attrs);
+            // Only the external authoring protocol needs textual field arguments.
+            for (const auto &field : entry.fields)
+                item["args"].push_back((field.role == "arg" ? "ARG(" : "RESP(") + field.type + ") " + field.name);
             item["handshake"] = attrs.handshake.value_or(false);
-            item["responses"] = port.rets;
+            item["responses"] = Json::array();
             item["dimensions"] = port.port_dims;
             const auto &name = entry.args.at(0);
             auto add = [&](const string &pin, bool input, const string &type) {
@@ -48,10 +50,10 @@ Json declarations(const vector<MacroEntry> &entries, const VCPPModuleContext &co
             };
             add(reqservVldPort(name),service,"bool");
             if (attrs.handshake.value_or(false)) add(reqservRdyPort(name),!service,"bool");
-            for (const auto &param : port.param_order) {
-                bool arg = param.kind == VulReqServParamKind::Arg;
-                const auto &[type,field] = (arg ? port.args : port.rets).at(param.index);
-                add(reqservArgPort(name,field),service == arg,type);
+            for (const auto &field : port.fields) {
+                const bool arg = field.role == "arg";
+                if (!arg) item["responses"].push_back({field.type, field.name});
+                add(reqservArgPort(name, field.name), service == arg, field.type);
             }
         } else if (kind == "QUERY") {
             item["pins"].push_back({{"name",queryPort(entry.args.at(0))},{"input",false},
@@ -71,20 +73,15 @@ Json declarations(const vector<MacroEntry> &entries, const VCPPModuleContext &co
 }
 } // namespace
 
-Json stubDeclarations(const Package &package, const fs::path &interface_file) {
+Json stubDeclarations(const Package &package, UnitView input) {
     VCPPModuleContext context;
-    context.temp.filepath = interface_file.string();
-    auto code = stripComments(readFileLines(context.temp.filepath));
-    context.line_mapping = std::move(code.mapping);
-    auto entries = findPublicMacroEntries(code.lines);
-    std::erase_if(entries, [](const auto &e) { return e.name == "PROJECT"; });
+    context.temp.filepath = input.source().file;
+    auto entries = vulir::lowerDeclarations(input);
     if (!entries.empty() && entries.front().name == "INTERFACE") {
-        entries = parseNestedMacroEntriesPreservingPositions(entries.front(),context);
-    } else {
-        if (package.single_file)
-            throw VulException("E_INTERFACE: single-file stub requires an INTERFACE() block");
-        for (auto &e : entries) e = normalizeDeclaration(e,context.getOriginalPosition(e.pos));
-    }
+        auto interface = std::move(entries.front().nested);
+        entries = std::move(interface);
+    } else if (package.single_file)
+        throw VulException("E_INTERFACE: single-file stub requires an INTERFACE() block");
     Json manifest = package.metadata->value;
     manifest["format_version"] = 1;
     manifest["version"] = package.version;
@@ -103,7 +100,7 @@ Json BuildSession::stub(const string &name) {
     const bool dynamic = package.dynamic_interface;
     Json result;
     if (!dynamic) {
-        result = stubDeclarations(package,src.file);
+        result = stubDeclarations(package, publicUnit(package));
         // Symbolic templates with a required type have no default preview.
         if (imports.bindings.empty()) {
             for (const auto &entry : result.at("declarations")) {
@@ -120,12 +117,12 @@ Json BuildSession::stub(const string &name) {
     Instance module{};
     module.module_name = name;
     module.instance_path = {name};
-    instantiate(module,draft.module,args);
+    instantiate(module,draft.module);
     auto preview = freeze(src,module);
     if (dynamic) {
         // Only this invocation's describe result is known. Preserve the
         // original describe entry and constrain both providers to its inputs.
-        result = stubDeclarations(package,draft.public_file);
+        result = stubDeclarations(package, publicUnit(package, draft.public_file));
         for (const auto *field : {"parameters","types","options"})
             result["specialization"][field] = std::move(preview[field]);
     }

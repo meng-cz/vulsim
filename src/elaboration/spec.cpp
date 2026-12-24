@@ -1,6 +1,6 @@
 #include "session.hpp"
 #include "types/layout.hpp"
-#include "vulcpp/module_parser.hpp"
+#include "vulir/bind.hpp"
 #include <algorithm>
 
 namespace vulcomponent {
@@ -75,9 +75,9 @@ Json ordered(const Ports &ports, F make) {
 }
 }
 
-Json parameterSchema(const fs::path &file) {
+Json describeParameters(UnitView input) {
     auto result = Json::array();
-    for (auto &p : scanParameterSchema(file.string()))
+    for (auto &p : vulir::parameterSchema(input))
         result.push_back({{"name",p.name},{"kind",p.kind},{"default",p.default_value},
                           {"required",p.default_value.empty()},{"options",p.options}});
     return result;
@@ -86,7 +86,7 @@ Json parameterSchema(const fs::path &file) {
 Json describeInterface(const Instance &m, const VulStaticBundleLib &globals, const Package *pkg) {
     auto bundles = mergeStaticBundleLibs(globals, m.local_bundles);
     vulgeneric::PackedLayout layout(bundles);
-    Json request = {{"parameters",m.local_parameters},{"types",Json::object()},
+    Json request = {{"parameters",m.bindings.parameters},{"types",Json::object()},
                     {"options",m.bindings.options},{"derived",m.bindings.derived}};
     auto &params = request["parameters"];
     for (auto &[name,_] : m.bindings.options) params.erase(name);
@@ -94,7 +94,7 @@ Json describeInterface(const Instance &m, const VulStaticBundleLib &globals, con
         request["types"][name] = typeJson(layout.type(parseTypeSignature(type, m.connection_config)));
     Json exports = {{"types",Json::object()},{"values",m.bindings.exported_values}};
     for (const auto &name : m.bindings.booleans) {
-        if (m.local_parameters.contains(name)) params[name] = bool(m.local_parameters.at(name));
+        if (m.bindings.parameters.contains(name)) params[name] = bool(m.bindings.parameters.at(name));
         if (m.bindings.derived.contains(name)) request["derived"][name] = bool(m.bindings.derived.at(name));
         if (m.bindings.exported_values.contains(name)) exports["values"][name] = bool(m.bindings.exported_values.at(name));
     }

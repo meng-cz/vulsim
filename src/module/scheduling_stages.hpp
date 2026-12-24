@@ -89,7 +89,8 @@ using LocalOrders = std::unordered_map<VulInstanceID, OrderGraph>;
 
 Domain indexDomain(const Instance &root);
 CallGraph buildCallGraph(const Domain &domain, ActionCalls *actions = nullptr);
-void scheduleActions(const Domain &domain, std::vector<ServiceCallback> &callbacks, std::ostream *explain = nullptr);
+void scheduleActions(const Domain &domain, std::vector<ServiceCallback> &callbacks,
+                     std::ostream *explain, bool hardware_only);
 TickCallers analyzeCalls(const Domain &domain, const CallGraph &calls, std::vector<ServiceCallback> &callbacks);
 OrderGraph priorityEdges(const Domain &domain, const TickCallers &callers);
 LocalOrders projectEdges(const Domain &domain, const OrderGraph &edges);

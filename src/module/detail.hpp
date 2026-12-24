@@ -22,12 +22,12 @@ namespace vulmodule::detail {
 
 struct InstantiationContext {
     VulStaticModuleInstance &instance;
-    const VulTempModule &temp;
+    const VulBoundModule &temp;
     VulStaticConfigLib local_config_lib;
-    VulStaticBundleLib local_config_library;
+    VulStaticBundleLib bundle_scope;
     VulLogicBlockID next_logic_block_id = 1;
 
-    InstantiationContext(VulStaticModuleInstance &instance, const VulTempModule &temp,
+    InstantiationContext(VulStaticModuleInstance &instance, const VulBoundModule &temp,
                          const VulStaticConfigLib &global_config)
         : instance(instance), temp(temp), local_config_lib(global_config) {}
 };
@@ -37,7 +37,6 @@ void staticalizeResources(InstantiationContext &ctx);
 void staticalizeChildren(InstantiationContext &ctx);
 void staticalizeAsync(InstantiationContext &ctx);
 string concreteChildExpr(const string &expr, const VulStaticConfigLib &config);
-void staticalizeTicks(InstantiationContext &ctx);
 void staticalizeConnections(InstantiationContext &ctx);
 void analyzePipelines(VulStaticModuleInstance &mod);
 

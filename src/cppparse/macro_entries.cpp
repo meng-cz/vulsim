@@ -15,6 +15,7 @@
 #include "cppparse.hpp"
 #include "stringop.hpp"
 #include "errormsg.hpp"
+#include <algorithm>
 #include <cctype>
 #include <string_view>
 
@@ -480,7 +481,13 @@ SplitBodyLinesWithPosResult splitBodyLinesWithPos(
     return out;
 }
 
-std::vector<MacroEntry> findAllMacroEntriesFromFlatCode(const FlatCode &flat, bool fragment = false, bool preview = false) {
+struct DeclarationPrefix {
+    const std::string &name;
+    size_t length = 0;
+};
+
+std::vector<MacroEntry> findAllMacroEntriesFromFlatCode(const FlatCode &flat, bool fragment = false,
+                                                      bool preview = false, DeclarationPrefix *prefix = nullptr) {
 
     const std::string& s = flat.text;
     const std::vector<LinePosition>& pos = flat.pos;
@@ -490,7 +497,16 @@ std::vector<MacroEntry> findAllMacroEntriesFromFlatCode(const FlatCode &flat, bo
     size_t p = 0;
 
     while (true) {
-        p = skipInterEntryTokens(s, p);
+        // A leading declaration list ends at the first C++ statement,
+        // including an empty statement. Never parse the remainder as macros.
+        if (prefix) {
+            p = skipSpacesOnly(s, p);
+            if (s.compare(p, prefix->name.size(), prefix->name) != 0) break;
+            const auto open = skipSpacesOnly(s, p + prefix->name.size());
+            if (open == s.size() || s[open] != '(') break;
+        } else {
+            p = skipInterEntryTokens(s, p);
+        }
 
         if (p >= s.size()) {
             break;
@@ -569,6 +585,7 @@ std::vector<MacroEntry> findAllMacroEntriesFromFlatCode(const FlatCode &flat, bo
         }
 
         entries.push_back(std::move(entry));
+        if (prefix) prefix->length = p;
         if (preview && entries.back().name == "INTERFACE") break;
     }
 
@@ -576,6 +593,21 @@ std::vector<MacroEntry> findAllMacroEntriesFromFlatCode(const FlatCode &flat, bo
 }
 
 } // namespace
+
+std::vector<MacroEntry> takeDeclarationPrefix(MacroEntry &entry, const std::string &name) {
+    auto flat = flattenCodeWithoutPreprocessorLines(entry.body, entry.body_pos);
+    DeclarationPrefix prefix{name};
+    auto declarations = findAllMacroEntriesFromFlatCode(flat, false, false, &prefix);
+    // Keep both same-line and multiline source coordinates of the behavior.
+    size_t remaining = prefix.length;
+    for (auto &line : entry.body) {
+        if (!remaining) break;
+        if (ltrim(line).starts_with('#')) continue;
+        std::fill_n(line.begin(), std::min(remaining, line.size()), ' ');
+        remaining -= std::min(remaining, line.size() + 1);
+    }
+    return declarations;
+}
 
 MacroEntry parseMacroFragment(const std::string &text, LinePosition origin) {
     FlatCode flat;

@@ -99,7 +99,7 @@ void checkModuleSymbols(
     };
 
     for (const auto &[name, _] : module.local_consts) declare_local(name, "CONFIG");
-    for (const auto &[name, _] : module.local_parameters) declare_local(name, "PARAMETER");
+    for (const auto &[name, _] : module.bindings.parameters) declare_local(name, "PARAMETER");
     for (const auto &bundle : module.local_bundles) declare_local(bundle.name, "BUNDLE");
     for (const auto &[name, _] : module.requests) declare_local(name, "REQUEST");
     for (const auto &[name, _] : module.services) declare_local(name, "SERVICE");

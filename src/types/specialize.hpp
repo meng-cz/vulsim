@@ -1,6 +1,6 @@
 #pragma once
 
-#include "vulcpp/context.hpp"
+#include "elaboration/context.hpp"
 
 struct VulStaticProject;
 
@@ -14,12 +14,12 @@ pair<ConfigRealValue, bool> evaluateHeaderConstant(const string &expression,
 
 // Specialize one declaration scope. Branches are syntax checked first, then
 // only active declarations are registered in the enclosing symbol table.
-void specialize(vector<cppparse::MacroEntry> &entries, VCPPModuleContext &context, Scope scope);
+void specialize(vector<vulir::Declaration> &entries, VCPPModuleContext &context, Scope scope);
 
 VulArguments evaluateArguments(VulStaticProject &project, const VulArgumentExpressions &bindings);
 
-void canonicalizePorts(VulTempModule &module, const VulStaticBundleLib &globals);
+void canonicalizePorts(VulBoundModule &module, const VulStaticBundleLib &globals);
 
-vector<VulParameterSchema> parameterSchema(const vector<cppparse::MacroEntry> &entries);
+vector<VulParameterSchema> parameterSchema(const vector<vulir::Declaration> &entries);
 
 } // namespace vulgeneric

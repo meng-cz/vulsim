@@ -18,13 +18,12 @@
 #include <optional>
 #include <unordered_set>
 
-VulStaticReqServ staticalizeReqServ(const VulTempReqServBase &item, const VulStaticConfigLib &config_lib) {
+VulStaticReqServ staticalizeReqServ(const VulBoundPort &item, const VulStaticConfigLib &config_lib) {
     VulStaticReqServ static_req;
     static_req.name = item.name;
     static_req.is_arrayed = false;
     static_req.array_size = 1;
     static_req.has_handshake = item.has_handshake;
-    static_req.param_order = item.param_order;
     const auto &dims = item.port_dims;
     for (const auto &expr : dims) {
         auto dim = calculateConstexprValue(expr, config_lib);
@@ -34,17 +33,11 @@ VulStaticReqServ staticalizeReqServ(const VulTempReqServBase &item, const VulSta
         static_req.array_size *= dim;
     }
     static_req.is_arrayed = !dims.empty();
-    for (const auto &arg : item.args) {
-        VulStaticArg static_arg;
-        static_arg.name = arg.second;
-        static_arg.type = parseTypeSignature(arg.first, config_lib);
-        static_req.args.push_back(static_arg);
-    }
-    for (const auto &ret : item.rets) {
-        VulStaticArg static_arg;
-        static_arg.name = ret.second;
-        static_arg.type = parseTypeSignature(ret.first, config_lib);
-        static_req.rets.push_back(static_arg);
+    for (const auto &field : item.fields) {
+        const bool input = field.role == "arg";
+        auto &params = input ? static_req.args : static_req.rets;
+        static_req.param_order.push_back({input ? VulReqServParamKind::Arg : VulReqServParamKind::Resp, params.size()});
+        params.push_back({field.name, parseTypeSignature(field.type, config_lib)});
     }
     return static_req;
 }
@@ -241,27 +234,6 @@ void staticalizeTransactions(InstantiationContext &ctx) {
             throw VulException("QUERY forward declaration for '" + name + "' has no matching implementation at " +
                                declaration.source.source_loc.file + ":" + std::to_string(declaration.source.source_loc.line));
     }
-
-}
-
-void staticalizeTicks(InstantiationContext &ctx) {
-    auto &instance = ctx.instance;
-    const auto &temp = ctx.temp;
-    const auto &local_config_lib = ctx.local_config_lib;
-    // tick blocks
-    for (size_t tb_idx = 0; tb_idx < temp.tick_blocks.size(); ++tb_idx) {
-        const auto &tb = temp.tick_blocks[tb_idx];
-        VulErrorContextGuard _err{"Processing tick block"};
-        VulTickBlock tick_block;
-        if (tb_idx < temp.tick_locations.size()) tick_block.declaration_loc = temp.tick_locations[tb_idx];
-        tick_block.codelines = tb;
-        if (tb_idx < temp.tick_blocks_debug.size()) {
-            tick_block.codelines_debug = temp.tick_blocks_debug[tb_idx];
-        }
-        instance.tick_blocks.push_back(std::move(tick_block));
-    }
-
-    instance.connection_config = local_config_lib;
 
 }
 

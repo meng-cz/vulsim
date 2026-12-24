@@ -13,28 +13,9 @@
 // limitations under the License.
 
 #include "configlib.h"
-#include "type.h"
-#include "toposort.hpp"
 #include "configexpr.hpp"
-#include "bundlelib.h"
 
-#include <algorithm>
-#include <functional>
-#include <queue>
-
-using std::unique_ptr;
-using std::make_unique;
-
-
-void insertStaticConfig(VulStaticConfigLib &config_lib, const ConfigName &name, const ConfigValue &value) {
-    if (config_lib.find(name) != config_lib.end()) {
-        config_lib.erase(name);
-    }
-    ConfigRealValue real_value = calculateConstexprValue(value, config_lib);
-    config_lib[name] = real_value;
-}
-
-ConfigRealValue calculateConstexprValue(const ConfigValue &value, const VulStaticConfigLib &config_lib) {
+ConfigRealValue calculateConstexprValue(const string &value, const VulStaticConfigLib &config_lib) {
     uint32_t errpos = 0;
     string err;
     auto tokens = config_parser::tokenizeConfigValueExpression(value, errpos, err);
@@ -64,12 +45,3 @@ ConfigRealValue calculateConstexprValue(const ConfigValue &value, const VulStati
     }
     return real_value;
 }
-
-VulStaticConfigLib mergeStaticConfigLibs(const VulStaticConfigLib &global_lib, const VulStaticConfigLib &local_lib) {
-    VulStaticConfigLib merged_lib = global_lib;
-    for (const auto &[name, value] : local_lib) {
-        merged_lib[name] = value;
-    }
-    return merged_lib;
-}
-

@@ -29,7 +29,7 @@ struct Port {
     const VulStaticReqServ &port;
     bool callback;
     string index;
-    const VulTempReqServBase *names = nullptr;
+    const VulStaticReqServ *names = nullptr;
 
     string key() const {
         return "std::string(\"" + string(callback ? "service." : "request.") + port.name +
@@ -39,7 +39,7 @@ struct Port {
         const auto &params = response ? port.rets : port.args;
         for (size_t i = 0; i < params.size(); ++i) {
             const auto &param = params[i];
-            const auto &expr = names ? (response ? names->rets : names->args)[i].second : param.name;
+            const auto &expr = names ? (response ? names->rets : names->args)[i].name : param.name;
             vector<FlatField> leaves;
             uint32_t offset = 0;
             flatten_type_signature(param.type, types, param.name, offset, leaves);

@@ -17,14 +17,7 @@
 namespace {
 enum class Format { Names, Types, Parameters };
 
-const string &argumentType(const std::pair<string, string> &arg) { return arg.first; }
-const string &argumentName(const std::pair<string, string> &arg) { return arg.second; }
-string argumentType(const VulStaticArg &arg) { return arg.type.toString(); }
-const string &argumentName(const VulStaticArg &arg) { return arg.name; }
-
-// Parsed and bound ports must agree on ARG/RESP ordering and reference qualifiers.
-template<class Port>
-string signature(const Port &port, Format format) {
+string signature(const VulStaticReqServ &port, Format format) {
     string out;
     for (const auto &param : port.param_order) {
         if (!out.empty()) out += ", ";
@@ -32,9 +25,9 @@ string signature(const Port &port, Format format) {
         const auto &arg = (input ? port.args : port.rets).at(param.index);
         if (format != Format::Names) {
             if (input) out += "const ";
-            out += argumentType(arg) + " & ";
+            out += arg.type.toString() + " & ";
         }
-        if (format != Format::Types) out += argumentName(arg);
+        if (format != Format::Types) out += arg.name;
     }
     return out;
 }
@@ -55,30 +48,6 @@ bool VulStaticReqServ::match(const VulStaticReqServ &a) const {
     }
     if (a.param_order != param_order) return false;
     return true;
-}
-
-string VulTempReqServBase::signatureArgNameList() const {
-    return signature(*this, Format::Names);
-}
-
-string VulTempReqServBase::signatureArgTypeOnly() const {
-    return signature(*this, Format::Types);
-}
-
-string VulTempReqServBase::signatureArgOnly() const {
-    return signature(*this, Format::Parameters);
-}
-
-string VulTempReqServBase::returnType() const {
-    return has_handshake ? "bool" : "void";
-}
-
-string VulTempReqServBase::signatureNoRetType(const string name_prefix) const {
-    return name_prefix + name + "(" + signatureArgOnly() + ")";
-}
-
-string VulTempReqServBase::signatureFull(const string name_prefix) const {
-    return returnType() + " " + signatureNoRetType(name_prefix);
 }
 
 string VulStaticReqServ::signatureArgNameList() const {

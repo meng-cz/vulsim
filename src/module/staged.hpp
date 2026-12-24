@@ -36,7 +36,7 @@ namespace vulmodule::detail {
 struct StagedContext {
     VulStaticModuleInstance &instance;
     const VulStaticConfigLib &local_config_lib;
-    VulStaticBundleLib local_config_library;
+    VulStaticBundleLib bundle_scope;
     const vector<string> &global_helpers;
     unordered_map<string, VulStaticReqServ> ports;
     string library;

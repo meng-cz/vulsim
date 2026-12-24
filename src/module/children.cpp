@@ -13,7 +13,6 @@
 // limitations under the License.
 
 #include "detail.hpp"
-#include "configexpr.hpp"
 
 namespace vulmodule::detail {
 
@@ -52,25 +51,16 @@ void staticalizeChildren(InstantiationContext &ctx) {
             static_inst.array_dims.push_back(dim_value);
         }
         std::unordered_set<string> bound_names;
-        for (const auto &[dim_expr, name] : inst.coordinate_bindings) {
-            const auto dim = calculateConstexprValue(dim_expr, local_config_lib);
+        for (const auto &[dim, name] : inst.coordinate_bindings) {
             if (dim < 0 || dim >= static_cast<ConfigRealValue>(static_inst.array_dims.size()))
                 throw VulException("COORD dimension out of range for '" + inst.name + "'");
             if (!static_inst.coordinate_bindings.emplace(static_cast<uint32_t>(dim), name).second || !bound_names.insert(name).second)
                 throw VulException("Duplicate COORD binding for '" + inst.name + "'");
-        }
-        for (const auto &param_override : inst.parameter_overrides) {
-            const string &param_name = param_override.first;
-            const string &param_value_str = param_override.second;
-            if (bound_names.contains(param_name))
-                throw VulException("COORD-bound parameter cannot be overridden: " + param_name);
-            static_inst.parameter_expressions[param_name] = param_value_str;
-            ConfigRealValue param_value = calculateConstexprValue(param_value_str, local_config_lib);
-            static_inst.parameter_overrides[param_name] = param_value;
+            if (inst.arguments.values.contains(name))
+                throw VulException("COORD-bound parameter cannot be overridden: " + name);
         }
         static_inst.arguments = inst.arguments;
         static_inst.element_binding = inst.element_binding;
-        static_inst.arguments.values = static_inst.parameter_overrides;
         instance.instances[inst.name] = std::move(static_inst);
     }
 

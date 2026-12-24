@@ -14,27 +14,6 @@
 
 #pragma once
 
-#include "module/declaration.hpp"
+#include <string>
 
-namespace vulcomponent { struct Selection; }
-
-#include <unordered_map>
-
-VulTempModule parseTempModule(
-    const string &module_name,
-    const string &module_filepath,
-    unordered_map<string, string> *global_names = nullptr,
-    bool is_global_header = false,
-    bool is_component_interface = false,
-    const string &external_interface_path = {},
-    const vulcomponent::Selection *simulation_model = nullptr,
-    const VulBindingContext *binding = nullptr
-);
-
-// Read file-level PROJECT before parsing global headers.
-string scanModuleProjectPath(const string &filepath);
-
-// Determine component dependencies before importing their global headers.
-vector<string> scanChildModuleNames(const string &filepath);
-
-vector<VulParameterSchema> scanParameterSchema(const string &filepath, bool *has_interface = nullptr);
+std::string scanModuleProjectPath(const std::string &filepath);

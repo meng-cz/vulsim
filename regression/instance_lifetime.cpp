@@ -1,7 +1,6 @@
 // Exercise successful parsing and an interrupted expansion in one process.
 #include "elaboration/session.hpp"
 #include "vcpp.hpp"
-#include "vulcpp/project_parser.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -47,9 +46,10 @@ static void interruptedExpansion(const fs::path &dir) {
         vulcomponent::Imports imports;
         parseProjectHeaders(project, {dir / "header.uh"}, {});
         // Hide the PE file so the lookup fails after child creation.
+        auto design = vulcpp::readPackage("Top", dir / "Top.vul", vulir::FileRole::Module);
         vulcomponent::BuildSession session(project, imports, VulComponentBackend::Simulation,
-            [&](const string &name) -> std::optional<fs::path> {
-                if (name == "Top") return dir / "Top.vul";
+            [&](const string &name) -> std::optional<vulir::UnitView> {
+                if (name == "Top") return vulir::UnitView{design.document.units.front(), design.environment};
                 return {};
             });
         auto dut = std::make_shared<Instance>();

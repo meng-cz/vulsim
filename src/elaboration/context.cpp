@@ -18,46 +18,40 @@
 
 using namespace stringop;
 
-string VCPPModuleContext::getOriginalPosition(const cppparse::LinePosition &pos) const {
-    if (pos.line < 0 || pos.line >= static_cast<int32_t>(line_mapping.size())) {
-        return "Line " + std::to_string(pos.line + 1) + ":" + std::to_string(pos.column + 1);
-    }
-    return "Line " + std::to_string(line_mapping[pos.line] + 1) + ":" + std::to_string(pos.column + 1);
+string VCPPModuleContext::getOriginalPosition(const vulir::Position &pos) const {
+    if (pos.line < 0) return "unknown position";
+    return "Line " + std::to_string(pos.line + 1) + ":" + std::to_string(pos.column + 1);
 }
 
-VulDebugLoc VCPPModuleContext::toDebugLoc(const cppparse::LinePosition &pos) const {
-    VulDebugLoc loc;
-    loc.file = temp.filepath;
-    if (pos.line < 0 || pos.line >= static_cast<int32_t>(line_mapping.size())) {
-        loc.line = static_cast<uint32_t>(pos.line + 1);
-    } else {
-        loc.line = line_mapping[pos.line] + 1;
-    }
-    loc.column = static_cast<uint32_t>(pos.column + 1);
-    return loc;
+VulDebugLoc vulir::debugLocation(const string &file, Position pos) {
+    if (pos.line < 0) return {};
+    return {file, static_cast<uint32_t>(pos.line + 1), static_cast<uint32_t>(pos.column + 1)};
 }
 
-VulDebugLocs VCPPModuleContext::bodyDebugLocs(const cppparse::MacroEntry &entry) const {
+VulDebugLocs vulir::bodyDebugLocs(const string &file, const Declaration &entry) {
     VulDebugLocs locs;
     locs.reserve(entry.body.size());
-    for (size_t i = 0; i < entry.body.size(); ++i) {
-        if (i < entry.body_pos.size()) {
-            locs.push_back(toDebugLoc(entry.body_pos[i]));
-        } else {
-            locs.push_back(toDebugLoc(entry.pos));
-        }
-    }
+    for (size_t i = 0; i < entry.body.size(); ++i)
+        locs.push_back(debugLocation(file, i < entry.body_pos.size() ? entry.body_pos[i] : entry.pos));
     return locs;
 }
 
-string VCPPModuleContext::macroPosition(const cppparse::MacroEntry &entry) const {
+VulDebugLoc VCPPModuleContext::toDebugLoc(const vulir::Position &pos) const {
+    return vulir::debugLocation(temp.filepath, pos);
+}
+
+VulDebugLocs VCPPModuleContext::bodyDebugLocs(const vulir::Declaration &entry) const {
+    return vulir::bodyDebugLocs(temp.filepath, entry);
+}
+
+string VCPPModuleContext::macroPosition(const vulir::Declaration &entry) const {
     return getOriginalPosition(entry.pos);
 }
 
 void VCPPModuleContext::declareName(
     const string &raw_name,
     const string &kind,
-    const cppparse::MacroEntry &entry
+    const vulir::Declaration &entry
 ) {
     const string declared_name = trim(raw_name);
     const string position = macroPosition(entry);
@@ -70,21 +64,6 @@ void VCPPModuleContext::declareName(
         throw VulException("Reserved generator name: " + declared_name);
     if (declared_name.empty()) {
         throw VulException(kind + " name cannot be empty at " + position);
-    }
-    if (is_global_header) {
-        if (global_names == nullptr) {
-            throw VulException("Internal error: global header scope is not available");
-        }
-        auto iter = global_names->find(declared_name);
-        if (iter != global_names->end()) {
-            throw VulException(
-                "Global header name redefinition: '" + declared_name +
-                "' was already defined as " + iter->second +
-                ", cannot redefine as " + kind + " at " + position
-            );
-        }
-        (*global_names)[declared_name] = kind;
-        return;
     }
     auto local_iter = local_names.find(declared_name);
     if (local_iter != local_names.end()) {
@@ -109,15 +88,14 @@ void VCPPModuleContext::declareName(
 }
 
 void VCPPModuleContext::declareServiceName(const string &raw_name, bool is_declaration,
-                                          const cppparse::MacroEntry &entry) {
+                                          const vulir::Declaration &entry) {
     declareLogicName(raw_name, "SERVICE", is_declaration, entry);
 }
 
 void VCPPModuleContext::declareLogicName(const string &raw_name, const string &kind,
-                                        bool is_declaration, const cppparse::MacroEntry &entry) {
+                                        bool is_declaration, const vulir::Declaration &entry) {
     const string name = trim(raw_name);
     const string position = macroPosition(entry);
-    if (is_global_header) throw VulException(kind + " is not allowed in global header scope at " + position);
     auto prior = local_names.find(name);
     if (prior == local_names.end()) {
         declareName(name, kind, entry);
@@ -138,36 +116,4 @@ void VCPPModuleContext::declareLogicName(const string &raw_name, const string &k
             throw VulException("Duplicate " + kind + " implementation for '" + name + "' at " + position);
         state.has_implementation = true;
     }
-}
-
-string VCPPTestContext::getOriginalPosition(const cppparse::LinePosition &pos) const {
-    if (pos.line < 0 || pos.line >= static_cast<int32_t>(line_mapping.size())) {
-        return "Line " + std::to_string(pos.line + 1) + ":" + std::to_string(pos.column + 1);
-    }
-    return "Line " + std::to_string(line_mapping[pos.line] + 1) + ":" + std::to_string(pos.column + 1);
-}
-
-VulDebugLoc VCPPTestContext::toDebugLoc(const cppparse::LinePosition &pos) const {
-    VulDebugLoc loc;
-    loc.file = filepath;
-    if (pos.line < 0 || pos.line >= static_cast<int32_t>(line_mapping.size())) {
-        loc.line = static_cast<uint32_t>(pos.line + 1);
-    } else {
-        loc.line = line_mapping[pos.line] + 1;
-    }
-    loc.column = static_cast<uint32_t>(pos.column + 1);
-    return loc;
-}
-
-VulDebugLocs VCPPTestContext::bodyDebugLocs(const cppparse::MacroEntry &entry) const {
-    VulDebugLocs locs;
-    locs.reserve(entry.body.size());
-    for (size_t i = 0; i < entry.body.size(); ++i) {
-        if (i < entry.body_pos.size()) {
-            locs.push_back(toDebugLoc(entry.body_pos[i]));
-        } else {
-            locs.push_back(toDebugLoc(entry.pos));
-        }
-    }
-    return locs;
 }

@@ -14,19 +14,7 @@
 
 #pragma once
 
-#include "module/harness.hpp"
-
-struct VulStaticModuleInstance;
-
+#include <string>
 #include <utility>
 
-VulStaticTestHarnessModule parseTestModule(
-    const string &test_filepath,
-    const VulStaticConfigLib &config_lib,
-    const VulStaticBundleLib &bundle_lib,
-    const std::set<string> &global_booleans = {},
-    bool trace_bindings = false
-);
-void bindTestPortTypes(VulStaticTestHarnessModule &test, const VulStaticModuleInstance &top,
-                       const VulStaticBundleLib &bundles, const VulStaticConfigLib &config);
-std::pair<string, string> scanTestModuleBindingPaths(const string &test_filepath);
+std::pair<std::string, std::string> scanTestModuleBindingPaths(const std::string &test_filepath);

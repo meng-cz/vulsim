@@ -19,11 +19,11 @@ string location(const VulDebugLoc &loc) {
 }
 
 void bindFields(const StagedContext &ctx, VulStagedPipeline &pipe) {
-    vulgeneric::PackedLayout layout(ctx.local_config_library);
+    vulgeneric::PackedLayout layout(ctx.bundle_scope);
     auto bind = [&](VulStageField &field) {
         VulErrorContextGuard guard(field.name + " at " + location(field.declaration_loc));
         field.signature = parseTypeSignature(field.type, ctx.local_config_lib);
-        auto base = vulgeneric::canonicalType(field.signature, ctx.local_config_library);
+        auto base = vulgeneric::canonicalType(field.signature, ctx.bundle_scope);
         if (layout.type(base).kind == "alias")
             throw VulException("E_SP_TYPE: array aliases are not pipeline fields");
     };

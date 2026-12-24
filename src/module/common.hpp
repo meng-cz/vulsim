@@ -23,7 +23,6 @@ using std::vector;
 
 using ModuleName = string;
 using ReqServName = string;
-using PipePortName = string;
 using ArgName = string;
 using InstanceName = string;
 using CCodeLine = string;

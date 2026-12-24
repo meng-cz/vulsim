@@ -5,7 +5,7 @@
 #include "type.h"
 #include "component/generator_detail.hpp"
 #include "instance_graph.h"
-#include "cppparse.hpp"
+#include "cppparse/source.hpp"
 #include <regex>
 
 namespace vulcomponent {
@@ -72,7 +72,7 @@ void bindExternal(Instance &m, Definition &def, const Json &request, const vecto
         def.rtl_module = impl.rtl_module;
         def.pins = impl.ports;
         bindSVShapes(def,impl,request);
-        if (pkg.legacy) def.rtl_parameters = m.local_parameters;
+        if (pkg.legacy) def.rtl_parameters = m.bindings.parameters;
         validateSV(m,def,request);
     } else {
         if (!m.async_ports.empty()) throw VulException("E_TIMING: use a VUL wrapper for model ASYNC ports");
@@ -105,7 +105,7 @@ void bindModel(Instance &m, const Definition &def, const Json &, const vector<Vu
     code.push_back("struct __vul_spec {\n");
     for (const auto *types : {&m.bindings.types,&m.bindings.exported_types})
         for (auto &[name,value] : *types) code.push_back("using " + name + " = " + value + ";\n");
-    for (const auto *numbers : {&m.local_parameters,&m.local_consts})
+    for (const auto *numbers : {&m.bindings.parameters,&m.local_consts})
         for (auto &[name,value] : *numbers)
             code.push_back("static constexpr " + string(m.bindings.booleans.contains(name) ? "bool " : "int64_t ") +
                            name + " = " + std::to_string(value) + ";\n");

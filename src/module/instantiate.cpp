@@ -13,33 +13,12 @@
 // limitations under the License.
 
 #include "detail.hpp"
-#include "configexpr.hpp"
-#include "cppparse.hpp"
+#include "cppparse/source.hpp"
 #include <regex>
-
-VulStaticConfigLib resolveModuleParameters(
-    const VulTempModule &temp, const VulStaticConfigLib &param_overrides, VulStaticConfigLib &local_config_lib
-) {
-    VulStaticConfigLib parameters;
-    for (const auto &param : temp.params) {
-        VulErrorContextGuard _err{"Processing parameter '" + param.name + "'"};
-        ConfigRealValue value;
-        auto override_iter = param_overrides.find(param.name);
-        if (override_iter != param_overrides.end()) {
-            value = override_iter->second;
-        } else {
-            value = calculateConstexprValue(param.value, local_config_lib);
-        }
-        local_config_lib[param.name] = value;
-        parameters[param.name] = value;
-    }
-    return parameters;
-}
 
 void instantiateModule(
     VulStaticModuleInstance &instance,
-    const VulTempModule &temp,
-    const VulStaticConfigLib &param_overrides,
+    const VulBoundModule &temp,
     const VulStaticConfigLib &global_config,
     const VulStaticBundleLib &global_bundles
 ) {
@@ -59,7 +38,7 @@ void instantiateModule(
     for (const auto &pipe : temp.pipelines) reject_internal(pipe.codelines);
     for (const auto &reg : temp.registers) reject_internal(reg.reset_codelines);
     for (const auto &wire : temp.wires) reject_internal(wire.reset_codelines);
-    for (const auto &block : temp.tick_blocks) reject_internal(block);
+    for (const auto &block : temp.tick_blocks) reject_internal(block.codelines);
     for (const auto &service : temp.services) {
         reject_internal({service.cond});
         reject_internal(service.codelines);
@@ -72,34 +51,23 @@ void instantiateModule(
     vulmodule::detail::InstantiationContext ctx(instance, temp, global_config);
     auto &local_config_lib = ctx.local_config_lib;
 
-    if (temp.is_bound) {
-        instance.bindings = temp.bindings;
-        instance.local_parameters = temp.bindings.parameters;
-        instance.local_consts = temp.bound_constants;
-        local_config_lib.insert(instance.local_parameters.begin(), instance.local_parameters.end());
-        local_config_lib.insert(instance.local_consts.begin(), instance.local_consts.end());
-    } else {
-        for (const auto &conf : temp.configs) {
-            VulErrorContextGuard _err{"Processing config '" + conf.name + "'"};
-            ConfigRealValue value = calculateConstexprValue(conf.value, local_config_lib);
-            local_config_lib[conf.name] = value;
-            instance.local_consts[conf.name] = value;
-        }
-        instance.local_parameters = resolveModuleParameters(temp, param_overrides, local_config_lib);
-    }
+    instance.bindings = temp.bindings;
+    instance.local_consts = temp.bound_constants;
+    local_config_lib.insert(instance.bindings.parameters.begin(), instance.bindings.parameters.end());
+    local_config_lib.insert(instance.local_consts.begin(), instance.local_consts.end());
 
     for (const auto &bundle : temp.bundles) {
-        VulErrorContextGuard _err{"Processing bundle '" + bundle.name + "'"};
-        VulStaticBundle sb = staticalizeBundle(bundle, local_config_lib);
-        instance.local_bundles.push_back(sb);
+        VulErrorContextGuard _err{"Processing bundle '" + bundle.attrs.at("name") + "'"};
+        instance.local_bundles.push_back(staticalizeBundle(bundle, local_config_lib));
     }
-    ctx.local_config_library = mergeStaticBundleLibs(global_bundles, instance.local_bundles);
+    ctx.bundle_scope = mergeStaticBundleLibs(global_bundles, instance.local_bundles);
 
     vulmodule::detail::staticalizeTransactions(ctx);
     vulmodule::detail::staticalizeResources(ctx);
     vulmodule::detail::staticalizeChildren(ctx);
     vulmodule::detail::staticalizeAsync(ctx);
-    vulmodule::detail::staticalizeTicks(ctx);
+    instance.tick_blocks.insert(instance.tick_blocks.end(), temp.tick_blocks.begin(), temp.tick_blocks.end());
+    instance.connection_config = local_config_lib;
     vulmodule::detail::staticalizeConnections(ctx);
     // helper codes
     instance.helper_codes = temp.helper_codes;

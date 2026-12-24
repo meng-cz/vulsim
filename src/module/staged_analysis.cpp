@@ -58,7 +58,7 @@ struct Scope {
                 if (role == Role::Output) {
                     vector<FlatField> flat;
                     uint32_t width = 0;
-                    flatten_type_signature(f.signature, ctx.local_config_library, f.name, width, flat);
+                    flatten_type_signature(f.signature, ctx.bundle_scope, f.name, width, flat);
                     for (const auto &leaf : flat) leaves.insert(leaf.name);
                 }
                 if (role != Role::Hidden || !symbols.contains(f.name))
@@ -141,7 +141,7 @@ std::unique_ptr<ASTUnit> parseStages(const StagedContext &ctx, vector<Scope> &sc
     };
     for (const auto &[name, value] : ctx.local_config_lib)
         source += "constexpr int64_t " + name + " = " + to_string(value) + ";\n";
-    for (const auto &bundle : ctx.local_config_library) append(simgen::genStaticBundle(bundle));
+    for (const auto &bundle : ctx.bundle_scope) append(simgen::genStaticBundle(bundle));
     append(ctx.global_helpers);
     append(ctx.instance.helper_codes);
 

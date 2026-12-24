@@ -6,7 +6,7 @@
 #include "component/generator_detail.hpp"
 #include "elaboration/session.hpp"
 #include "simgen/detail.hpp"
-#include "vulcpp/project_parser.hpp"
+#include "vcpp.hpp"
 
 #include <fstream>
 #include <iostream>
@@ -99,7 +99,8 @@ static Json run(int argc, char **argv) {
     imports.target.route = p.get<bool>("--circt") ? "circt" : "native";
     imports.target.release = p.get<bool>("--release");
     VulStaticProject project;
-    BuildSession session(project,imports,backend == "sim" ? VulComponentBackend::Simulation : VulComponentBackend::RTL);
+    BuildSession session(project,imports,backend == "sim" ? VulComponentBackend::Simulation : VulComponentBackend::RTL,
+                         {}, vulcpp::readPackage);
     VulErrorContextGuard guard("component " + name);
     auto pkg = session.load(name);
     if (action == "unpack") {
@@ -163,7 +164,7 @@ static Json run(int argc, char **argv) {
         if (!pkg->rtl.empty()) backends.push_back("rtl");
         return {{"backends",backends},{"module",name},{"version",pkg->version},{"source",pkg->origin.string()},
                 {"digest",pkg->digest},{"manifest",pkg->metadata->value},
-                {"schema",parameterSchema(pkg->root / pkg->interface_file)}};
+                {"schema",describeParameters(session.publicUnit(*pkg))}};
     }
     parseProjectHeaders(project,{},imports.headers);
     if (action == "stub-declarations") return session.stub(name);

@@ -72,5 +72,7 @@ struct ServiceCallback {
 };
 
 struct VulStaticModuleInstance;
+// A hardware-only synthetic root has open top-level pins. A real test
+// harness may have neither a source filename nor any callback declarations.
 void setupUpdateSequence(std::shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks,
-                         std::ostream *explain = nullptr);
+                         std::ostream *explain = nullptr, bool hardware_only = false);

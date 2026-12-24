@@ -60,9 +60,21 @@ int main() {
     });
     check(stripped.mapping == std::vector<uint32_t>{1, 2, 4},
           "comment removal and continuation must retain original line mapping");
-    check(stripped.lines[1] == " 1 +2);", "continuation must merge physical lines");
+    check(stripped.lines[1] == std::string(8, ' ') + " 1 +2);",
+          "continuation must merge lines and keep columns after multiline comments");
     check(stripped.lines[2].find("// keep /* keep */") != std::string::npos,
           "comment markers inside literals must survive");
+
+    const std::string annotated = "/* 注 */HELPER() { uint32_t/**/word = a +/**/+b; }/*tail*/TICK_IMPL() {}";
+    const auto masked = stripComments({"/* standalone */", annotated});
+    check(masked.mapping == std::vector<uint32_t>{1} && masked.lines.front().size() == annotated.size(),
+          "block comment masking must preserve line mappings and byte offsets");
+    const auto declarations = findAllMacroEntries(masked.lines);
+    check(declarations.size() == 2 && declarations[0].pos.column == annotated.find("HELPER") &&
+          declarations[1].pos.column == annotated.find("TICK_IMPL"),
+          "comments must not displace following declarations");
+    check(declarations[0].body.at(0).find("uint32_t    word = a +    +b;") != std::string::npos,
+          "removing comments must not merge identifiers or form new operators");
 
     check(codeblockContainsFunctionCall({"if (ready) { call(1); }"}, "call"),
           "call detection must find a nested call");

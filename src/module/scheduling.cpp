@@ -112,17 +112,17 @@ void Domain::resolve(const Endpoint &start, vector<BlockId> &targets) const {
 }
 
 static void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
-                               std::deque<Instance> &roots, std::ostream *explain) {
+                               std::deque<Instance> &roots, std::ostream *explain, bool hardware_only) {
     VulErrorContextGuard top_guard("Setting up update sequence for instance '" + top->simClassName() + "'");
     const auto domain = indexDomain(top);
     roots.insert(roots.end(), domain.boundaries.begin(), domain.boundaries.end());
     for (const auto &inst : domain.members)
         if (std::any_of(inst->tick_blocks.begin(), inst->tick_blocks.end(),
                         [](const auto &tick) { return !tick.staged_pipeline.empty(); })) {
-            scheduleActions(domain, callbacks, explain);
+            scheduleActions(domain, callbacks, explain, hardware_only);
             return;
         }
-    if (top->module_name == "SimTop" && top->filepath.empty()) return; // hardware-only, other domain
+    if (hardware_only) return; // Stages are in another clock domain.
     const auto callers = analyzeCalls(domain, buildCallGraph(domain), callbacks);
 
     VulErrorContextGuard order_guard("Determining instance update order");
@@ -133,10 +133,10 @@ static void setupLocalSequence(const Instance &top, vector<ServiceCallback> &cal
 } // namespace vulmodule::scheduling
 
 void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<ServiceCallback> &callbacks,
-                         std::ostream *explain) {
+                         std::ostream *explain, bool hardware_only) {
     using namespace vulmodule::scheduling;
     std::deque<Instance> roots;
-    setupLocalSequence(top, callbacks, roots, explain);
+    setupLocalSequence(top, callbacks, roots, explain, hardware_only);
     // Only the synthetic top has TestMain callbacks. A clocked subtree can
     // still have private transactions, priority constraints and pipelines.
     vector<ServiceCallback> no_callbacks;
@@ -148,6 +148,6 @@ void setupUpdateSequence(shared_ptr<VulStaticModuleInstance> &top, vector<Servic
             root->update_seq = {root->instance_id};
             continue;
         }
-        setupLocalSequence(root, no_callbacks, roots, explain);
+        setupLocalSequence(root, no_callbacks, roots, explain, false);
     }
 }

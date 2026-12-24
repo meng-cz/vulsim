@@ -16,7 +16,7 @@
 #include "component/package.hpp"
 #include "common.hpp"
 #include "apiinline/utils.hpp"
-#include "cppparse.hpp"
+#include "cppparse/source.hpp"
 #include "resource_utils.hpp"
 #include <charconv>
 #include <sstream>

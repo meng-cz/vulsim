@@ -15,9 +15,11 @@
 #pragma once
 
 #include "connections.hpp"
+#include "schedule.hpp"
 #include "transactions.hpp"
 #include "staged.hpp"
 #include "types/binding.hpp"
+#include "vulir/model.hpp"
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -48,9 +50,6 @@ struct VulTempWire {
     VulDebugLocs reset_codelines_debug;
 };
 
-using VulTempTickBlock = vector<string>;
-using VulTempTickBlockDebug = VulDebugLocs;
-
 struct VulTempInstance {
     VulArguments arguments;
     std::shared_ptr<const VulElementBinding> element_binding;
@@ -60,8 +59,7 @@ struct VulTempInstance {
     string name;
     string module_name;
     vector<string> array_dims;
-    vector<pair<string, string>> parameter_overrides; // pair of parameter name and value
-    vector<pair<string, string>> coordinate_bindings; // dimension expression -> parameter name
+    vector<pair<ConfigRealValue, string>> coordinate_bindings; // evaluated axis -> parameter name
 };
 
 struct VulTempChildServiceUse {
@@ -70,7 +68,7 @@ struct VulTempChildServiceUse {
     string alias_name;
     vector<string> dims;
     bool has_dims = false;
-    VulTempReqServBase signature{};
+    VulBoundPort signature;
 };
 
 struct VulTempChildQueryUse {
@@ -144,8 +142,9 @@ struct VulTempAsyncQueue : VulTempQueue {
     string enq_alias, deq_alias;
 };
 
-struct VulTempModule {
-    bool is_bound = false;
+// Per-specialization input to instance construction. The editable module
+// and all inactive declarations live exclusively in the VULIR document.
+struct VulBoundModule {
     VulBindings bindings;
     VulStaticConfigLib bound_constants;
     vector<VulTempAsyncPort> async_ports;
@@ -155,10 +154,8 @@ struct VulTempModule {
     bool interface_only = false;
     string name;
     string filepath;
-    vector<VulTempConfig> configs;
-    vector<VulTempConfig> params;
-    vector<VulTempBundle> bundles;
-    vector<VulTempReq> requests;
+    vector<vulir::Node> bundles;
+    vector<VulBoundPort> requests;
     vector<VulTempServ> services;
     vector<VulTempQuery> queries;
     vector<VulTempRegister> registers;
@@ -173,9 +170,7 @@ struct VulTempModule {
     vector<VulTempMap> maps;
     vector<VulTempQueue> queues;
     vector<VulTempInstance> instances;
-    vector<VulTempTickBlock> tick_blocks;
-    vector<VulTempTickBlockDebug> tick_blocks_debug;
-    VulDebugLocs tick_locations;
+    vector<VulTickBlock> tick_blocks;
     vector<VulReqServConnection>  req_connections;
     vector<VulTempChildServiceUse> child_service_uses;
     vector<VulTempChildQueryUse> child_query_uses;
@@ -183,5 +178,3 @@ struct VulTempModule {
     VulDebugLocs helper_codes_debug;
     unordered_map<string, VulDebugLoc> declaration_locs;
 };
-
-using VulTempModuleCache = std::unordered_map<string, VulTempModule>; // map from module name to its parsed temp module

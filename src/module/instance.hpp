@@ -40,11 +40,7 @@ struct VulStaticInstanceDecl {
     InstanceName        name;
     ModuleName          module_name;
     vector<ConfigRealValue> array_dims;
-    VulStaticConfigLib parameter_overrides;
     std::map<uint32_t, string> coordinate_bindings;
-    std::map<string, string> parameter_expressions;
-
-    bool isArrayed() const;
 };
 
 struct VulStaticChildServiceUse {
@@ -106,7 +102,6 @@ struct VulStaticModuleInstance {
     unordered_set<ReqServName> child_driven_ports; // local ports driven by a child REQUEST
     VulStaticConfigLib connection_config;
 
-    VulStaticConfigLib local_parameters;
     VulStaticConfigLib local_consts;
     VulStaticBundleLib local_bundles;
 
@@ -139,7 +134,6 @@ struct VulStaticModuleInstance {
     vector<VulStaticChildServiceUse> child_service_uses;
     vector<VulStaticChildQueryUse> child_query_uses;
 
-    unordered_set<ReqServName> exported_services; // services that are connected to parent instance, and should not be connected or called within the module itself
     vector<VulInstanceID> update_seq; // local tick and children inheriting this clock only
     vector<VulScheduledAction> action_order; // flat plan, on the domain root only
     // Service slot (or tick index for the empty name) -> RTL evaluation order.
@@ -169,7 +163,6 @@ struct VulStaticModuleInstance {
     string simDeclPath() const;
     string simImplPath() const;
     string rtlConcreteClassName() const;
-    string rtlHlsPath() const;
     string rtlSvPath() const;
     string rtlConcreteHlsPath() const;
     string rtlConcreteSvPath() const;

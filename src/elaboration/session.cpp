@@ -4,8 +4,9 @@
 #include "elaboration/definition.hpp"
 #include "module/declaration.hpp"
 #include "module/instantiate.hpp"
-#include "vulcpp/module_parser.hpp"
-#include "vulcpp/project_parser.hpp"
+#include "vulir/bind.hpp"
+#include "vulir/validate.hpp"
+#include "vulir/project.hpp"
 #include "types/specialize.hpp"
 #include "instance_graph.h"
 #include "validate.hpp"
@@ -56,10 +57,37 @@ string Source::identity() const {
     return "project/" + name;
 }
 
-BuildSession::BuildSession(VulStaticProject &p, const Imports &i, VulComponentBackend backend, SourceLookup find)
-    : project(p), imports(i), lookup(std::move(find)), target(i.target), selector(i.test_instance) {
+BuildSession::BuildSession(VulStaticProject &p, const Imports &i, VulComponentBackend backend,
+                           vulir::UnitLookup find, PackageReader reader)
+    : project(p), imports(i), lookup(std::move(find)), read_package(std::move(reader)),
+      target(i.target), selector(i.test_instance) {
     target.backend = backend == VulComponentBackend::Simulation ? "sim" : "rtl";
     generators.options = imports.options;
+}
+
+UnitView BuildSession::packageUnit(const string &name, const fs::path &file, FileRole role,
+                                   const Selection *model) {
+    if (!read_package) throw VulException("E_DEPENDENCY: no unit provider for package " + name);
+    const auto key = std::make_tuple(name, file, role, model ? model->implementation.id : string{});
+    auto it = package_units.find(key);
+    if (it == package_units.end()) {
+        auto result = read_package(name, file, role, model);
+        const auto &doc = result.document;
+        const auto expected = role == FileRole::Header ? "header" :
+                              role == FileRole::Interface ? "component_interface" : "module";
+        if (doc.units.size() != 1 || doc.units.front().kind != expected ||
+            (role != FileRole::Header && doc.units.front().name != name))
+            vulir::raiseDiagnostic(vulir::failure(vulir::ErrorCode::IR_IMPORT, "mismatched package unit for " + name));
+        vulir::validateUnit(doc.units.front(), role == FileRole::Implementation, &doc.origins);
+        it = package_units.emplace(key, std::move(result)).first;
+    }
+    const auto &design = it->second;
+    return {design.document.units.at(0), design.environment};
+}
+
+UnitView BuildSession::publicUnit(const Package &pkg, const fs::path &file) {
+    return packageUnit(pkg.module, file.empty() ? pkg.root / pkg.interface_file : file,
+                       pkg.single_file ? FileRole::Preview : FileRole::Interface);
 }
 
 PackagePtr BuildSession::load(const string &name) {
@@ -69,8 +97,7 @@ PackagePtr BuildSession::load(const string &name) {
     for (auto &[_,dep] : pkg->dependencies) load(dep.module);
     for (const auto &file : pkg->interface_headers) {
         VulErrorContextGuard guard("importing header of component " + pkg->origin.string());
-        auto header = parseTempModule(name, (pkg->root / file).string(), &project.global_names, true);
-        importGlobalHeaderModule(project, header);
+        vulir::bindComponentHeader(project, packageUnit(name, pkg->root / file, FileRole::Header));
     }
     return pkg;
 }
@@ -97,7 +124,7 @@ Source BuildSession::resolve(const string &name, const SelectionPtr &owner) {
         return {canonical,pkg->root / pkg->interface_file,pkg,{}};
     }
     if (lookup) {
-        if (auto path = lookup(canonical)) return {canonical,*path,{},{}};
+        if (auto unit = lookup(canonical)) return {canonical, unit->source().file, {}, {}, {}, unit};
     }
     throw VulException("E_DEPENDENCY: Module file not found for module: " + canonical);
 }
@@ -110,7 +137,7 @@ const VulArgumentExpressions &BuildSession::inputs(const Package &package) {
         if (std::any_of(bindings.begin(),bindings.end(),[](const auto &pair) {
                 return pair.second.kind == VulArgumentExpression::Option;
             })) {
-            for (auto &item : scanParameterSchema((package.root / package.interface_file).string())) {
+            for (auto &item : vulir::parameterSchema(publicUnit(package))) {
                 if (auto it = bindings.find(item.name); it != bindings.end())
                     it->second.choices = std::move(item.options);
             }
@@ -167,20 +194,23 @@ const BuildSession::Draft &BuildSession::parse(const Source &src, const VulArgum
     stack.push_back(src.identity());
     auto binding = context(src,args,src.owner);
     auto read = [&](const fs::path &path) {
-        return parseTempModule(src.name,path.string(),&project.global_names,false,interface_only,
-                               {},src.owner.get(),&binding);
+        auto input = src.unit ? *src.unit :
+            src.package && interface_only ? publicUnit(*src.package, path) :
+            packageUnit(src.name, path, interface_only ? FileRole::Preview : FileRole::Module,
+                        interface_only ? nullptr : src.owner.get());
+        return vulir::bindModule(input, project.global_names, binding, interface_only);
     };
     Draft draft{src.file, read(src.file)};
     if (src.package && src.package->dynamic_interface) {
         Instance initial{};
-        instantiate(initial,draft.module,args);
+        instantiate(initial,draft.module);
         auto request = freeze(src,initial);
-        request["schema"] = parameterSchema(src.file);
+        request["schema"] = describeParameters(publicUnit(*src.package));
         draft.public_file = generators.describe(*src.package,request,project.component_extractions);
         const auto path = fs::path("interfaces") / src.name / (request.at("semantic_key").get<string>() + ".vul");
         if (binding.trace) trace_files[draft.public_file.string()] = path.generic_string();
         if (lookup && !target.release) project.component_debug_sources[draft.public_file.string()] = path;
-        if (parameterSchema(draft.public_file) != request.at("schema"))
+        if (describeParameters(publicUnit(*src.package, draft.public_file)) != request.at("schema"))
             throw VulException("E_GENERATOR: describe must preserve the declared parameter schema");
         draft.module = read(draft.public_file);
     }
@@ -188,9 +218,7 @@ const BuildSession::Draft &BuildSession::parse(const Source &src, const VulArgum
         for (auto *rules : {&src.package->simulation,&src.package->rtl})
             for (auto &impl : *rules)
                 for (auto &cond : impl.when)
-                    if (std::none_of(draft.module.params.begin(),draft.module.params.end(),
-                        [&](const auto &p) { return p.name == cond.parameter; }) &&
-                        !draft.module.bindings.parameters.contains(cond.parameter))
+                    if (!draft.module.bindings.parameters.contains(cond.parameter))
                         throw VulException("E_PROVIDER: Unknown component PARAMETER " + cond.parameter +
                                            " in condition for " + impl.source.string());
     }
@@ -198,11 +226,8 @@ const BuildSession::Draft &BuildSession::parse(const Source &src, const VulArgum
     return drafts.emplace(std::move(key),std::move(draft)).first->second;
 }
 
-void BuildSession::instantiate(Instance &m, const VulTempModule &module, const VulArguments &args) {
-    instantiateModule(m,module,args.values,project.global_configlib,project.global_bundlelib);
-    for (const auto &[name,value] : args.values)
-        if (!m.local_parameters.contains(name))
-            throw VulException("E_ARG: Unknown child PARAMETER: " + name);
+void BuildSession::instantiate(Instance &m, const VulBoundModule &module) {
+    instantiateModule(m,module,project.global_configlib,project.global_bundlelib);
     bindChildAsyncFacts(m);
 }
 
@@ -239,7 +264,7 @@ const BuildSession::Specialization &BuildSession::specialize(
     definition->origin = src.identity();
     definition->provider = "native";
     SelectionPtr selection = src.owner;
-    shared_ptr<const VulTempModule> body;
+    shared_ptr<const VulBoundModule> body;
     if (src.package) {
         auto pkg = src.package;
         Json reasons;
@@ -262,17 +287,18 @@ const BuildSession::Specialization &BuildSession::specialize(
         request["rules"] = std::move(reasons);
         if (rule->kind == "vul" && !pkg->single_file) {
             auto binding = context(src,args,selection);
-            if (draft.module.is_bound) binding.frozen = &draft.module.bindings;
+            binding.frozen = &draft.module.bindings;
             VulErrorContextGuard checking("E_INTERFACE: checking " + draft.public_file.string());
-            auto unit = parseTempModule(src.name,(pkg->root / rule->source).string(),&project.global_names,
-                false,false,draft.public_file.string(),selection.get(),&binding);
-            body = std::make_shared<VulTempModule>(std::move(unit));
+            auto input = packageUnit(src.name, pkg->root / rule->source, FileRole::Implementation, selection.get());
+            auto unit = vulir::bindModule(input, project.global_names, binding, false,
+                                          publicUnit(*src.package, draft.public_file));
+            body = std::make_shared<VulBoundModule>(std::move(unit));
         } else if (rule->kind == "sv" || rule->kind == "cpp_model") {
             definition->body = rule->kind == "sv" ? BodyKind::ExternalSV : BodyKind::CppModel;
             m.component = selection;
             for (const auto &[name,expr] : rule->parameters)
                 definition->rtl_parameters[name] = providerValue(expr,target,request);
-            bindExternal(m,*definition,request,scanParameterSchema(src.file.string()));
+            bindExternal(m,*definition,request,vulir::parameterSchema(publicUnit(*src.package)));
         }
     }
     request["provider"] = definition->provider;
@@ -349,12 +375,12 @@ void BuildSession::bindInstance(const Source &src, const Draft &draft, Instance 
         scratch.clock_domain = m.clock_domain;
     }
     auto &port_view = separate ? scratch : m;
-    instantiate(port_view,draft.module,args);
+    instantiate(port_view,draft.module);
     auto &specialized = specialize(src,draft,args,port_view);
     auto &def = *specialized.definition;
     if (specialized.body) {
         VulErrorContextGuard guard("E_INTERFACE: checking " + def.provider + " against " + draft.public_file.string());
-        instantiate(m,*specialized.body,args);
+        instantiate(m,*specialized.body);
         // The implementation pass uses frozen values; only the declaration
         // pass observed the expression dependencies and the public locations.
         m.bindings.trace = draft.module.bindings.trace;
@@ -365,12 +391,16 @@ void BuildSession::bindInstance(const Source &src, const Draft &draft, Instance 
     m.definition = specialized.definition;
     m.component = specialized.selection;
     if (def.body == BodyKind::CppModel)
-        bindModel(m,def,specialized.description,scanParameterSchema(src.file.string()));
+        bindModel(m,def,specialized.description,vulir::parameterSchema(publicUnit(*src.package)));
     if (m.component) {
         const auto &model = *m.component;
+        // Resolve relative data in the selected package, even if the unit
+        // provider omitted all debug locations. Private modules have their
+        // own source directories within that implementation.
+        const auto module_source = src.owner ? src.file : model.package->root / model.implementation.source;
         for (auto &rom : m.roms) {
             if (!model.implementation.auto_discover)
-                rom.init_path = model.resolveSimulationFile(m.filepath,rom.init_path).generic_string();
+                rom.init_path = model.resolveSimulationFile(module_source, rom.init_path).generic_string();
             model.package->simulationResourcePath(rom.init_path);
         }
     }
@@ -545,7 +575,7 @@ Json BuildSession::inspect(const string &name, bool explain, bool materialize,
         }
     } else {
         auto &draft = parse(src,args,true);
-        instantiate(*m,draft.module,args);
+        instantiate(*m,draft.module);
         result = freeze(src,*m);
         if (result["spec"]["incomplete"].empty()) specs.emplace(result.at("semantic_key").get<string>(),SpecId{1});
         if (explain) {
@@ -556,7 +586,7 @@ Json BuildSession::inspect(const string &name, bool explain, bool materialize,
     }
     result["sources"] = argumentSources(result,args);
     result["binding_trace"] = bindingTrace(result,m->bindings,args);
-    result["schema"] = parameterSchema(src.file);
+    result["schema"] = describeParameters(publicUnit(*src.package));
     result["target"] = {{"backend",target.backend},{"route",target.route},{"release",target.release},
                         {"vendor",target.vendor},{"family",target.family}};
     result["complete"] = result["spec"]["incomplete"].empty();

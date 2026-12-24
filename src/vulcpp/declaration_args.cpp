@@ -145,7 +145,8 @@ MacroEntry normalizeDeclaration(const MacroEntry &entry, const string &location)
         auto normalized = normalizeDeclaration(attributes, location);
         // Keep the latency slot distinct when a request-only pipeline
         // supplies decomp but infers latency from its last REQUEST.
-        string decomp = "0";
+        // An omitted decomp is distinct from an explicit zero in VULIR.
+        string decomp;
         if (normalized.args.back().starts_with("decomp=")) {
             decomp = normalized.args.back().substr(7);
             normalized.args.pop_back();

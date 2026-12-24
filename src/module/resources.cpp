@@ -26,7 +26,7 @@ void staticalizeResources(InstantiationContext &ctx) {
     auto &instance = ctx.instance;
     const auto &temp = ctx.temp;
     const auto &local_config_lib = ctx.local_config_lib;
-    vulgeneric::PackedLayout layout(ctx.local_config_library);
+    vulgeneric::PackedLayout layout(ctx.bundle_scope);
     auto capacity = [](ConfigRealValue depth, uint64_t bits, const string &resource) {
         if (depth < 1 || !bits || uint64_t(depth) > UINT64_MAX / bits || depth > UINT32_MAX)
             throw VulException("E_CONSTRAINT: invalid depth or capacity overflow for " + resource);
@@ -60,8 +60,8 @@ void staticalizeResources(InstantiationContext &ctx) {
                 compact.erase(std::remove_if(compact.begin(), compact.end(), [](unsigned char c) { return std::isspace(c); }), compact.end());
                 if (compact.starts_with("std::array<") || compact.find('[') != string::npos)
                     throw VulException("Pipeline register requires a non-array type: " + reg.name);
-                auto alias = std::find_if(ctx.local_config_library.begin(), ctx.local_config_library.end(), [&](const auto &bundle) { return bundle.name == type; });
-                if (alias == ctx.local_config_library.end() || !alias->is_alias || alias->members.empty()) break;
+                auto alias = std::find_if(ctx.bundle_scope.begin(), ctx.bundle_scope.end(), [&](const auto &bundle) { return bundle.name == type; });
+                if (alias == ctx.bundle_scope.end() || !alias->is_alias || alias->members.empty()) break;
                 const auto &target = alias->members.front();
                 if (!target.dims.empty()) throw VulException("Pipeline register requires a non-array type: " + reg.name);
                 type = target.type.type;
@@ -190,9 +190,9 @@ void staticalizeResources(InstantiationContext &ctx) {
         table.hash = table.custom_hash ? parseTypeSignature(decl.hash_type, local_config_lib) : table.key;
         table.hash_expr = decl.hash_expr.empty() ? "key" : decl.hash_expr;
         auto integer = [&](VulStaticTypeSignature type) {
-            for (size_t i = 0; i <= ctx.local_config_library.size(); ++i) {
+            for (size_t i = 0; i <= ctx.bundle_scope.size(); ++i) {
                 if (type.uint_length > 0 || isBasicVulType(type.type)) return true;
-                const auto &lib = ctx.local_config_library;
+                const auto &lib = ctx.bundle_scope;
                 auto it = std::find_if(lib.begin(), lib.end(), [&](const auto &b) { return b.name == type.type; });
                 if (it == lib.end() || !it->is_alias || it->members.empty() || !it->members[0].dims.empty()) break;
                 type = it->members[0].type;
@@ -204,9 +204,9 @@ void staticalizeResources(InstantiationContext &ctx) {
         layout.type(table.key);
         layout.type(table.value);
         vector<FlatField> hash_fields;
-        flatten_type_signature(table.hash, ctx.local_config_library, "hash", table.hash_width, hash_fields);
-        flatten_type_signature(table.key, ctx.local_config_library, "key", table.key_width, table.key_fields);
-        flatten_type_signature(table.value, ctx.local_config_library, "value", table.value_width, table.value_fields);
+        flatten_type_signature(table.hash, ctx.bundle_scope, "hash", table.hash_width, hash_fields);
+        flatten_type_signature(table.key, ctx.bundle_scope, "key", table.key_width, table.key_fields);
+        flatten_type_signature(table.value, ctx.bundle_scope, "value", table.value_width, table.value_fields);
         if (!table.key_width || !table.value_width) throw VulException("Empty key or value");
     };
     for (const auto &decl : temp.priority_queues) {
@@ -250,7 +250,7 @@ void staticalizeResources(InstantiationContext &ctx) {
         list.name = decl.name;
         list.type = parseTypeSignature(decl.type, local_config_lib);
         layout.type(list.type);
-        flatten_type_signature(list.type, ctx.local_config_library, "value", list.width, list.fields);
+        flatten_type_signature(list.type, ctx.bundle_scope, "value", list.width, list.fields);
         if (!list.width) throw VulException("Empty LINKEDLIST element");
         const auto depth = calculateConstexprValue(decl.depth, local_config_lib);
         if (depth < 1 || depth > INT32_MAX) throw VulException("LINKEDLIST depth must be positive");

@@ -91,42 +91,6 @@ static void emitVerilatorPack(
     }
 }
 
-static void validateTestMainBindings(
-    const VulStaticTestHarnessModule &test,
-    const VulStaticModuleInstance &top,
-    const VulStaticConfigLib &configlib
-) {
-    for (const auto &[name, temp_req] : test.requests) {
-        auto top_serv = top.services.find(name);
-        if (top_serv == top.services.end()) {
-            throw VulException("TestMain REQUEST '" + name + "' not found in top module services");
-        }
-        VulStaticReqServ req = staticalizeReqServ(temp_req, configlib);
-        if (!req.match(top_serv->second)) {
-            throw VulException("TestMain REQUEST '" + name + "' signature mismatch with top module service");
-        }
-    }
-    for (const auto &[name, temp_serv] : test.services) {
-        auto top_req = top.requests.find(name);
-        if (top_req == top.requests.end()) {
-            throw VulException("TestMain SERVICE '" + name + "' not found in top module requests");
-        }
-        VulStaticReqServ serv = staticalizeReqServ(temp_serv, configlib);
-        if (!serv.match(top_req->second)) {
-            throw VulException("TestMain SERVICE '" + name + "' signature mismatch with top module request");
-        }
-    }
-    for (const auto &[name, query] : test.queries) {
-        auto top_query = top.queries.find(name);
-        if (top_query == top.queries.end()) {
-            throw VulException("TestMain QUERY '" + name + "' not found in top module queries");
-        }
-        if (!(query.ret_type == top_query->second.ret_type)) {
-            throw VulException("TestMain QUERY '" + name + "' return type mismatch with top module query");
-        }
-    }
-}
-
 } // namespace
 
 vector<string> genVerilatorTestMainCpp(
@@ -142,7 +106,6 @@ vector<string> genVerilatorTestMainCpp(
     const auto &test = project.test_harness;
     const auto &clocks = *top_module.clock_plan;
     const bool multi = clocks.sources.size() > 1;
-    validateTestMainBindings(test, top_module, project.global_configlib);
 
     VulStaticBundleLib bundlelib = project.global_bundlelib;
     for (const auto &local_bundle : top_module.local_bundles) {
@@ -390,7 +353,6 @@ vector<string> genVerilatorTestMainCpp(
         }
     }
     for (const auto &name : test.service_order) {
-        const auto &temp_serv = test.services.at(name);
         const auto &top_req = top_module.requests.at(name);
         if (top_req.is_arrayed) {
             out.push_back("  std::array<bool, " + std::to_string(top_req.array_size) + "> __handled_" + name + " = {};\n");
@@ -498,9 +460,7 @@ vector<string> genVerilatorTestMainCpp(
 
     for (const auto &callback : test.callback_order) {
         const auto &[name, idx] = callback.endpoint;
-        const auto &temp_serv = test.services.at(name);
         const auto &top_req = top_module.requests.at(name);
-        VulStaticReqServ serv = staticalizeReqServ(temp_serv, project.global_configlib);
         vector<ArgPort> arg_ports;
         vector<ArgPort> ret_ports;
         for (const auto &arg : top_req.args) arg_ports.push_back(procArg(arg, bundlelib));
@@ -520,7 +480,7 @@ vector<string> genVerilatorTestMainCpp(
         }
         const string call_names = top_req.signatureArgNameList();
         vuljournal::Port record{bundlelib,top_req,true,std::to_string(idx)};
-        if (serv.has_handshake) {
+        if (top_req.has_handshake) {
             out.push_back("        bool __vul_ready = __cond_" + name + (is_arrayed ? "<" + std::to_string(idx) + ">" : "") + "(" + call_names + ");\n");
             out.push_back("        " + verilatorIndexedTopExpr(reqservRdyPort(name), is_arrayed, idx) + " = __vul_ready;\n");
             out.push_back("        top->eval();\n");
@@ -555,19 +515,19 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("  }\n");
     out.push_back("\n");
 
-    for (const auto &[name, temp_serv] : test.services) {
+    for (const auto &[name, serv] : test.services) {
         const auto &top_req = top_module.requests.at(name);
-        VulStaticReqServ serv = staticalizeReqServ(temp_serv, project.global_configlib);
         if (top_req.is_arrayed) out.push_back("  template<uint32_t IDX>\n");
         out.push_back("  void __impl_" + name + "(" + serv.signatureArgOnly() + ") {\n");
-        emitUserCode(lowerPortIndexDims(temp_serv.codelines,top_req.port_dims,project.global_configlib),
-                     temp_serv.codelines_debug,"    ");
+        emitUserCode(lowerPortIndexDims(serv.codelines,top_req.port_dims,project.global_configlib),
+                     {},"    ");
         out.push_back("  }\n");
         if (serv.has_handshake) {
             out.push_back("\n");
             if (top_req.is_arrayed) out.push_back("  template<uint32_t IDX>\n");
             out.push_back("  bool __cond_" + name + "(" + serv.signatureArgOnly() + ") {\n");
-            out.push_back("    return (" + lowerPortIndexDims(temp_serv.cond, top_req.port_dims, project.global_configlib) + ");\n");
+            vulDebugAppendLine(out, debug, "    return (" +
+                lowerPortIndexDims(serv.cond, top_req.port_dims, project.global_configlib) + ");\n");
             out.push_back("  }\n");
         }
         out.push_back("\n");

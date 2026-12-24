@@ -24,10 +24,6 @@ string concreteInstanceName(const string &name, const vector<ConfigRealValue> &i
     return out;
 }
 
-bool VulStaticInstanceDecl::isArrayed() const {
-    return !array_dims.empty();
-}
-
 bool VulStaticPriorityQueue::storeKey() const {
     return custom_hash || priority_bits != key_width;
 }
@@ -141,10 +137,6 @@ string VulStaticModuleInstance::simDeclPath() const {
 
 string VulStaticModuleInstance::simImplPath() const {
     return generatedPath(*this) + ".impl.hpp";
-}
-
-string VulStaticModuleInstance::rtlHlsPath() const {
-    return generatedPath(*this) + ".logic.cpp";
 }
 
 string VulStaticModuleInstance::rtlSvPath() const {

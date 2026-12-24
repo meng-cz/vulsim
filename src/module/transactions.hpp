@@ -16,6 +16,7 @@
 
 #include "common.hpp"
 #include "bundlelib.h"
+#include "vulir/model.hpp"
 #include <cstddef>
 #include <optional>
 #include <utility>
@@ -32,26 +33,15 @@ struct VulReqServParamRef {
     bool operator==(const VulReqServParamRef &) const = default;
 };
 
-struct VulTempReqServBase {
+// Preserve the interleaved VULIR fields until their types are evaluated.
+struct VulBoundPort {
     string name;
     vector<string> port_dims;
-    vector<pair<string, string>> args; // pair of argument type and name
-    vector<pair<string, string>> rets; // pair of response type and name
-    vector<VulReqServParamRef> param_order; // source declaration order across ARG/RESP
-    bool has_handshake;
-
-    string signatureArgNameList() const;
-    string signatureArgTypeOnly() const;
-    string signatureArgOnly() const;
-    string returnType() const;
-    string signatureNoRetType(const string name_prefix = "") const;
-    string signatureFull(const string name_prefix = "") const;
+    vector<vulir::Field> fields;
+    bool has_handshake = false;
 };
 
-struct VulTempReq : public VulTempReqServBase {
-};
-
-struct VulTempServ : public VulTempReqServBase {
+struct VulTempServ : VulBoundPort {
     bool is_declaration = false;
     string priority;
     string cond;
@@ -94,7 +84,7 @@ struct VulStaticReqServ {
     string signatureFull(const string name_prefix = "") const;
 };
 
-VulStaticReqServ staticalizeReqServ(const VulTempReqServBase &item, const VulStaticConfigLib &config_lib);
+VulStaticReqServ staticalizeReqServ(const VulBoundPort &item, const VulStaticConfigLib &config_lib);
 
 struct VulStaticQuery {
     ReqServName name;

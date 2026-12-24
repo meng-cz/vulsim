@@ -27,7 +27,7 @@ void emitLocalDeclarations(ModuleGenContext &ctx) {
     const auto &mod = ctx.mod;
     auto &decl_private_field = ctx.decl_private_field;
     // local params and consts
-    for (const auto &param : mod.local_parameters) {
+    for (const auto &param : mod.bindings.parameters) {
         decl_private_field.push_back("static constexpr int64_t " + param.first + " = " + std::to_string(param.second) + ";\n");
     }
     for (const auto &constvar : mod.local_consts) {

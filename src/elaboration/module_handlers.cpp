@@ -14,14 +14,21 @@
 
 #include "module_handlers.hpp"
 
-#include "common.hpp"
+#include "vulir/arguments.hpp"
+#include "vulir/diagnostic.hpp"
+#include "ports.hpp"
 #include "apiinline/utils.hpp"
-#include "declaration_args.hpp"
 #include "../stringop.hpp"
 #include <algorithm>
 
-using namespace cppparse;
+using vulir::Declaration;
 using namespace stringop;
+
+static pair<string, string> attribute(const Declaration &entry, size_t index) {
+    auto attr = parseKeyValueArg(entry.args.at(index));
+    if (!attr) vulir::raiseDiagnostic(vulir::failure(vulir::ErrorCode::IR_SCHEMA, "malformed attribute on " + entry.id));
+    return *attr;
+}
 
 VCPPModuleHandlerRegistry& VCPPModuleHandlerRegistry::instance() {
     static VCPPModuleHandlerRegistry registry;
@@ -37,11 +44,8 @@ bool VCPPModuleHandlerRegistry::register_handler(std::unique_ptr<VCPPModuleHandl
     return true;
 }
 
-void VCPPModuleHandlerRegistry::run(VCPPModuleContext &context, const MacroEntry &entry) {
-    std::string handler_name = entry.name;
-    if (handler_name == "PIPEVAR" || handler_name == "STATE" || handler_name == "STAGE")
-        throw VulException("E_SP_POS: misplaced " + handler_name + " " + entry.args.at(0) +
-                           " at " + context.temp.filepath + " " + context.getOriginalPosition(entry.pos));
+void vulir::checkNestedDeclarations(const Declaration &entry, const string &file) {
+    const auto &handler_name = entry.name;
     // Nested declarations in C++ bodies would otherwise bypass the module
     // registry and reach the generated compiler as unresolved identifiers.
     if (handler_name != "STAGED_PIPELINE" && std::any_of(entry.body.begin(), entry.body.end(),
@@ -59,149 +63,29 @@ void VCPPModuleHandlerRegistry::run(VCPPModuleContext &context, const MacroEntry
             const auto start = tokens[i].start;
             auto pos = entry.body_pos.at(std::count(code.begin(), code.begin() + start, '\n'));
             pos.column += start - (code.rfind('\n', start) + 1);
-            const auto loc = context.toDebugLoc(pos);
+            const auto loc = debugLocation(file, pos);
             throw VulException("E_SP_POS: misplaced " + kind + " in " + handler_name + " at " +
                 loc.file + ":" + std::to_string(loc.line) + ":" + std::to_string(loc.column));
         }
     }
+}
+
+void VCPPModuleHandlerRegistry::run(VCPPModuleContext &context, const Declaration &entry) {
+    std::string handler_name = entry.name;
+    if (handler_name == "PIPEVAR" || handler_name == "STATE" || handler_name == "STAGE")
+        throw VulException("E_SP_POS: misplaced " + handler_name + " " + entry.args.at(0) +
+                           " at " + context.temp.filepath + " " + context.getOriginalPosition(entry.pos));
+    vulir::checkNestedDeclarations(entry, context.temp.filepath);
     if (handlers_.count(handler_name) == 0) {
         throw VulException("No handler registered for macro: " + entry.name + " at " + context.getOriginalPosition(entry.pos));
     }
     handlers_[handler_name]->run(context, entry);
 }
 
-class VCPPModuleCONFIG : public VCPPModuleHandler {
-public:
-    virtual string name() const { return "CONFIG"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
-        if (entry.args.size() != 2) {
-            throw VulException("CONFIG requires exactly 2 arguments at " + context.getOriginalPosition(entry.pos));
-        }
-        VulTempConfig config;
-        config.name = entry.args[0];
-        config.value = entry.args[1];
-        context.declareName(config.name, "CONFIG", entry);
-        context.temp.configs.push_back(std::move(config));
-    }
-};
-static VCPPModuleAutoRegisterHandler<VCPPModuleCONFIG> _auto_register_CONFIG_handler;
-
-class VCPPModulePARAMETER : public VCPPModuleHandler {
-public:
-    virtual string name() const { return "PARAMETER"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
-        if (entry.args.size() != 2) {
-            throw VulException("PARAMETER requires exactly 2 arguments at " + context.getOriginalPosition(entry.pos));
-        }
-        VulTempConfig param;
-        param.name = entry.args[0];
-        param.value = entry.args[1];
-        context.declareName(param.name, "PARAMETER", entry);
-        context.temp.params.push_back(std::move(param));
-    }
-};
-static VCPPModuleAutoRegisterHandler<VCPPModulePARAMETER> _auto_register_PARAMETER_handler;
-
-class VCPPModuleALIAS : public VCPPModuleHandler {
-public:
-    virtual string name() const { return "ALIAS"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
-        if (entry.args.size() < 2) {
-            throw VulException("ALIAS requires at least 2 arguments at " + context.getOriginalPosition(entry.pos));
-        }
-        VulTempBundle bundle;
-        bundle.name = entry.args[0];
-        bundle.is_alias = true;
-        context.declareName(bundle.name, "ALIAS", entry);
-        VulTempBundleMember alias_member;
-        alias_member.name = "target";
-        alias_member.type = entry.args[1];
-        for (size_t i = 2; i < entry.args.size(); ++i) {
-            auto attr = parseKeyValueArg(entry.args[i]);
-            if (isAttrKey(attr, "dims")) {
-                appendDimList(alias_member.dims, attr->second);
-            } else if (attr) {
-                throw VulException("ALIAS has unknown attribute '" + attr->first + "' at " + context.getOriginalPosition(entry.pos));
-            }
-        }
-        bundle.members.push_back(std::move(alias_member));
-        context.temp.bundles.push_back(std::move(bundle));
-    }
-};
-
-static VCPPModuleAutoRegisterHandler<VCPPModuleALIAS> _auto_register_ALIAS_handler;
-
-class VCPPModuleSTRUCT : public VCPPModuleHandler {
-public:
-    virtual string name() const { return "STRUCT"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
-        if (entry.args.size() != 1) {
-            throw VulException("STRUCT requires exactly 1 argument at " + context.getOriginalPosition(entry.pos));
-        }
-        VulErrorContextGuard _err{"Processing STRUCT '" + entry.args[0] + "' at " + context.getOriginalPosition(entry.pos)};
-        VulTempBundle bundle;
-        bundle.name = entry.args[0];
-        bundle.is_alias = false;
-        context.declareName(bundle.name, "STRUCT", entry);
-        string body;
-        for (const auto line : entry.body) {
-            body += trim(line);
-        }
-        vector<string> member_strs = split(body, ';');
-        for (const auto &member_str : member_strs) {
-            if (member_str.empty()) continue;
-            VulTempBundleMember member = parseMemberDeclaration(member_str);
-            bundle.members.push_back(std::move(member));
-        }
-        context.temp.bundles.push_back(std::move(bundle));
-    }
-};
-static VCPPModuleAutoRegisterHandler<VCPPModuleSTRUCT> _auto_register_STRUCT_handler;
-
-class VCPPModuleENUM : public VCPPModuleHandler {
-public:
-    virtual string name() const { return "ENUM"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
-        if (entry.args.size() != 1) {
-            throw VulException("ENUM requires exactly 1 argument at " + context.getOriginalPosition(entry.pos));
-        }
-        VulErrorContextGuard _err{"Processing ENUM '" + entry.args[0] + "' at " + context.getOriginalPosition(entry.pos)};
-        VulTempBundle bundle;
-        bundle.name = entry.args[0];
-        bundle.is_alias = false;
-        context.declareName(bundle.name, "ENUM", entry);
-
-        string body;
-        for (const auto &line : entry.body) {
-            body += trim(line);
-        }
-        vector<string> member_strs = split(body, ',');
-        for (const auto &member_str_raw : member_strs) {
-            string member_str = trim(member_str_raw);
-            if (member_str.empty()) continue;
-            VulTempEnumMember member;
-            size_t eq_pos = member_str.find('=');
-            if (eq_pos == string::npos) {
-                member.name = trim(member_str);
-                member.value = "";
-            } else {
-                member.name = trim(member_str.substr(0, eq_pos));
-                member.value = trim(member_str.substr(eq_pos + 1));
-            }
-            if (member.name.empty()) {
-                throw VulException("ENUM member name cannot be empty");
-            }
-            bundle.enum_members.push_back(std::move(member));
-        }
-        context.temp.bundles.push_back(std::move(bundle));
-    }
-};
-static VCPPModuleAutoRegisterHandler<VCPPModuleENUM> _auto_register_ENUM_handler;
-
 class VCPPModuleREGISTER : public VCPPModuleHandler {
 public:
     virtual string name() const { return "REGISTER"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() < 2) {
             throw VulException("REGISTER requires at least 2 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -211,9 +95,9 @@ public:
         reg.type = entry.args[1];
         context.declareName(reg.name, "REGISTER", entry);
         for (size_t i = 2; i < entry.args.size(); ++i) {
-            const auto attr = parseKeyValueArg(entry.args[i]);
-            if (attr->first == "ports") reg.portnum = attr->second;
-            else if (attr->first == "dims") appendDimList(reg.dims, attr->second);
+            const auto [key, value] = attribute(entry, i);
+            if (key == "ports") reg.portnum = value;
+            else if (key == "dims") appendDimList(reg.dims, value);
         }
         reg.reset_codelines = entry.body;
         reg.reset_codelines_debug = context.bodyDebugLocs(entry);
@@ -225,32 +109,23 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleREGISTER> _auto_register_REGISTER
 class VCPPModulePIPELINE : public VCPPModuleHandler {
 public:
     string name() const override { return "PIPELINE"; }
-    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
-        if (context.is_global_header || !entry.has_body)
+    void run(VCPPModuleContext &context, const Declaration &entry) override {
+        if (!entry.has_body)
             throw VulException("PIPELINE requires a module implementation body at " + context.getOriginalPosition(entry.pos));
         VulTempPipeline pipe;
         pipe.declaration_loc = context.toDebugLoc(entry.pos);
         pipe.name = entry.args.at(0);
         pipe.latency = entry.args.at(1);
-        pipe.decomp = entry.args.at(2);
+        pipe.decomp = entry.args.at(2).empty() ? "0" : entry.args.at(2);
         context.declareName(pipe.name, "PIPELINE", entry);
         int inputs = 0, outputs = 0, iv = 0, ov = 0;
-        for (size_t i = 3; i < entry.args.size(); ++i) {
-            auto endpoint = parseMacroFragment(entry.args[i], entry.arg_pos.at(i));
-            const string kind = endpoint.name;
-            if (kind == "REQUEST") {
-                if (endpoint.has_body) throw VulException("PIPELINE REQUEST does not accept a body");
-                endpoint.name = "PIPELINE_REQUEST";
-                endpoint = normalizeDeclaration(endpoint, context.getOriginalPosition(endpoint.pos));
+        for (const auto &endpoint : entry.endpoints) {
+            const auto &kind = endpoint.name;
+            if (kind == "PIPELINE_REQUEST") {
                 if (!pipe.requests.emplace(endpoint.args[0], endpoint.args[1]).second)
                     throw VulException("Duplicate PIPELINE REQUEST: " + endpoint.args[0]);
                 continue;
             }
-            if (kind != "IREG" && kind != "OREG" && kind != "IVALID" && kind != "OVALID")
-                throw VulException("PIPELINE only accepts IREG, OREG, IVALID, OVALID and REQUEST endpoints at " + context.getOriginalPosition(endpoint.pos));
-            if (kind != "IREG" && endpoint.has_body)
-                throw VulException(kind + " does not accept a reset block at " + context.getOriginalPosition(endpoint.pos));
-            endpoint = normalizeDeclaration(endpoint, context.getOriginalPosition(endpoint.pos));
             VulTempRegister reg;
             reg.declaration_loc = context.toDebugLoc(endpoint.pos);
             reg.name = endpoint.args.at(0);
@@ -258,9 +133,8 @@ public:
             reg.role = kind == "IREG" ? VulRegisterRole::Input : kind == "OREG" ? VulRegisterRole::Output : kind == "IVALID" ? VulRegisterRole::InputValid : VulRegisterRole::OutputValid;
             inputs += kind == "IREG"; outputs += kind == "OREG"; iv += kind == "IVALID"; ov += kind == "OVALID";
             for (size_t j = (kind == "IREG" || kind == "OREG") ? 2 : 1; j < endpoint.args.size(); ++j) {
-                auto attr = parseKeyValueArg(endpoint.args[j]);
-                if (attr->first == "ports") reg.portnum = attr->second;
-                else if (attr->first == "dims") appendDimList(reg.dims, attr->second);
+                const auto [key, value] = attribute(endpoint, j);
+                if (key == "ports") reg.portnum = value;
             }
             reg.reset_codelines = endpoint.body;
             reg.reset_codelines_debug = context.bodyDebugLocs(endpoint);
@@ -281,7 +155,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModulePIPELINE> _auto_register_PIPELINE
 class VCPPModuleWIRE : public VCPPModuleHandler {
 public:
     virtual string name() const { return "WIRE"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() != 2) {
             throw VulException("WIRE requires exactly 2 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -299,11 +173,11 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleWIRE> _auto_register_WIRE_handler
 class VCPPModuleREQUEST : public VCPPModuleHandler {
 public:
     virtual string name() const { return "REQUEST"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.empty()) {
             throw VulException("REQUEST requires at least 1 argument at " + context.getOriginalPosition(entry.pos));
         }
-        VulTempReq req;
+        VulBoundPort req;
         req.name = entry.args[0];
         req.has_handshake = false;
         context.declareName(req.name, "REQUEST", entry);
@@ -311,7 +185,7 @@ public:
         ReqServParseOptions options;
         options.allow_handshake = true;
         options.allow_dims = true;
-        parseReqArgsAndRets(entry.args, 1, req, &options, "REQUEST");
+        bindSignature(entry, req, options);
         if (options.handshake.has_value()) {
             req.has_handshake = *options.handshake;
         }
@@ -324,7 +198,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleREQUEST> _auto_register_REQUEST_h
 class VCPPModuleSERVICE : public VCPPModuleHandler {
 public:
     virtual string name() const { return "SERVICE"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.empty()) {
             throw VulException("SERVICE requires at least 1 argument at " + context.getOriginalPosition(entry.pos));
         }
@@ -346,7 +220,7 @@ public:
         options.allow_ready = true;
         options.allow_priority = true;
         options.allow_dims = true;
-        parseReqArgsAndRets(entry.args, 1, serv, &options, "SERVICE");
+        bindSignature(entry, serv, options);
         if (options.handshake.has_value()) {
             serv.has_handshake = *options.handshake;
         }
@@ -376,7 +250,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleSERVICE> _auto_register_SERVICE_h
 class VCPPModuleQUERY : public VCPPModuleHandler {
 public:
     virtual string name() const { return "QUERY"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         VulTempQuery query;
         query.name = entry.args[0];
         query.ret_type = entry.args[1];
@@ -399,7 +273,7 @@ template<bool Service>
 class InheritedImplementation : public VCPPModuleHandler {
 public:
     string name() const override { return Service ? "SERVICE_IMPL" : "QUERY_IMPL"; }
-    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
+    void run(VCPPModuleContext &context, const Declaration &entry) override {
         const auto &id = entry.args.at(0);
         const string kind = Service ? "SERVICE" : "QUERY";
         VulErrorContextGuard guard("E_INTERFACE: " + name() + "(" + id + ") at " +
@@ -419,7 +293,7 @@ public:
                     "E_INTERFACE: ready=<condition> requires handshake=true in the declaration");
             }
             if (ready) {
-                impl.cond = parseKeyValueArg(entry.args[1])->second;
+                impl.cond = attribute(entry, 1).second;
                 impl.cond_debug = context.toDebugLoc(entry.pos);
             }
             impl.is_declaration = false;
@@ -442,32 +316,22 @@ static VCPPModuleAutoRegisterHandler<InheritedImplementation<false>> inheritedQu
 class VCPPModuleTICK_IMPL : public VCPPModuleHandler {
 public:
     virtual string name() const { return "TICK_IMPL"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() != 0) {
             throw VulException("TICK_IMPL does not take any arguments at " + context.getOriginalPosition(entry.pos));
         }
-        context.temp.tick_blocks.push_back(entry.body);
-        context.temp.tick_locations.push_back(context.toDebugLoc(entry.pos));
-        context.temp.tick_blocks_debug.push_back(context.bodyDebugLocs(entry));
+        auto &tick = context.temp.tick_blocks.emplace_back();
+        tick.codelines = entry.body;
+        tick.declaration_loc = context.toDebugLoc(entry.pos);
+        tick.codelines_debug = context.bodyDebugLocs(entry);
     }
 };
 static VCPPModuleAutoRegisterHandler<VCPPModuleTICK_IMPL> _auto_register_TICK_IMPL_handler;
 
-static void appendInstanceParameter(VulTempInstance &inst, const string &raw, const string &macro) {
-    auto parameter = parseParameterOverrideArg(raw, macro);
-    if (auto dimension = parseCoordinateBindingValue(parameter.second)) {
-        inst.coordinate_bindings.push_back({*dimension, parameter.first});
-    } else {
-        for (const auto &existing : inst.parameter_overrides)
-            if (existing.first == parameter.first) throw VulException("Duplicate parameter override: " + parameter.first);
-        inst.parameter_overrides.push_back(std::move(parameter));
-    }
-}
-
 class VCPPModuleCHILD_INSTANCE : public VCPPModuleHandler {
 public:
     virtual string name() const { return "CHILD_INSTANCE"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() < 2) {
             throw VulException("CHILD_INSTANCE requires at least 2 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -504,7 +368,7 @@ public:
                 inst.clock_div = attr->second;
                 continue;
             }
-            appendInstanceParameter(inst, param_override_raw, "CHILD_INSTANCE");
+            throw VulException("Unexpected child attribute: " + attr->first);
         }
         context.temp.instances.push_back(std::move(inst));
     }
@@ -514,7 +378,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleCHILD_INSTANCE> _auto_register_CH
 class VCPPModuleUSE_CHILD_SERVICE : public VCPPModuleHandler {
 public:
     virtual string name() const { return "USE_CHILD_SERVICE"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() < 3) {
             throw VulException("USE_CHILD_SERVICE requires at least 3 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -532,7 +396,7 @@ public:
         use.service_name = entry.args[1];
         use.alias_name = entry.args[2];
         use.signature.name = use.alias_name;
-        parseReqArgsAndRets(entry.args, 3 + has_dims, use.signature, nullptr, "USE_CHILD_SERVICE");
+        use.signature.fields = entry.fields;
         use.dims = std::move(dims);
         use.has_dims = has_dims;
         context.declareName(use.alias_name, "USE_CHILD_SERVICE", entry);
@@ -544,7 +408,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleUSE_CHILD_SERVICE> _auto_register
 class VCPPModuleUSE_CHILD_QUERY : public VCPPModuleHandler {
 public:
     virtual string name() const { return "USE_CHILD_QUERY"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() < 4) {
             throw VulException("USE_CHILD_QUERY requires at least 4 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -573,7 +437,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleUSE_CHILD_QUERY> _auto_register_U
 class VCPPModuleCONNECT_CR_CS : public VCPPModuleHandler {
 public:
     virtual string name() const { return "CONNECT_CR_CS"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() != 4) {
             throw VulException("CONNECT_CR_CS requires exactly 4 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -590,7 +454,7 @@ public:
 class VCPPModuleCONNECT_CR_S : public VCPPModuleHandler {
 public:
     virtual string name() const { return "CONNECT_CR_S"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() != 3) {
             throw VulException("CONNECT_CR_S requires exactly 3 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -607,7 +471,7 @@ public:
 class VCPPModuleCONNECT_CR_R : public VCPPModuleHandler {
 public:
     virtual string name() const { return "CONNECT_CR_R"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() != 3) {
             throw VulException("CONNECT_CR_R requires exactly 3 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -624,7 +488,7 @@ public:
 class VCPPModuleCONNECT_S_CS : public VCPPModuleHandler {
 public:
     virtual string name() const { return "CONNECT_S_CS"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() != 3) {
             throw VulException("CONNECT_S_CS requires exactly 3 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -646,7 +510,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleCONNECT_S_CS> _auto_register_CONN
 class VCPPModuleBRAM : public VCPPModuleHandler {
 public:
     virtual string name() const { return "BRAM"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() < 3) {
             throw VulException("BRAM requires at least 3 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -686,7 +550,7 @@ public:
 class VCPPModuleROM : public VCPPModuleHandler {
 public:
     virtual string name() const { return "ROM"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() < 3) {
             throw VulException("ROM requires at least 3 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -703,7 +567,7 @@ public:
                 rom.read_ports = trim(attr->second);
             } else if (isAttrKey(attr, "init")) {
                 ensureAttrValue("ROM", attr->first, attr->second);
-                rom.init_path = parsePathMacroArg(attr->second);
+                rom.init_path = attr->second;
             } else if (attr) {
                 throw VulException("ROM has unknown attribute '" + attr->first + "' at " + context.getOriginalPosition(entry.pos));
             }
@@ -715,22 +579,11 @@ public:
     }
 };
 
-static void parseKeyHash(VulTempKeyed &table, const string &value, const MacroEntry &entry) {
-    if (!value.starts_with("KeyHash(") || value.back() != ')' ||
-        value.find_first_of("\n\r;") != string::npos)
-        throw VulException("Expected single-line KeyHash(integer_type, expression)");
-    const auto hash = parseMacroFragment(value, entry.pos);
-    if (hash.args.size() != 2 || hash.args[0].empty() || hash.args[1].empty() || hash.has_body)
-        throw VulException("Expected KeyHash(integer_type, expression)");
-    table.hash_type = hash.args[0];
-    table.hash_expr = hash.args[1];
-}
-
 template<bool HasValue>
 class VCPPModulePriorityQueue : public VCPPModuleHandler {
 public:
     string name() const override { return HasValue ? "PRIORITYMAP" : "PRIORITYQUEUE"; }
-    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
+    void run(VCPPModuleContext &context, const Declaration &entry) override {
         if (entry.has_body) throw VulException(name() + " does not accept a body");
         VulTempPriorityQueue q;
         q.name = entry.args[0];
@@ -739,13 +592,16 @@ public:
         if (HasValue) q.value = entry.args[2];
         q.depth = entry.args[HasValue ? 3 : 2];
         for (size_t i = HasValue ? 4 : 3; i < entry.args.size(); ++i) {
-            const auto [key, value] = parseKeyValueArg(entry.args[i]).value();
+            const auto [key, value] = attribute(entry, i);
             if (key == "read_ports") q.read_ports = value;
             else if (key == "write_ports") q.write_ports = value;
             else if (key == "priority_bits") q.priority_bits = value;
-            else if (key == "hash") parseKeyHash(q, value, entry);
             else if (key == "order") q.order = value;
             else if (key == "mode") q.mode = value;
+        }
+        if (entry.hash) {
+            q.hash_type = entry.hash->type;
+            q.hash_expr = entry.hash->expr;
         }
         context.temp.priority_queues.push_back(std::move(q));
     }
@@ -757,14 +613,14 @@ static VCPPModuleAutoRegisterHandler<VCPPModulePriorityQueue<true>> register_pri
 class VCPPModuleIDPool : public VCPPModuleHandler {
 public:
     string name() const override { return "IDPOOL"; }
-    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
+    void run(VCPPModuleContext &context, const Declaration &entry) override {
         if (entry.has_body) throw VulException("IDPOOL does not accept a body");
         VulTempIDPool pool;
         pool.name = entry.args[0];
         context.declareName(pool.name, name(), entry);
         pool.size = entry.args[1];
         for (size_t i = 2; i < entry.args.size(); ++i) {
-            const auto [key, value] = parseKeyValueArg(entry.args[i]).value();
+            const auto [key, value] = attribute(entry, i);
             if (key == "alloc_ports") pool.alloc_ports = value;
             else if (key == "free_ports") pool.free_ports = value;
             else if (key == "policy") pool.policy = value;
@@ -779,7 +635,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleIDPool> register_id_pool;
 class VCPPModuleLinkedList : public VCPPModuleHandler {
 public:
     string name() const override { return "LINKEDLIST"; }
-    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
+    void run(VCPPModuleContext &context, const Declaration &entry) override {
         if (entry.has_body) throw VulException("LINKEDLIST does not accept a body");
         VulTempLinkedList list;
         list.name = entry.args[0];
@@ -787,7 +643,7 @@ public:
         list.type = entry.args[1];
         list.depth = entry.args[2];
         for (size_t i = 3; i < entry.args.size(); ++i) {
-            const auto [key, value] = parseKeyValueArg(entry.args[i]).value();
+            const auto [key, value] = attribute(entry, i);
             if (key == "read_ports") list.read_ports = value;
             else if (key == "write_ports") list.write_ports = value;
             else if (key == "mode") list.mode = value;
@@ -811,7 +667,7 @@ public:
     string name() const override {
         return Sync ? (HasValue ? "SYNCMAP" : "SYNCSET") : (HasValue ? "MAP" : "SET");
     }
-    void run(VCPPModuleContext &context, const MacroEntry &entry) override {
+    void run(VCPPModuleContext &context, const Declaration &entry) override {
         if (entry.has_body) throw VulException(name() + " does not accept a body");
         VulTempMap table;
         table.sync = Sync;
@@ -820,14 +676,17 @@ public:
         table.key = entry.args[1];
         if (HasValue) table.value = entry.args[2];
         for (size_t i = HasValue ? 3 : 2; i < entry.args.size(); ++i) {
-            const auto [key, value] = parseKeyValueArg(entry.args[i]).value();
+            const auto [key, value] = attribute(entry, i);
             if (key == "ways") table.ways = value;
             else if (key == "sets") table.sets = value;
             else if (key == "read_ports") table.read_ports = value;
             else if (key == "write_ports") table.write_ports = value;
             else if (key == "policy") table.policy = value;
             else if (key == "mode") table.mode = value;
-            else if (key == "hash") parseKeyHash(table, value, entry);
+        }
+        if (entry.hash) {
+            table.hash_type = entry.hash->type;
+            table.hash_expr = entry.hash->expr;
         }
         context.temp.maps.push_back(std::move(table));
     }
@@ -841,7 +700,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleMap<true, true>> register_syncmap
 class VCPPModuleQUEUE : public VCPPModuleHandler {
 public:
     virtual string name() const { return "QUEUE"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() < 3) {
             throw VulException("QUEUE requires at least 3 arguments at " + context.getOriginalPosition(entry.pos));
         }
@@ -875,7 +734,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleQUEUE> _auto_register_QUEUE_handl
 class VCPPModuleHELPER : public VCPPModuleHandler {
 public:
     virtual string name() const { return "HELPER"; }
-    virtual void run(VCPPModuleContext &context, const MacroEntry &entry) {
+    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         if (entry.args.size() != 0) {
             throw VulException("HELPER does not take any arguments at " + context.getOriginalPosition(entry.pos));
         }
