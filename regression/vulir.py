@@ -70,6 +70,7 @@ QUERY(readValue, Int<WIDTH>) {return value.get();}
 /*计🙂*/PARAMETER(WIDTH, UNBOUND + 1);
 WHEN(false) { CHILD_INSTANCE(Missing, child); }
 """, encoding="utf-8")
+    run("vulir_editor")
     run("vulir_reader", symbolic)
     component_library(work / "library")
     run("vulir_tests", work)

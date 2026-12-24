@@ -26,6 +26,7 @@
 
 | 测试程序 | 检查内容 |
 | --- | --- |
+| [vulir_editor](vulir_editor.cpp) | 仅链接模型，检查投影与深度、补丁的缺省和空值、结构顺序、复制映射及来源、条件歧义、连接与实例编辑、版本切换和批次回滚。可在 MODEL 配置运行 `cmake --build build-model --target vulir_editor --parallel 2 && build-model/vulir_editor`。真实 prodcon 的惰性和已装入引用查询在 `vulir_tests` 中覆盖。 |
 | [vulir_reader](vulir_reader.cpp) | 只链接文本前端和模型，检查符号表达式、未选分支和 UTF-16 坐标。 |
 | [vulir_native](vulir_native.cpp) | 直接链接 RTL 后端，手工构造没有源文件的设计并生成 RTL，检查头文件常量、类型、辅助代码位置和跨文件重名。[校验用例](vulir_validation.cpp) 核对格式与语法的边界、错误码、嵌套节点路径、ID 和异常接口。[特化用例](vulir_specialize.cpp) 核对绑定、局部类型、数组坐标、条件选择和 Tick 顺序与位置。 |
 | [vulir_tests](vulir_tests.cpp) | 检查测试台端口的语义错误定位以及示例、组件和回归工程的节点覆盖，对每个节点执行删除、查询、撤销、重做和来源恢复检查。移除源码信息后验证版本选择、接口预览、组件实现、跨时钟连接、[结构字段](vulir_fields.cpp)和[两类流水线](vulir_pipelines.cpp)。 |

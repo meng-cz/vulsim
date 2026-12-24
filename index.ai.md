@@ -633,6 +633,8 @@
 | [model.hpp](src/vulir/model.hpp)、[kinds.cpp](src/vulir/kinds.cpp) | VULIR 0.1 的文档、入口、导入槽、来源、四种单元和 57 种声明。节点表定义类别、上下文和标量字段。 |
 | [input.hpp](src/vulir/input.hpp) | `Design` 分离文档和外部环境。`UnitView` 只读借用单元和环境。`UnitLookup` 按逻辑模块名提供单元，下次调用前复制为拥有存储的 `UnitBundle`。 |
 | [operations.hpp](src/vulir/operations.hpp)、[operations.cpp](src/vulir/operations.cpp) | `Project::execute` 按命令类型创建注册的处理器，查询返回副本。`readRevision` 取得独立设计和本次解析器。`applyBatch` 在工作副本上按序执行，末尾检查一次格式，成功产生一个撤销单元。`undo` 和 `redo` 复用处理器恢复设计与关联信息。 |
+| [commands.hpp](src/vulir/commands.hpp)、[editor_internal.hpp](src/vulir/editor_internal.hpp) | 编辑器命令、返回值、树内位置和来源管理。[queries.cpp](src/vulir/queries.cpp) 按作用域、字段和深度投影，[patch.cpp](src/vulir/patch.cpp) 交换局部字段，[tree.cpp](src/vulir/tree.cpp) 移动、复制、包装与提升节点。 |
+| [references.cpp](src/vulir/references.cpp)、[hardware.cpp](src/vulir/hardware.cpp) | 已加载声明的结构引用及覆盖范围，普通和异步连接、实例、绑定、版本和端口编辑。见[编辑器命令](doc/vulir/08-editor.md)和[模型测试](regression/vulir_editor.cpp)。 |
 | [diagnostic.hpp](src/vulir/diagnostic.hpp)、[navigation.cpp](src/vulir/navigation.cpp) | `ErrorCode` 统一整数和错误名。`Diagnostic` 携带消息、JSON Pointer、单元及节点 ID。`locate` 和 `visitElements` 遍历文档定位元素。 |
 | [validate.cpp](src/vulir/validate.cpp) | `checkFormat` 接受未完成的树。`checkSyntax` 对所有分支检查版本、作用域、端点、入口、依赖和来源。`validate` 与 `validateUnit` 提供抛异常接口。`headerOrder` 在依赖相同的情况下按原始单元顺序处理。 |
 | [declaration.cpp](src/vulir/declaration.cpp)、[fields.cpp](src/vulir/fields.cpp) | 为每次特化生成独立可变的 `Declaration`。普通和异步端点、队列端、子实例选择器及维度直接传到模块静态化。声明序号与源码坐标分开，嵌套作用域、字段、绑定、哈希和复位代码已结构化。 |

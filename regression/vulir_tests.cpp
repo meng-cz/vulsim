@@ -32,6 +32,12 @@ void detach(Design &design) {
 void prodcon() {
     auto project = vulcpp::readProject({}, {}, "example/prodcon/Main.utb");
     check(!project.canUndo() && !project.canRedo(), "fresh import must have an empty history");
+    const auto topUnit = project.execute(ListUnits{"module"}).get<Rows>().items.at(0);
+    const auto topId = std::get<string>(topUnit.at("id"));
+    const auto cons = project.execute(FindByName{topId,"cons"}).get<Rows>().items.at(0);
+    const auto instanceId = std::get<string>(cons.at("id"));
+    const auto partial = project.execute(FindReferences{instanceId}).get<References>();
+    check(!partial.complete && partial.ids.size()==2 && !project.canUndo(), "prodcon lazy reference coverage");
     const auto id = project.document().units.back().decls.back().id;
     const auto original = project.execute(GetNode{id});
     check(original.ok() && project.document().origins.contains(id), "imported declaration");
@@ -50,6 +56,14 @@ void prodcon() {
     for (const string child : {"Producer", "Consumer"})
         vulcpp::readUnit(design, child, fs::path("example/prodcon") / (child + ".vul"), FileRole::Module);
     detach(design);
+    Project editor;
+    check(editor.execute(ReplaceDesign{design}).ok(),"install loaded prodcon");
+    const auto resolved = editor.execute(FindReferences{instanceId}).get<References>();
+    check(resolved.complete && resolved.ids==partial.ids, "prodcon loaded structural references");
+    auto first = editor.execute(GetConnectionEndpoints{resolved.ids.front()}).get<References>();
+    check(first.from && first.to && first.to->port=="recv" && first.edges.size()==4, "prodcon endpoints");
+    check(editor.execute(DisconnectAll{instanceId}).ok() && editor.undo().ok() &&
+          editor.analyze().ok(), "prodcon routing after undo");
     auto &decls = design.document.units.back().decls;
     check(decls.size() == 4 && decls[1].attrs.at("name") == "even_ready" &&
           decls[2].kind == "version" && decls[3].kind == "version", "both Consumer implementations");

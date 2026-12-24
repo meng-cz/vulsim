@@ -1,6 +1,6 @@
 #pragma once
 
-#include "input.hpp"
+#include "commands.hpp"
 #include "validate.hpp"
 #include <limits>
 #include <memory>
@@ -9,14 +9,6 @@
 #include <variant>
 
 namespace vulir {
-
-// Commands are values. A fresh handler belongs to one execution in one project.
-struct VulOperation {
-    virtual ~VulOperation() = default;
-};
-
-enum class ChildList { Decls, Endpoints, States };
-inline constexpr size_t append = std::numeric_limits<size_t>::max();
 
 struct AddUnit final : VulOperation {
     Unit unit;
@@ -32,12 +24,6 @@ struct AddNode final : VulOperation {
     size_t index;
     AddNode(string parent_id, Node node, ChildList list = ChildList::Decls, size_t index = append)
         : parent_id(std::move(parent_id)), node(std::move(node)), list(list), index(index) {}
-};
-
-// The tag gives each command its own dispatch identity, even for identical payloads.
-template<class Tag, class T> struct Command final : VulOperation {
-    T value;
-    explicit Command(T value) : value(std::move(value)) {}
 };
 
 using UpdateUnit = Command<struct UpdateUnitTag, Unit>;
@@ -70,10 +56,12 @@ struct GetEntry final : VulOperation {};
 struct GetDesign final : VulOperation {};
 struct GetEnvironment final : VulOperation {};
 
-using QueryValue = std::variant<std::monostate, Unit, Node, Import, Entry, vector<Origin>, Design, Environment>;
+using QueryValue = std::variant<std::monostate, Unit, Node, Import, Entry, vector<Origin>, Design, Environment,
+                                Rows, NodeLocation, Statistics, IdMap, References, vector<Node>, vector<Binding>>;
 struct OperationResult {
     Diagnostic status;
     QueryValue value;
+    uint64_t revision = 0;
     bool ok() const noexcept { return status.ok(); }
     template<class T> const T &get() const & { return std::get<T>(value); }
     template<class T> T get() && { return std::get<T>(std::move(value)); }
@@ -154,6 +142,8 @@ public:
     const Design &design() const { return design_; }
     OperationResult execute(const VulOperation &);
     Diagnostic applyBatch(uint64_t baseRevision, const vector<const VulOperation *> &);
+    Diagnostic applyBatch(uint64_t baseRevision, const vector<const VulOperation *> &,
+                          vector<OperationResult> &results);
     uint64_t revision() const { return revision_; }
     uint64_t formatChecks() const { return checks_; }
     Revision readRevision() const { return {revision_, generation_, design_, freshLookup()}; }
@@ -198,7 +188,7 @@ private:
         vector<std::unique_ptr<VulOperationHandler>> handlers;
         LookupFactory before, after;
     };
-    OperationResult change(const vector<const VulOperation *> &, bool batch);
+    OperationResult change(const vector<const VulOperation *> &, bool batch, vector<OperationResult> *results = nullptr);
     using History = vector<Edit>;
     History undo_, redo_;
 };

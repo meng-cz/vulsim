@@ -9,10 +9,12 @@
 `p.execute(op)` 接受 `const VulOperation &`，返回 `OperationResult`。先检查 `result.ok()`。失败时从 `result.status` 读取错误码、消息和位置，详见[检查与诊断](04-validation.md)。
 
 - 查询成功后，用 `result.get<T>()` 读取表中的成功值。结果对象持有查询时的副本。左值调用返回 `const T &`，右值调用移出 `T`。类型不匹配会抛出 `std::bad_variant_access`。
-- 内置写命令的成功值均为 `std::monostate`，表中记为「无」。只需检查状态。
+- 下表中基础写命令的成功值均为 `std::monostate`，表中记为「无」。只需检查状态。
 - `p.document()` 和 `p.design()` 直接返回工程内的只读引用。编辑可能使容器元素的引用失效。跨编辑保留对象时，用查询命令取得副本。
 
-## 21 项内置命令
+`result.revision` 是命令返回时的工程修订。除本章的 21 项基础命令外，[编辑器命令](08-editor.md)提供字段投影、局部补丁、移动、复制、结构引用及硬件专用操作。复制命令会返回 `IdMap`。
+
+## 21 项基础命令
 
 参数按构造顺序排列，省略了 `vulir::` 前缀。表中列出各命令常见的失败原因。所有写操作还须通过文档格式检查。
 
@@ -89,6 +91,8 @@ if (status.ok()) {
 ```
 
 `applyBatch` 只借用调用期间的命令指针。过期修订、空指针、查询或任一命令失败时整批失败。命令依次作用于临时设计，后续命令能引用刚创建的对象。批末只做一次全篇格式检查，成功后占一个撤销位置。`formatChecks()` 可观察编辑提交时调用格式检查的累计次数。文本导入一次装入完整声明树，加载后没有可撤销记录。
+
+需要复制映射等返回值时，使用 `vector<OperationResult> results;` 并调用 `p.applyBatch(base, operations, results)`。成功时按命令顺序返回结果，所有结果的 `revision` 都是同一个提交修订。失败及空批次会清空 `results`。
 
 ## 回滚、撤销与重做
 

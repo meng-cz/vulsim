@@ -22,12 +22,17 @@ endif()
 # utilities. Neither target links the other. Only the drivers compose them.
 add_library(vul_common STATIC src/errormsg.cpp src/type.cpp src/cppparse/source.cpp)
 add_library(vulir_model STATIC src/vulir/kinds.cpp src/vulir/validate.cpp src/vulir/arguments.cpp
-    src/vulir/navigation.cpp src/vulir/operations.cpp)
+    src/vulir/navigation.cpp src/vulir/operations.cpp src/vulir/queries.cpp
+    src/vulir/patch.cpp src/vulir/tree.cpp src/vulir/references.cpp src/vulir/hardware.cpp)
 target_link_libraries(vulir_model PUBLIC vul_common)
 target_include_directories(vul_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(vul_common PUBLIC cxx_std_20)
 add_executable(vulmodel_consumer regression/vulcore_consumer/model.cpp)
 target_link_libraries(vulmodel_consumer PRIVATE vulir_model)
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    add_executable(vulir_editor regression/vulir_editor.cpp)
+    target_link_libraries(vulir_editor PRIVATE vulir_model)
+endif()
 if(VUL_BUILD_PROFILE STREQUAL "MODEL")
     return()
 endif()

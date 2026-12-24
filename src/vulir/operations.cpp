@@ -1,5 +1,6 @@
 #include "operations.hpp"
 #include "navigation.hpp"
+#include "editor_internal.hpp"
 
 #include <algorithm>
 #include <set>
@@ -8,6 +9,7 @@
 namespace vulir {
 namespace {
 using enum ErrorCode;
+using namespace editing;
 using Handler = VulOperationHandler;
 
 auto &registry() {
@@ -22,113 +24,6 @@ OperationResult missing(const string &key) {
 OperationResult outOfRange(const string &path) {
     return {failure(IR_INDEX, "Insertion index exceeds list size", path)};
 }
-
-template<class T>
-void exchangeItem(vector<T> &items, size_t index, optional<T> &saved) {
-    if (saved) {
-        items.insert(items.begin() + index, std::move(*saved));
-        saved.reset();
-    } else {
-        saved.emplace(std::move(items.at(index)));
-        items.erase(items.begin() + index);
-    }
-}
-
-// Edits store indices, never references to vector elements. More recent
-// edits are always undone before an older command uses its indices again.
-struct Site {
-    size_t unit;
-    struct Step { ChildList list; size_t index; };
-    vector<Step> steps;
-
-    template<class D> auto &children(D &doc, ChildList list) const {
-        auto *nodes = &doc.units.at(unit).decls;
-        for (size_t i = 0; i < steps.size(); ++i) {
-            auto &node = nodes->at(steps[i].index);
-            const auto next = i + 1 < steps.size() ? steps[i + 1].list : list;
-            nodes = next == ChildList::Endpoints ? &node.endpoints :
-                    next == ChildList::States ? &node.states : &node.decls;
-        }
-        return *nodes;
-    }
-    template<class D> auto &node(D &doc) const {
-        auto parent = *this;
-        const auto step = parent.steps.back();
-        parent.steps.pop_back();
-        return parent.children(doc, step.list).at(step.index);
-    }
-
-    bool find(const vector<Node> &nodes, ChildList list, const string &id) {
-        for (size_t i = 0; i < nodes.size(); ++i) {
-            const auto &n = nodes[i];
-            steps.push_back({list, i});
-            if (n.id == id || find(n.decls, ChildList::Decls, id) ||
-                find(n.endpoints, ChildList::Endpoints, id) || find(n.states, ChildList::States, id))
-                return true;
-            steps.pop_back();
-        }
-        return false;
-    }
-};
-
-optional<Site> findSite(const Document &doc, const string &id) {
-    for (size_t i = 0; i < doc.units.size(); ++i) {
-        Site site{i, {}};
-        auto &unit = doc.units[i];
-        if (unit.id == id || site.find(unit.decls, ChildList::Decls, id)) return site;
-    }
-    return {};
-}
-
-template<class Map>
-void exchangeKey(Map &live, Map &saved, const string &id) {
-    auto old = live.extract(id);
-    auto next = saved.extract(id);
-    if (next) live.insert(std::move(next));
-    if (old) saved.insert(std::move(old));
-}
-
-template<class Visit>
-void subtreeIds(const Node &node, const Visit &visit) {
-    visit(node.id);
-    for (auto children : {&node.decls, &node.states, &node.endpoints})
-        for (const auto &child : *children) subtreeIds(child, visit);
-}
-
-// A replacement retains identity-based origins. Removed descendants and
-// obsolete compiler offsets travel with the command and return on undo.
-struct Metadata {
-    string unit;
-    bool whole_unit = false;
-    std::set<string> removed;
-    std::set<string> changed;
-    std::map<string, vector<Origin>> origins;
-    Environment saved;
-    SourceInfo positions;
-
-    explicit Metadata(string unit) : unit(std::move(unit)) {}
-    void collect(const Node &node, bool before) {
-        subtreeIds(node, [&](const string &id) {
-            if (before) {
-                changed.insert(id);
-                removed.insert(id);
-            } else removed.erase(id);
-        });
-    }
-    void exchange(Design &design) {
-        for (const auto &id : removed) exchangeKey(design.document.origins, origins, id);
-        auto &env = design.environment;
-        if (whole_unit) {
-            exchangeKey(env.sources, saved.sources, unit);
-            if (removed.contains(unit)) exchangeKey(env.simulation_headers, saved.simulation_headers, unit);
-        } else if (auto it = env.sources.find(unit); it != env.sources.end()) {
-            for (const auto &id : changed) {
-                exchangeKey(it->second.declarations, positions.declarations, id);
-                exchangeKey(it->second.code, positions.code, id);
-            }
-        }
-    }
-};
 
 class AddUnitHandler final : public OperationHandler<AddUnit> {
     OperationResult plan(const Design &d, const AddUnit &op) override {
@@ -368,6 +263,22 @@ class SetEnvironmentHandler final : public OperationHandler<SetEnvironment> {
 RegisterOperation<SetEnvironment, SetEnvironmentHandler> setEnvironment;
 } // namespace
 
+void editing::Editor::delegate(const Design &d, const VulOperation &op) {
+    auto child = registry().at(typeid(op))();
+    auto result = child->prepare(d,op);
+    if (!result.ok()) raiseDiagnostic(result.status);
+    require(child->changesDesign(), ErrorCode::IR_INTERNAL, "Expected a write command");
+    if (!children_) {
+        children_ = std::make_shared<vector<std::unique_ptr<VulOperationHandler>>>();
+        reversible([ops = children_](Design &live) {
+            for (auto &op : *ops) op->forward(live);
+        }, [ops = children_](Design &live) {
+            for (auto it = ops->rbegin(); it != ops->rend(); ++it) (*it)->reverse(live);
+        });
+    }
+    children_->push_back(std::move(child));
+}
+
 bool VulOperationHandler::registerHandler(std::type_index type, Factory factory) {
     if (!factory || !registry().emplace(type, factory).second)
         throw std::logic_error("Invalid or duplicate VULIR operation registration");
@@ -375,7 +286,9 @@ bool VulOperationHandler::registerHandler(std::type_index type, Factory factory)
 }
 
 OperationResult Project::execute(const VulOperation &op) {
-    return change({&op}, false);
+    auto result = change({&op}, false);
+    result.revision = revision_;
+    return result;
 }
 
 Diagnostic Project::applyBatch(uint64_t base, const vector<const VulOperation *> &operations) {
@@ -384,8 +297,32 @@ Diagnostic Project::applyBatch(uint64_t base, const vector<const VulOperation *>
     return change(operations, true).status;
 }
 
-OperationResult Project::change(const vector<const VulOperation *> &operations, bool batch) {
-    Edit edit{{}, provider_, provider_};
+Diagnostic Project::applyBatch(uint64_t base, const vector<const VulOperation *> &operations,
+                               vector<OperationResult> &results) {
+    results.clear();
+    if (base != revision_) return failure(IR_BIND, "Stale project revision");
+    if (operations.empty()) return {};
+    vector<OperationResult> pending;
+    auto status = change(operations,true,&pending).status;
+    if (status.ok()) {
+        for (auto &entry : pending) entry.revision = revision_;
+        results.swap(pending);
+    }
+    return status;
+}
+
+OperationResult Project::change(const vector<const VulOperation *> &operations, bool batch,
+                                vector<OperationResult> *results) {
+    // Explicit registration keeps the command groups reachable in static libraries.
+    [[maybe_unused]] static const bool registered = [] {
+        editing::registerQueries();
+        editing::registerPatches();
+        editing::registerTree();
+        editing::registerRelations();
+        editing::registerHardware();
+        return true;
+    }();
+    Edit edit;
     optional<Design> working;
     OperationResult result;
     try {
@@ -401,8 +338,12 @@ OperationResult Project::change(const vector<const VulOperation *> &operations, 
                 if (batch) return {failure(IR_UNSUPPORTED, "Batch requires write operations")};
                 return result;
             }
-            if (!working) working.emplace(design_);
+            if (!working) {
+                working.emplace(design_);
+                edit.before = edit.after = provider_;
+            }
             handler->forward(*working);
+            if (results) results->push_back(std::move(result));
             edit.handlers.push_back(std::move(handler));
             if (dynamic_cast<const ReplaceDesign *>(op)) edit.after = {};
         }
@@ -418,6 +359,7 @@ OperationResult Project::change(const vector<const VulOperation *> &operations, 
         ++generation_;
         ++revision_;
         redo_.clear();
+        if (results) return {};
         return result;
     } catch (const std::exception &error) {
         return {diagnose(document(), error)};
