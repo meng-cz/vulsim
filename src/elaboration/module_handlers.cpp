@@ -86,19 +86,13 @@ class VCPPModuleREGISTER : public VCPPModuleHandler {
 public:
     virtual string name() const { return "REGISTER"; }
     virtual void run(VCPPModuleContext &context, const Declaration &entry) {
-        if (entry.args.size() < 2) {
-            throw VulException("REGISTER requires at least 2 arguments at " + context.getOriginalPosition(entry.pos));
-        }
         VulTempRegister reg;
         reg.declaration_loc = context.toDebugLoc(entry.pos);
-        reg.name = entry.args[0];
-        reg.type = entry.args[1];
+        reg.name = entry.attrs.at("name");
+        reg.type = entry.attrs.at("type");
         context.declareName(reg.name, "REGISTER", entry);
-        for (size_t i = 2; i < entry.args.size(); ++i) {
-            const auto [key, value] = attribute(entry, i);
-            if (key == "ports") reg.portnum = value;
-            else if (key == "dims") appendDimList(reg.dims, value);
-        }
+        if (entry.attrs.contains("ports")) reg.portnum = entry.attrs.at("ports");
+        if (entry.dims) reg.dims = *entry.dims;
         reg.reset_codelines = entry.body;
         reg.reset_codelines_debug = context.bodyDebugLocs(entry);
         context.temp.registers.push_back(std::move(reg));
@@ -332,44 +326,22 @@ class VCPPModuleCHILD_INSTANCE : public VCPPModuleHandler {
 public:
     virtual string name() const { return "CHILD_INSTANCE"; }
     virtual void run(VCPPModuleContext &context, const Declaration &entry) {
-        if (entry.args.size() < 2) {
-            throw VulException("CHILD_INSTANCE requires at least 2 arguments at " + context.getOriginalPosition(entry.pos));
-        }
+        const auto &attrs = entry.attrs;
         VulTempInstance inst;
-        inst.name = entry.args[1];
-        inst.module_name = entry.args[0];
+        if (entry.dims) inst.array_dims = *entry.dims;
+        inst.name = attrs.at("name");
+        inst.module_name = attrs.at("module");
         context.declareName(inst.name, "CHILD_INSTANCE", entry);
-        for (size_t i = 2; i < entry.args.size(); ++i) {
-            const string &param_override_raw = entry.args[i];
-            auto attr = parseKeyValueArg(param_override_raw);
-            if (!attr) {
-                throw VulException("invalid parameter override '" + param_override_raw + "' at " + context.getOriginalPosition(entry.pos));
-            }
-            if (attr->first == "dims") {
-                appendDimList(inst.array_dims, attr->second);
-                continue;
-            }
-            if (attr->first == "clock_domain") {
-                const auto &id = attr->second;
-                if (id.empty() || !std::isalpha(static_cast<unsigned char>(id.front())) ||
-                    !std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; }) ||
-                    id.find("__") != string::npos)
-                    throw VulException("Invalid clock_domain identifier: " + id);
-                inst.clock_domain = id;
-                continue;
-            }
-            if (attr->first == "clock_phase") {
-                inst.clock_phase = attr->second;
-                continue;
-            }
-            if (attr->first == "clock_div") {
-                if (!inst.clock_div.empty() || attr->second.empty())
-                    throw VulException("Invalid or duplicate CHILD_INSTANCE clock_div");
-                inst.clock_div = attr->second;
-                continue;
-            }
-            throw VulException("Unexpected child attribute: " + attr->first);
+        if (attrs.contains("clock_domain")) {
+            const auto &id = attrs.at("clock_domain");
+            if (id.empty() || !std::isalpha(static_cast<unsigned char>(id.front())) ||
+                !std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isalnum(c) || c == '_'; }) ||
+                id.find("__") != string::npos)
+                throw VulException("Invalid clock_domain identifier: " + id);
+            inst.clock_domain = id;
         }
+        if (attrs.contains("clock_phase")) inst.clock_phase = attrs.at("clock_phase");
+        if (attrs.contains("clock_div")) inst.clock_div = attrs.at("clock_div");
         context.temp.instances.push_back(std::move(inst));
     }
 };
@@ -379,26 +351,14 @@ class VCPPModuleUSE_CHILD_SERVICE : public VCPPModuleHandler {
 public:
     virtual string name() const { return "USE_CHILD_SERVICE"; }
     virtual void run(VCPPModuleContext &context, const Declaration &entry) {
-        if (entry.args.size() < 3) {
-            throw VulException("USE_CHILD_SERVICE requires at least 3 arguments at " + context.getOriginalPosition(entry.pos));
-        }
-        vector<string> dims;
-        bool has_dims = false;
-        for (size_t i = 3; i < entry.args.size(); ++i) {
-            auto attr = parseKeyValueArg(entry.args[i]);
-            if (isAttrKey(attr, "dims")) {
-                has_dims = true;
-                appendDimList(dims, attr->second);
-            }
-        }
         VulTempChildServiceUse use;
-        use.instance_expr = entry.args[0];
-        use.service_name = entry.args[1];
-        use.alias_name = entry.args[2];
+        use.child = entry.child.value();
+        use.service_name = entry.attrs.at("port");
+        use.alias_name = entry.attrs.at("alias");
         use.signature.name = use.alias_name;
         use.signature.fields = entry.fields;
-        use.dims = std::move(dims);
-        use.has_dims = has_dims;
+        if (entry.dims) use.dims = *entry.dims;
+        use.has_dims = entry.dims.has_value();
         context.declareName(use.alias_name, "USE_CHILD_SERVICE", entry);
         context.temp.child_service_uses.push_back(std::move(use));
     }
@@ -409,97 +369,36 @@ class VCPPModuleUSE_CHILD_QUERY : public VCPPModuleHandler {
 public:
     virtual string name() const { return "USE_CHILD_QUERY"; }
     virtual void run(VCPPModuleContext &context, const Declaration &entry) {
-        if (entry.args.size() < 4) {
-            throw VulException("USE_CHILD_QUERY requires at least 4 arguments at " + context.getOriginalPosition(entry.pos));
-        }
-        vector<string> dims;
-        bool has_dims = false;
-        for (size_t i = 4; i < entry.args.size(); ++i) {
-            auto attr = parseKeyValueArg(entry.args[i]);
-            if (isAttrKey(attr, "dims")) {
-                has_dims = true;
-                appendDimList(dims, attr->second);
-            }
-        }
         VulTempChildQueryUse use;
-        use.instance_expr = entry.args[0];
-        use.query_name = entry.args[1];
-        use.alias_name = entry.args[2];
-        use.ret_type = entry.args[3];
-        use.dims = std::move(dims);
-        use.has_dims = has_dims;
+        use.child = entry.child.value();
+        use.query_name = entry.attrs.at("port");
+        use.alias_name = entry.attrs.at("alias");
+        use.ret_type = entry.attrs.at("type");
+        if (entry.dims) use.dims = *entry.dims;
+        use.has_dims = entry.dims.has_value();
         context.declareName(use.alias_name, "USE_CHILD_QUERY", entry);
         context.temp.child_query_uses.push_back(std::move(use));
     }
 };
 static VCPPModuleAutoRegisterHandler<VCPPModuleUSE_CHILD_QUERY> _auto_register_USE_CHILD_QUERY_handler;
 
-class VCPPModuleCONNECT_CR_CS : public VCPPModuleHandler {
-public:
-    virtual string name() const { return "CONNECT_CR_CS"; }
-    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
-        if (entry.args.size() != 4) {
-            throw VulException("CONNECT_CR_CS requires exactly 4 arguments at " + context.getOriginalPosition(entry.pos));
-        }
-        VulReqServConnection conn;
-        conn.source_loc = context.toDebugLoc(entry.pos);
-        conn.req_instance = entry.args[0];
-        conn.req_name = entry.args[1];
-        conn.serv_instance = entry.args[2];
-        conn.serv_name = entry.args[3];
-        context.temp.req_connections.push_back(std::move(conn));
+class ConnectionHandler : public VCPPModuleHandler {
+    void run(VCPPModuleContext &context, const Declaration &entry) override {
+        context.temp.req_connections.push_back({entry.from.value(), entry.to.value(), context.toDebugLoc(entry.pos)});
     }
 };
 
-class VCPPModuleCONNECT_CR_S : public VCPPModuleHandler {
-public:
-    virtual string name() const { return "CONNECT_CR_S"; }
-    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
-        if (entry.args.size() != 3) {
-            throw VulException("CONNECT_CR_S requires exactly 3 arguments at " + context.getOriginalPosition(entry.pos));
-        }
-        VulReqServConnection conn;
-        conn.source_loc = context.toDebugLoc(entry.pos);
-        conn.req_instance = entry.args[0];
-        conn.req_name = entry.args[1];
-        conn.serv_instance = "";
-        conn.serv_name = entry.args[2];
-        context.temp.req_connections.push_back(std::move(conn));
-    }
+class VCPPModuleCONNECT_CR_CS : public ConnectionHandler {
+    string name() const override { return "CONNECT_CR_CS"; }
 };
-
-class VCPPModuleCONNECT_CR_R : public VCPPModuleHandler {
-public:
-    virtual string name() const { return "CONNECT_CR_R"; }
-    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
-        if (entry.args.size() != 3) {
-            throw VulException("CONNECT_CR_R requires exactly 3 arguments at " + context.getOriginalPosition(entry.pos));
-        }
-        VulReqServConnection conn;
-        conn.source_loc = context.toDebugLoc(entry.pos);
-        conn.req_instance = entry.args[0];
-        conn.req_name = entry.args[1];
-        conn.serv_instance = "";
-        conn.serv_name = entry.args[2];
-        context.temp.req_connections.push_back(std::move(conn));
-    }
+class VCPPModuleCONNECT_CR_R : public ConnectionHandler {
+    string name() const override { return "CONNECT_CR_R"; }
 };
-
-class VCPPModuleCONNECT_S_CS : public VCPPModuleHandler {
-public:
-    virtual string name() const { return "CONNECT_S_CS"; }
-    virtual void run(VCPPModuleContext &context, const Declaration &entry) {
-        if (entry.args.size() != 3) {
-            throw VulException("CONNECT_S_CS requires exactly 3 arguments at " + context.getOriginalPosition(entry.pos));
-        }
-        VulReqServConnection conn;
-        conn.source_loc = context.toDebugLoc(entry.pos);
-        conn.req_instance = "";
-        conn.req_name = entry.args[0];
-        conn.serv_instance = entry.args[1];
-        conn.serv_name = entry.args[2];
-        context.temp.req_connections.push_back(std::move(conn));
-    }
+class VCPPModuleCONNECT_CR_S : public ConnectionHandler {
+    string name() const override { return "CONNECT_CR_S"; }
+};
+class VCPPModuleCONNECT_S_CS : public ConnectionHandler {
+    string name() const override { return "CONNECT_S_CS"; }
 };
 
 static VCPPModuleAutoRegisterHandler<VCPPModuleCONNECT_CR_CS> _auto_register_CONNECT_CR_CS_handler;

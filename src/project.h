@@ -23,10 +23,12 @@
 #include <set>
 
 struct VulStaticModuleInstance;
+struct VulResource;
 
 enum class VulComponentBackend { Simulation, RTL };
 
 struct VulStaticProject {
+    std::map<string, std::shared_ptr<const VulResource>> resources;
     string                     project_dir_path; // Resolved directory for modules and resources.
     VulStaticConfigLib          global_configlib;
     std::set<string>            global_booleans;

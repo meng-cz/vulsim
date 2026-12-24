@@ -14,7 +14,7 @@
 
 #pragma once
 
-#include "bundlelib.h"
+#include "bundle_cpp.hpp"
 
 struct VulStaticTestHarnessModule;
 
@@ -24,8 +24,6 @@ string genCurrentTimeString();
 
 bool usesTestApi(const VulStaticTestHarnessModule &test);
 void appendTestApi(vector<string> &out, const VulStaticBundleLib &bundles);
-
-vector<string> genStaticBundle(const VulStaticBundle &bundle);
 
 vector<string> genStaticConfigHeaderCode(const VulStaticConfigLib &configlib);
 
@@ -40,10 +38,7 @@ vector<string> genStaticProjectHeaderCode(
 );
 
 namespace detail {
-inline const string CodeTab = "    ";
 vector<string> genHeaderPrelude();
-string _genStaticMemberTypeStr(const VulStaticBundleMember &member);
-vector<string> _genStaticBundle(const VulStaticBundle &bundle);
 } // namespace detail
 
 } // namespace simgen

@@ -5,16 +5,27 @@
 #include "project.h"
 
 namespace vulir {
+namespace detail { struct Archive; }
+class DesignView {
+    std::shared_ptr<const string> json_;
+public:
+    explicit DesignView(string json) : json_(std::make_shared<const string>(std::move(json))) {}
+    const string &json() const { return *json_; }
+};
 // The optional entry replaces the entire selection for this call only.
 // The backend override applies to analysis. Each generator sets its own.
 struct BuildOptions : EmitOptions {
     optional<Entry> entry;
     optional<VulComponentBackend> backend;
+    vector<Binding> topActuals;
     vulcomponent::Imports imports;
     vulcomponent::PackageReader packages;
     std::filesystem::path config_dir = "config";
     std::ostream *explain = nullptr;
     bool require_reachable = false;
+    // Optional generation token for host-managed providers (e.g. an editor buffer store).
+    std::function<uint64_t()> providerVersion;
+    detail::Archive *archive = nullptr;
 
     VulComponentBackend backendFor(const Document &doc) const {
         const auto &selected = entry ? entry : doc.entry;
@@ -31,11 +42,21 @@ struct ProjectStatus {
     Diagnostic status;
     optional<Entry> entry;
     optional<vulcomponent::BuildTarget> target;
+    uint64_t requestId = 0; // Process-local, never part of a snapshot or cache key.
     bool ok() const noexcept { return status.ok(); }
 };
 
+struct EffectiveActual {
+    string form, value;
+    bool request = false, harness = false;
+    bool isDefault() const { return !request && !harness; }
+};
+using EffectiveActuals = std::map<string, EffectiveActual>;
+
 struct Analysis : ProjectStatus {
     VulStaticProject project;
+    EffectiveActuals actuals;
+    DesignView view() const;
     vector<string> reachable, unreachable; // module unit IDs in document order
 };
 
@@ -72,5 +93,7 @@ void bindHeaders(VulStaticProject &, const Design &);
 VulStaticProject elaborate(const Design &, const vulcomponent::Imports &imports = {},
                            VulComponentBackend backend = VulComponentBackend::Simulation,
                            const string &library = {}, std::ostream *explain = nullptr,
-                           UnitLookup lookup = {}, vulcomponent::PackageReader packages = {});
+                           UnitLookup lookup = {}, vulcomponent::PackageReader packages = {},
+                           const vector<Binding> &topActuals = {}, EffectiveActuals *effective = nullptr,
+                           detail::Archive *archive = nullptr, std::ostream *events = nullptr);
 } // namespace vulir

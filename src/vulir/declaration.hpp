@@ -14,6 +14,11 @@ struct Declaration {
     std::size_t order = 0;
     Position pos{-1, -1};
     vector<string> args;
+    std::map<string, string> attrs;
+    optional<vector<string>> dims;
+    optional<Child> child;
+    optional<Endpoint> from, to;
+    optional<AsyncRef> left, right;
     bool has_body = false;
     vector<string> body;
     vector<Position> body_pos;
@@ -30,6 +35,6 @@ vector<Declaration> lowerDeclarations(UnitView, std::span<const Node>);
 inline vector<Declaration> lowerDeclarations(UnitView input) {
     return lowerDeclarations(input, input.unit.decls);
 }
-vector<Declaration> lowerActuals(UnitView);
+vector<Declaration> lowerActuals(const vector<Binding> &, const string &, const SourceInfo &);
 
 } // namespace vulir

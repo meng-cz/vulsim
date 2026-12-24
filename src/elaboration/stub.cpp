@@ -39,6 +39,14 @@ Json declarations(const vector<Declaration> &entries, const VCPPModuleContext &c
             attrs.allow_priority = service;
             bindSignature(entry, port, attrs);
             // Only the external authoring protocol needs textual field arguments.
+            if (entry.dims) {
+                string shape = "dims=[";
+                for (size_t i = 0; i < entry.dims->size(); ++i) {
+                    if (i) shape += ", ";
+                    shape += entry.dims->at(i);
+                }
+                item["args"].push_back(shape + "]");
+            }
             for (const auto &field : entry.fields)
                 item["args"].push_back((field.role == "arg" ? "ARG(" : "RESP(") + field.type + ") " + field.name);
             item["handshake"] = attrs.handshake.value_or(false);

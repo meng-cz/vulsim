@@ -19,6 +19,7 @@ struct EmitOptions {
     bool journal = false, release = false;
     bool circt = false, test_driver = false;
     unsigned processes = 1;
+    std::ostream *events = nullptr;
 };
 
 inline std::filesystem::path outputPath(const std::filesystem::path &root,

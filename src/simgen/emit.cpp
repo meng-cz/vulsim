@@ -173,7 +173,6 @@ void emitSim(VulStaticProject &project, const std::filesystem::path &out_path,
     if (!project.top_module_instance || !project.sim_top)
         throw VulException("Simulation requires a top module and a test harness");
     outputPath(out_path, options.program); // Also constrain the executable created by build.sh.
-    const std::filesystem::path proj_path(project.project_dir_path);
     const auto &trace_file = options.trace_file;
     const auto &trace_line = options.trace_line;
     const auto &break_file = options.break_file;
@@ -270,14 +269,8 @@ void emitSim(VulStaticProject &project, const std::filesystem::path &out_path,
         group.impl_debug.insert(group.impl_debug.end(), codes.impl_debug.begin(), codes.impl_debug.end());
         grouped_impl_paths[decl_path] = mod_instance->simImplPath();
         for (const auto &res_file : codes.resource_files) {
-            const auto package = mod_instance->component ? mod_instance->component->package : nullptr;
-            const auto output_resource = package ? package->simulationResourcePath(res_file) : std::filesystem::path(res_file);
-            const auto dst_file = outputPath(out_path, output_resource);
-            if (!copied_resources.insert(output_resource.generic_string()).second) continue;
-            const std::filesystem::path src_file = vulresource::findShallowestProjectResource(
-                package ? package->root : proj_path, res_file);
-            std::filesystem::create_directories(dst_file.parent_path());
-            std::filesystem::copy_file(src_file, dst_file);
+            if (copied_resources.insert(res_file).second)
+                vulresource::write(*project.resources.at(res_file), out_path);
         }
     }
 

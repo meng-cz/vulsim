@@ -103,7 +103,9 @@ void components(const fs::path &dir) {
                   "StepCounter provider");
             if (!rtl && i) {
                 check(lane.roms.at(0).init_path == "sim/table.hex" &&
-                      lane.children.at(0)->roms.at(0).init_path == "sim/private/table.hex",
+                      lane.children.at(0)->roms.at(0).init_path == "sim/private/table.hex" &&
+                      lane.roms.at(0).resource->bytes == "01\n02\n" &&
+                      lane.children.at(0)->roms.at(0).resource->bytes == "03\n04\n",
                       "package resources independent of source locations");
             }
         }

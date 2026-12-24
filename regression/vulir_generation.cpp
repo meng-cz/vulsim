@@ -2,6 +2,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <sstream>
 #include <stdexcept>
 
 namespace {
@@ -89,6 +91,23 @@ void materialize(const GeneratedFiles &result, const fs::path &root) {
 
 void testVulirGeneration(const std::filesystem::path &work) {
     using enum ProjectState;
+    auto childView = [](string width) {
+        Project p;
+        executeChecked(p, AddUnit{{"module","top","Top", {{"instance","use",{{"name","sub"},{"module","Child"}}}}}});
+        executeChecked(p, SelectTop{"Top"});
+        Unit child{"module","child","Child", {{"parameter","w",{{"name","WIDTH"},{"default",width}}}}};
+        Document bundle;
+        bundle.units = {{"header", "header"}, child};
+        p.setLookup([bundle, env=Environment{}](const string &name) -> optional<UnitView> {
+            if (name == "Child") return UnitView{bundle.units.back(),env,&bundle};
+            return {};
+        });
+        return p.analyze().view();
+    };
+    auto oldView = childView("8");
+    auto otherView = childView("13");
+    check(oldView.json().find("\"WIDTH\":8") != string::npos &&
+          otherView.json().find("\"WIDTH\":13") != string::npos, "provider isolation after project destruction");
     Project project, other;
     addCounter(project, "Counter", "8");
     addHarness(project);
@@ -98,6 +117,56 @@ void testVulirGeneration(const std::filesystem::path &work) {
     addCounter(other, "Alternate", "11");
     executeChecked(other, SelectTop{"Counter"});
 
+    auto log = [](const Project &input, string top) {
+        std::ostringstream events;
+        BuildOptions request;
+        request.entry = Entry{top};
+        request.events = &events;
+        auto analysis = input.analyze(request);
+        return std::pair{analysis.requestId,events.str()};
+    };
+    auto first = std::async(std::launch::async,log,std::cref(project),"Counter");
+    auto second = std::async(std::launch::async,log,std::cref(other),"Alternate");
+    auto a = first.get(), b = second.get();
+    check(a.first != b.first, "duplicate concurrent request ID");
+    check(a.second.find("Counter") != string::npos && a.second.find("Alternate") == string::npos &&
+          b.second.find("Alternate") != string::npos && b.second.find("Counter") == string::npos,
+          "request logs");
+    BuildOptions override;
+    override.entry = Entry{"Counter"};
+    for (int bits : {8, 13, 8}) {
+        override.topActuals = {{"WIDTH", "int", std::to_string(bits)}};
+        const auto result = project.analyze(override);
+        check(result.ok() && result.actuals.at("WIDTH").request &&
+              result.actuals.at("WIDTH").value == std::to_string(bits), "request binding");
+        contains(project.rtlgen(override), "top.sv", "[" + std::to_string(bits - 1) + ":0] readValue__query__");
+    }
+    check(project.analyze().actuals.at("WIDTH").isDefault() && project.document().entry->harness &&
+          project.undo().ok() && !project.document().entry && project.redo().ok(), "override changed history");
+    Project configured;
+    addCounter(configured, "Counter", "UNBOUND");
+    addHarness(configured);
+    executeChecked(configured, SelectTop{"Counter", "bench"});
+    auto bench = executeChecked(configured, GetUnit{"bench"}).get<Unit>();
+    bench.actuals = {{"WIDTH", "int", "10+3"}};
+    bench.decls.front().attrs["type"] = "Int<13>";
+    executeChecked(configured, UpdateUnit{bench});
+    executeChecked(configured, AddNode{"Counter", {"bool_parameter", "flag", {{"name","FLAG"},{"default","false"}}}});
+    executeChecked(configured, AddNode{"Counter", {"type_parameter", "T", {{"name","T"}}}});
+    Node mode{"option_parameter", "mode", {{"name","MODE"},{"default","Fast"}}};
+    mode.items = {"Fast", "Slow"};
+    executeChecked(configured, AddNode{"Counter", mode});
+    check(!configured.analyze().ok(), "required type");
+    override.entry.reset();
+    override.topActuals = {{"WIDTH","int","13"}, {"T","type","Int<4>"}, {"FLAG","bool","true"}, {"MODE","option","Slow"}};
+    auto merged = configured.analyze(override);
+    check(merged.ok(), merged.status.message);
+    check(merged.actuals.at("WIDTH").request && merged.actuals.at("WIDTH").harness &&
+          merged.actuals.at("MODE").value == "Slow" && merged.actuals.at("FLAG").form == "bool" &&
+          merged.actuals.at("T").value == "Int<4>", "merged actuals");
+    contains(configured.rtlgen(override), "sim/top.sv", "[12:0] readValue__query__");
+    override.topActuals.front().value = "8";
+    check(!configured.analyze(override).ok(), "conflicting actuals");
     const auto sim = project.simgen();
     check(sim.ok() && sim.state == Buildable && sim.entry->harness == "bench" &&
           sim.target->backend == "sim", "simulation target");
@@ -202,6 +271,7 @@ void testVulirGeneration(const std::filesystem::path &work) {
     resources.project_dir = (work / "assets").string();
     resources.assets["data"] = "tables/image.hex";
     fs::create_directories(work / "assets/tables");
+    std::ofstream(work / "assets/image.hex") << "11\n";
     const string bytes("1\0\r\n2\n", 6);
     std::ofstream(work / "assets/tables/image.hex", std::ios::binary) << bytes;
     executeChecked(project, AddImport{{"asset", "data"}});
@@ -213,4 +283,18 @@ void testVulirGeneration(const std::filesystem::path &work) {
         contains(result, "tables/image.hex", bytes);
         check(result.files.at("tables/image.hex") == bytes, "changed binary resource");
     }
+    fs::rename(work / "assets/tables/image.hex", work / "assets/tables/old.hex");
+    check(!project.simgen().ok() && !project.rtlgen().ok(), "missing exact asset used same basename");
+    std::ofstream(work / "assets/tables/image.hex") << "22\n";
+    executeChecked(project, AddImport{{"asset", "second"}});
+    resources.assets["second"] = "image.hex";
+    executeChecked(project, SetEnvironment{resources});
+    executeChecked(project, AddNode{"Counter", {"rom", "other", {{"name", "second"}, {"data_width", "8"},
+                                                              {"size", "4"}, {"init", "second"}}}});
+    BuildOptions release;
+    release.entry = Entry{"Counter"};
+    release.release = true;
+    auto data = project.rtlgen(release);
+    contains(data, "top.sv", "8'h22");
+    contains(data, "top.sv", "8'h11");
 }

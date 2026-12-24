@@ -1,4 +1,6 @@
 #include "session.hpp"
+#include "resource_utils.hpp"
+#include "vulir/archive.hpp"
 #include "project.h"
 #include "component/package.hpp"
 #include "elaboration/definition.hpp"
@@ -58,8 +60,8 @@ string Source::identity() const {
 }
 
 BuildSession::BuildSession(VulStaticProject &p, const Imports &i, VulComponentBackend backend,
-                           vulir::UnitLookup find, PackageReader reader)
-    : project(p), imports(i), lookup(std::move(find)), read_package(std::move(reader)),
+                           vulir::UnitLookup find, PackageReader reader, vulir::detail::Archive *archive)
+    : project(p), imports(i), lookup(std::move(find)), read_package(std::move(reader)), archive(archive),
       target(i.target), selector(i.test_instance) {
     target.backend = backend == VulComponentBackend::Simulation ? "sim" : "rtl";
     generators.options = imports.options;
@@ -67,11 +69,31 @@ BuildSession::BuildSession(VulStaticProject &p, const Imports &i, VulComponentBa
 
 UnitView BuildSession::packageUnit(const string &name, const fs::path &file, FileRole role,
                                    const Selection *model) {
-    if (!read_package) throw VulException("E_DEPENDENCY: no unit provider for package " + name);
+    if (!read_package && !(archive && archive->offline)) throw VulException("E_DEPENDENCY: no unit provider for package " + name);
     const auto key = std::make_tuple(name, file, role, model ? model->implementation.id : string{});
     auto it = package_units.find(key);
     if (it == package_units.end()) {
-        auto result = read_package(name, file, role, model);
+        vulir::Design result;
+        if (!archive) result = read_package(name, file, role, model);
+        else {
+            const auto &pkg = model ? *model->package : *project.components.at(name);
+            string local;
+            if (archive->interfaces.contains(file)) local = archive->interfaces.at(file);
+            else if (pkg.dynamic_interface && file == pkg.interface_file) local = "schema.vul";
+            else local = file.lexically_relative(pkg.root).generic_string();
+            const auto source = (pkg.outputPath() / local).generic_string();
+            const auto id = Json::array({source, name, int(role), std::get<3>(key)}).dump();
+            if (archive->offline) {
+                auto found = archive->units.find(id);
+                if (found == archive->units.end()) throw VulException("Missing package unit " + id);
+                result = found->second;
+                for (auto &[_, info] : result.environment.sources) info.file = file.string();
+            } else {
+                result = read_package(name, file, role, model);
+                archive->units.emplace(id, result);
+                archive->sources.emplace(source, file);
+            }
+        }
         const auto &doc = result.document;
         const auto expected = role == FileRole::Header ? "header" :
                               role == FileRole::Interface ? "component_interface" : "module";
@@ -91,7 +113,10 @@ UnitView BuildSession::publicUnit(const Package &pkg, const fs::path &file) {
 }
 
 PackagePtr BuildSession::load(const string &name) {
-    imports.loadClosure(name, project.components, project.component_extractions);
+    if (archive && archive->offline) {
+        if (!archive->packages.contains(name)) throw VulException("Missing offline package " + name);
+        project.components.emplace(name, archive->packages.at(name));
+    } else imports.loadClosure(name, project.components, project.component_extractions);
     auto pkg = project.components.at(name);
     if (!headers.insert(name).second) return pkg;
     for (auto &[_,dep] : pkg->dependencies) load(dep.module);
@@ -206,7 +231,10 @@ const BuildSession::Draft &BuildSession::parse(const Source &src, const VulArgum
         instantiate(initial,draft.module);
         auto request = freeze(src,initial);
         request["schema"] = describeParameters(publicUnit(*src.package));
-        draft.public_file = generators.describe(*src.package,request,project.component_extractions);
+        const auto logical = "described/" + request.at("semantic_key").get<string>() + ".vul";
+        draft.public_file = archive && archive->offline ? src.package->root / logical :
+            generators.describe(*src.package,request,project.component_extractions);
+        if (archive) archive->interfaces.emplace(draft.public_file, logical);
         const auto path = fs::path("interfaces") / src.name / (request.at("semantic_key").get<string>() + ".vul");
         if (binding.trace) trace_files[draft.public_file.string()] = path.generic_string();
         if (lookup && !target.release) project.component_debug_sources[draft.public_file.string()] = path;
@@ -271,9 +299,16 @@ const BuildSession::Specialization &BuildSession::specialize(
         const auto *rule = &selectProvider(*pkg,target,request,m.concatInstancePath("::"),&reasons);
         definition->provider = rule->id;
         VulErrorContextGuard guard("provider " + src.name + "::" + rule->id + " from " + pkg->origin.string());
-        validateImplementation(*pkg,*rule);
+        if (!archive || !archive->offline) validateImplementation(*pkg,*rule);
         if (rule->kind == "generator") {
-            pkg = generators.generate(*pkg,*rule,request,target);
+            if (archive && archive->offline) {
+                auto found = archive->generated.find(key);
+                if (found == archive->generated.end()) throw VulException("Missing generated artifact " + key);
+                pkg = archive->packages.at(found->second);
+            } else {
+                pkg = generators.generate(*pkg,*rule,request,target);
+                if (archive) archive->generated.emplace(key, pkg->outputPath().filename().string());
+            }
             rule = &(target.backend == "sim" ? pkg->simulation : pkg->rtl).front();
             const auto name = pkg->outputPath().filename().string();
             if (imports.candidates.contains(name))
@@ -392,17 +427,47 @@ void BuildSession::bindInstance(const Source &src, const Draft &draft, Instance 
     m.component = specialized.selection;
     if (def.body == BodyKind::CppModel)
         bindModel(m,def,specialized.description,vulir::parameterSchema(publicUnit(*src.package)));
-    if (m.component) {
-        const auto &model = *m.component;
-        // Resolve relative data in the selected package, even if the unit
-        // provider omitted all debug locations. Private modules have their
-        // own source directories within that implementation.
-        const auto module_source = src.owner ? src.file : model.package->root / model.implementation.source;
-        for (auto &rom : m.roms) {
-            if (!model.implementation.auto_discover)
-                rom.init_path = model.resolveSimulationFile(module_source, rom.init_path).generic_string();
-            model.package->simulationResourcePath(rom.init_path);
+    for (auto &rom : m.roms) {
+        fs::path root = project.project_dir_path;
+        bool discover = rom.discover;
+        if (m.component) {
+            const auto &model = *m.component;
+            root = model.package->root;
+            const auto source = src.owner ? src.file : root / model.implementation.source;
+            if (!model.implementation.auto_discover) {
+                rom.init_path = model.resolveSimulationFile(source, rom.init_path).generic_string();
+                discover = false;
+            }
+        } else if (src.unit && !src.unit->environment.project_dir.empty()) {
+            root = src.unit->environment.project_dir;
         }
+        vulir::outputPath({}, rom.init_path);
+        const auto output = (m.component ? m.component->package->simulationResourcePath(rom.init_path)
+                                         : fs::path(rom.init_path)).lexically_normal().generic_string();
+        const auto file = archive && archive->offline ? fs::path(archive->resourceSources.at(output)) :
+                          discover ? vulresource::findShallowestProjectResource(root, rom.init_path)
+                                   : root / rom.init_path;
+        auto &bound = project.resources[output];
+        if (bound && bound->source == file.string()) {
+            rom.resource = bound;
+            continue;
+        }
+        if (!fs::is_regular_file(file)) throw VulException("Missing ROM " + rom.slot + ": " + file.string());
+        auto data = std::make_shared<VulResource>();
+        data->provider = src.identity();
+        data->slot = rom.slot;
+        data->source = file.string();
+        data->output = output;
+        data->executable = (fs::status(file).permissions() & fs::perms::owner_exec) != fs::perms::none;
+        std::ifstream stream;
+        stream.exceptions(std::ios::badbit | std::ios::failbit);
+        stream.open(file, std::ios::binary);
+        data->bytes.resize(fs::file_size(file));
+        if (!data->bytes.empty()) stream.read(data->bytes.data(), data->bytes.size());
+        data->digest = digest(data->bytes);
+        if (bound && (bound->digest != data->digest || bound->executable != data->executable))
+            throw VulException("Conflicting ROM output " + output);
+        rom.resource = bound = std::move(data);
     }
 }
 
@@ -509,6 +574,14 @@ void BuildSession::collect() {
             entry["sources"] = files.sources;
             entry["support"] = files.support;
             for (auto rule : used_it->second) entry["providers"][rule->id] = rule->source.string();
+            // The coordinator writes ROMs from the same bound bytes used by release RTL.
+            std::erase_if(files.support, [&](const fs::path &file) {
+                const auto it = project.resources.find((pkg->outputPath() / file).generic_string());
+                if (it == project.resources.end()) return false;
+                if (it->second->source != (pkg->root / file).string())
+                    throw VulException("Conflicting component resource " + file.string());
+                return true;
+            });
             project.used_components.emplace(name,std::move(files));
         }
         resolution[name] = std::move(entry);
@@ -530,7 +603,13 @@ void BuildSession::finish() {
     // Harness attachment adds the "sim" segment to normalized class names.
     // Check external collisions against exactly the names used by the backend.
     if (target.backend == "rtl" && !used.empty()) checkExternalNames(project);
-    generators.publish();
+    if (archive && archive->offline) {
+        archive->describe = generators.describe_calls;
+        archive->generate = generators.generate_calls;
+        archive->cacheHits = generators.cache_hits;
+        if (archive->describe || archive->generate || archive->cacheHits)
+            throw VulException("Unexpected generator activity during offline replay");
+    } else generators.publish();
     if (!imports.report.empty()) {
         Json report = {{"stats",stats()},{"instances",std::move(instances)},
                        {"backend",target.backend},{"route",target.route},{"release",target.release}};

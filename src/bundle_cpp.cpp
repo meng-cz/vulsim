@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "simgen/headers.hpp"
+#include "bundle_cpp.hpp"
 
 // Keep the bindings used by Clang analysis, SIM and the RTL logic units identical.
 namespace simgen {

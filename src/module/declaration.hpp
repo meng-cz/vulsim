@@ -63,7 +63,7 @@ struct VulTempInstance {
 };
 
 struct VulTempChildServiceUse {
-    string instance_expr;
+    vulir::Child child;
     string service_name;
     string alias_name;
     vector<string> dims;
@@ -72,7 +72,7 @@ struct VulTempChildServiceUse {
 };
 
 struct VulTempChildQueryUse {
-    string instance_expr;
+    vulir::Child child;
     string query_name;
     string alias_name;
     string ret_type;
@@ -94,7 +94,8 @@ struct VulTempDigitalROM {
     string data_width;
     string addr_size;
     string read_ports;
-    string init_path;
+    string init_path, slot;
+    bool discover = false;
 };
 
 struct VulTempKeyed {
@@ -149,7 +150,7 @@ struct VulBoundModule {
     VulStaticConfigLib bound_constants;
     vector<VulTempAsyncPort> async_ports;
     vector<VulTempAsyncQueue> async_queues;
-    vector<pair<string, string>> async_connections;
+    vector<pair<vulir::AsyncRef, vulir::AsyncRef>> async_connections;
     vector<string> simulation_headers;
     bool interface_only = false;
     string name;
@@ -171,7 +172,11 @@ struct VulBoundModule {
     vector<VulTempQueue> queues;
     vector<VulTempInstance> instances;
     vector<VulTickBlock> tick_blocks;
-    vector<VulReqServConnection>  req_connections;
+    struct Connection {
+        vulir::Endpoint from, to;
+        VulDebugLoc source_loc;
+    };
+    vector<Connection> req_connections;
     vector<VulTempChildServiceUse> child_service_uses;
     vector<VulTempChildQueryUse> child_query_uses;
     vector<string> helper_codes;

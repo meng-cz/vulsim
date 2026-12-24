@@ -17,6 +17,7 @@
 #include "common.hpp"
 #include "bundlelib.h"
 #include <map>
+#include <memory>
 
 // Byte ranges refer to the normalized pipeline body, before either lowering.
 struct VulPipelineCall {
@@ -66,13 +67,20 @@ struct VulStaticBRAM {
     ConfigRealValue write_ports;
 };
 
+struct VulResource {
+    string provider, slot, source, output, bytes, digest;
+    bool executable = false;
+};
+
 struct VulStaticDigitalROM {
     InstanceName name;
     ConfigRealValue data_width;
     ConfigRealValue addr_size;
     ConfigRealValue addr_width;
     ConfigRealValue read_ports;
-    string init_path;
+    string init_path, slot;
+    bool discover = false;
+    std::shared_ptr<const VulResource> resource;
 };
 
 struct VulStaticKeyed {

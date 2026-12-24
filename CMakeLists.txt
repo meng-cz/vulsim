@@ -12,7 +12,25 @@ if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE
     add_compile_options("$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-O2>")
 endif()
 
-include_directories( ./src )
+set(VUL_BUILD_PROFILE "FULL" CACHE STRING "VUL build profile (MODEL, CORE or FULL)")
+set_property(CACHE VUL_BUILD_PROFILE PROPERTY STRINGS MODEL CORE FULL)
+if(NOT VUL_BUILD_PROFILE MATCHES "^(MODEL|CORE|FULL)$")
+    message(FATAL_ERROR "Unknown VUL_BUILD_PROFILE: ${VUL_BUILD_PROFILE}")
+endif()
+
+# The text reader and Core both depend on the model and shared lexical
+# utilities. Neither target links the other. Only the drivers compose them.
+add_library(vul_common STATIC src/errormsg.cpp src/type.cpp src/cppparse/source.cpp)
+add_library(vulir_model STATIC src/vulir/kinds.cpp src/vulir/validate.cpp src/vulir/arguments.cpp
+    src/vulir/navigation.cpp src/vulir/operations.cpp)
+target_link_libraries(vulir_model PUBLIC vul_common)
+target_include_directories(vul_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_features(vul_common PUBLIC cxx_std_20)
+add_executable(vulmodel_consumer regression/vulcore_consumer/model.cpp)
+target_link_libraries(vulmodel_consumer PRIVATE vulir_model)
+if(VUL_BUILD_PROFILE STREQUAL "MODEL")
+    return()
+endif()
 
 set(REQUIRED_LLVM_MAJOR_VERSION 18)
 
@@ -107,55 +125,30 @@ if (NOT _CLANG_VERSION_INC_CONTENT MATCHES "#define CLANG_VERSION_MAJOR ${REQUIR
 endif()
 message(STATUS "Using LLVM/Clang ${REQUIRED_LLVM_MAJOR_VERSION} libclang include dir: ${LIBCLANG_INCLUDE_DIR}")
 message(STATUS "Using LLVM/Clang ${REQUIRED_LLVM_MAJOR_VERSION} libclang library: ${LIBCLANG_LIBRARY}")
-if (LIBCLANG_INCLUDE_DIR)
-    include_directories(${LIBCLANG_INCLUDE_DIR})
-endif()
-
-set(CURSES_NEED_NCURSES TRUE)
-set(CURSES_NEED_WIDE TRUE)
-find_package(Curses REQUIRED)
 find_package(LibXml2 REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-add_subdirectory(rtlzz EXCLUDE_FROM_ALL)
-# Import the same Clang package selected by RTLzz into the parent scope.
-find_package(Clang REQUIRED CONFIG)
+find_package(LLVM REQUIRED CONFIG HINTS ${_LLVM18_ROOT_HINTS} PATH_SUFFIXES lib/cmake/llvm cmake)
+find_package(Clang REQUIRED CONFIG HINTS ${_LLVM18_ROOT_HINTS} PATH_SUFFIXES lib/cmake/clang cmake)
+if(NOT LLVM_VERSION_MAJOR EQUAL REQUIRED_LLVM_MAJOR_VERSION)
+    message(FATAL_ERROR "vulcore requires LLVM/Clang 18")
+endif()
 
-# The text reader and Core both depend on the model and shared lexical
-# utilities. Neither target links the other. Only the drivers compose them.
-add_library(vul_common STATIC src/errormsg.cpp src/type.cpp src/cppparse/source.cpp)
-add_library(vulir_model STATIC src/vulir/kinds.cpp src/vulir/validate.cpp src/vulir/arguments.cpp
-    src/vulir/navigation.cpp src/vulir/operations.cpp)
-target_link_libraries(vulir_model PUBLIC vul_common)
-add_library(vulcpp_frontend STATIC
-    src/cppparse/macro_entries.cpp src/cppparse/scanning.cpp
-    src/vulcpp/common.cpp src/vulcpp/declaration_args.cpp src/vulcpp/ir_fields.cpp
-    src/vulcpp/module_parser.cpp src/vulcpp/pipeline_reader.cpp src/vulcpp/reader.cpp
-    src/vulcpp/test_parser.cpp src/vulcpp/project_parser.cpp)
-target_link_libraries(vulcpp_frontend PUBLIC vulir_model)
-target_include_directories(vulcpp_frontend PRIVATE third_party)
-
-file(GLOB CORE_SOURCES CONFIGURE_DEPENDS
-    src/*.cpp src/component/*.cpp src/elaboration/*.cpp src/module/*.cpp src/types/*.cpp)
-list(REMOVE_ITEM CORE_SOURCES
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/vcpp.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/errormsg.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/type.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/component/creator.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/trace.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/rtlzz_bridge.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/pipeline_config.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/rtlgen_rtlzz.cpp")
+file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/elaboration/*.cpp src/module/*.cpp src/types/*.cpp)
+list(APPEND CORE_SOURCES
+    src/bundle_cpp.cpp src/bundlelib.cpp src/configexpr.cpp src/configlib.cpp
+    src/instance_graph.cpp src/port_shape.cpp src/rtl_ports.cpp src/validate.cpp
+    src/component/generator.cpp src/component/generator_io.cpp src/component/generator_model.cpp
+    src/component/generator_provider.cpp src/component/manifest.cpp src/component/package.cpp)
 add_library(vulcore STATIC ${CORE_SOURCES}
     src/vulir/bind.cpp src/vulir/declaration.cpp src/vulir/fields.cpp
     src/vulir/harness.cpp src/vulir/headers.cpp src/vulir/project.cpp
+    src/vulir/snapshot.cpp src/vulir/view.cpp
     src/apiinline/utils.cpp third_party/miniz/miniz.c)
 target_link_libraries(vulcore PUBLIC vulir_model)
-add_library(vuldriver STATIC src/vcpp.cpp src/component/creator.cpp)
-target_link_libraries(vuldriver PUBLIC vulcpp_frontend vulcore)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json" VUL_MANIFEST_SCHEMA)
 configure_file(src/component/manifest_schema.hpp.in generated/manifest_schema.hpp @ONLY)
-target_include_directories(vulcore PUBLIC third_party PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_include_directories(vulcore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" "${LIBCLANG_INCLUDE_DIR}" third_party PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(vulcore PRIVATE MINIZ_NO_ARCHIVE_WRITING_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 target_link_libraries(vulcore PRIVATE OpenSSL::Crypto LibXml2::LibXml2 ${LIBCLANG_LIBRARY} clangLex clangTooling clangAnalysis)
 # Avoid loading unused Clang sections on each short-lived generator run.
@@ -164,6 +157,28 @@ check_linker_flag(CXX "LINKER:--gc-sections" VUL_HAVE_GC_SECTIONS)
 if(VUL_HAVE_GC_SECTIONS)
     target_link_options(vulcore INTERFACE "LINKER:--gc-sections")
 endif()
+
+add_executable(vulcore_consumer regression/vulcore_consumer/consumer.cpp)
+target_link_libraries(vulcore_consumer PRIVATE vulcore)
+
+if(VUL_BUILD_PROFILE STREQUAL "CORE")
+    return()
+endif()
+
+set(CURSES_NEED_NCURSES TRUE)
+set(CURSES_NEED_WIDE TRUE)
+find_package(Curses REQUIRED)
+add_subdirectory(rtlzz EXCLUDE_FROM_ALL)
+add_library(vulcpp_frontend STATIC
+    src/cppparse/macro_entries.cpp src/cppparse/scanning.cpp
+    src/vulcpp/common.cpp src/vulcpp/declaration_args.cpp src/vulcpp/ir_fields.cpp
+    src/vulcpp/module_parser.cpp src/vulcpp/pipeline_reader.cpp src/vulcpp/reader.cpp
+    src/vulcpp/test_parser.cpp src/vulcpp/project_parser.cpp)
+target_link_libraries(vulcpp_frontend PUBLIC vulir_model)
+target_include_directories(vulcpp_frontend PRIVATE third_party)
+
+add_library(vuldriver STATIC src/vcpp.cpp src/component/creator.cpp)
+target_link_libraries(vuldriver PUBLIC vulcpp_frontend vulcore)
 
 # The simulator, component checker and Verilator driver share C++ declarations.
 add_library(vulgen_headers STATIC src/simgen/common.cpp src/simgen/headers.cpp src/vulir/generation.cpp)
@@ -200,6 +215,16 @@ foreach(test_name IN ITEMS instance_lifetime scheduling_stages apiinline_tokens)
     target_link_libraries(${test_name} PRIVATE vulcore)
 endforeach()
 target_link_libraries(instance_lifetime PRIVATE vuldriver)
+add_executable(vulir_producer regression/vulcore_consumer/producer.cpp)
+target_link_libraries(vulir_producer PRIVATE vuldriver vulsim_backend vulrtl_backend)
+
+foreach(backend sim rtl)
+    add_executable(vul${backend}_consumer regression/vulcore_consumer/consumer.cpp)
+    string(TOUPPER "${backend}" backend_upper)
+    target_compile_definitions(vul${backend}_consumer PRIVATE VUL_${backend_upper})
+    target_link_libraries(vul${backend}_consumer PRIVATE vul${backend}_backend)
+endforeach()
+
 add_executable(vulir_reader regression/vulir_reader.cpp)
 target_link_libraries(vulir_reader PRIVATE vulcpp_frontend)
 add_executable(vulir_native regression/vulir_native.cpp regression/vulir_validation.cpp regression/vulir_specialize.cpp)

@@ -142,7 +142,7 @@ void headerBindings() {
           rejected.status.node_id == "dup.bits", "duplicate header symbol location: " + rejected.status.message);
 }
 
-void headersAndAssets() {
+void headersAndAssets(const string &work) {
     auto design = counter();
     auto &doc = design.document;
     doc.units.push_back({"header", "later", {}, {{"config", "c.width", {{"name","BITS"}, {"value","BASE + 1"}}}}, {"first"}});
@@ -160,6 +160,8 @@ void headersAndAssets() {
     try { build(); }
     catch (const VulException &e) { rejected = string(e.what()).find("IR_IMPORT") != string::npos; }
     check(rejected, "active ROM must require a bound resource");
+    design.environment.project_dir = work;
+    std::ofstream(work + "/image.hex") << "01\n";
     design.environment.assets["contents"] = "image.hex";
     check(build().top_module_instance->roms.at(0).init_path == "image.hex", "logical ROM resource");
 }
@@ -170,7 +172,7 @@ int main(int argc, char **argv) try {
     testVulirValidation();
     testVulirSpecialize();
     headerBindings();
-    headersAndAssets();
+    headersAndAssets(argv[1]);
     harness();
     providers();
     auto design = counter();

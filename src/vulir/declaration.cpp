@@ -37,7 +37,7 @@ struct Lowering {
             result.name += '_';
             for (unsigned char c : node.attrs.at("mode")) result.name += std::toupper(c);
         }
-        if (!connection(node.kind)) {
+        if (!connection(node.kind) && node.kind != "instance") {
             auto &args = result.args;
             for (const auto &key : kind.prefix) {
                 if (auto it = node.attrs.find(key); it != node.attrs.end()) args.push_back(it->second);
@@ -67,13 +67,13 @@ vector<Declaration> lowerDeclarations(UnitView input, std::span<const Node> node
     return result;
 }
 
-vector<Declaration> lowerActuals(UnitView input) {
+vector<Declaration> lowerActuals(const vector<Binding> &actuals, const string &id, const SourceInfo &source) {
     vector<Declaration> result;
-    const auto &positions = input.source().actuals;
-    for (auto &arg : input.unit.actuals) {
+    const auto &positions = source.actuals;
+    for (auto &arg : actuals) {
         const auto index = result.size();
         auto &item = result.emplace_back();
-        item.id = input.unit.id + "/actuals/" + std::to_string(index);
+        item.id = id + "/actuals/" + std::to_string(index);
         item.order = index;
         if (index < positions.size()) item.pos = positions[index];
         item.name = arg.form == "int" ? "PARAMETER" : byName(arg.form + "_parameter").spelling;

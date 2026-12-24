@@ -11,11 +11,12 @@ namespace vulir {
 
 // Resolve Main's actuals in the caller's scope before elaborating Top.
 // Defaults inside Top must not affect the caller's expressions.
-VulArguments bindTopArguments(UnitView input, VulStaticProject &project, bool trace_bindings) {
-    auto parameters = lowerActuals(input);
+static VulArguments evaluate(const vector<Binding> &actuals, const string &id, const SourceInfo &source,
+                             VulStaticProject &project, bool trace_bindings) {
+    auto parameters = lowerActuals(actuals, id, source);
     if (parameters.empty()) return {};
     VCPPModuleContext caller;
-    caller.temp.filepath = input.source().file;
+    caller.temp.filepath = source.file;
     VulArguments empty;
     VulBindingContext binding{project.global_configlib, project.global_bundlelib, empty};
     binding.global_booleans = &project.global_booleans;
@@ -25,6 +26,36 @@ VulArguments bindTopArguments(UnitView input, VulStaticProject &project, bool tr
     auto &bindings = caller.temp.bindings;
     return {std::move(bindings.parameters), std::move(bindings.types), std::move(bindings.options),
             std::move(bindings.booleans), std::move(bindings.trace)};
+}
+
+VulArguments bindTopArguments(optional<UnitView> harness, const vector<Binding> &request,
+                              VulStaticProject &project, bool trace) {
+    VulArguments result;
+    if (harness) result = evaluate(harness->unit.actuals, harness->unit.id, harness->source(), project, trace);
+    if (request.empty()) return result;
+    std::set<string> names;
+    for (const auto &[name, form, value] : request) {
+        if (!names.insert(name).second || value.empty() ||
+            (form != "int" && form != "bool" && form != "option" && form != "type"))
+            throw VulException("E_ARG: duplicate or invalid top argument " + name);
+    }
+    auto extra = evaluate(request, "request", {}, project, trace);
+    for (const auto &name : names) {
+        if (!result.values.contains(name) && !result.types.contains(name) && !result.options.contains(name)) continue;
+        auto equal = [&](const auto &left, const auto &right) {
+            return left.contains(name) && right.contains(name) && left.at(name) == right.at(name);
+        };
+        if (!equal(result.types, extra.types) && !equal(result.options, extra.options) &&
+            !(equal(result.values, extra.values) && result.booleans.contains(name) == extra.booleans.contains(name)))
+            throw VulException("E_ARG: conflicting request and harness bindings for " + name);
+    }
+    result.values.merge(extra.values);
+    result.types.merge(extra.types);
+    result.options.merge(extra.options);
+    result.booleans.merge(extra.booleans);
+    if (!result.trace) result.trace = extra.trace;
+    else if (extra.trace) result.trace->merge(*extra.trace);
+    return result;
 }
 
 // The complete Top is now available, including any public type exports.

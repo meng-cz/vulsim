@@ -263,12 +263,16 @@ template<class Op> class ImportHandler final : public OperationHandler<Op> {
                 const bool unbind = it->kind == "asset" && op.value.kind != "asset";
                 this->reversible([index, item = op.value, unbind, saved = Environment{}](Design &design) mutable {
                     std::swap(design.document.imports.at(index), item);
-                    if (unbind) exchangeKey(design.environment.assets, saved.assets, item.slot);
+                    if (unbind) {
+                        exchangeKey(design.environment.assets, saved.assets, item.slot);
+                        exchangeKey(design.environment.discover, saved.discover, item.slot);
+                    }
                 });
             } else {
                 this->reversible([index, item = optional<Import>{}, key, saved = Environment{}](Design &design) mutable {
                     exchangeItem(design.document.imports, index, item);
                     exchangeKey(design.environment.assets, saved.assets, key);
+                    exchangeKey(design.environment.discover, saved.discover, key);
                 });
             }
         }
@@ -371,40 +375,75 @@ bool VulOperationHandler::registerHandler(std::type_index type, Factory factory)
 }
 
 OperationResult Project::execute(const VulOperation &op) {
-    const auto it = registry().find(typeid(op));
-    if (it == registry().end()) return {failure(IR_UNSUPPORTED, "Unregistered VULIR operation")};
-    std::unique_ptr<Handler> handler;
+    return change({&op}, false);
+}
+
+Diagnostic Project::applyBatch(uint64_t base, const vector<const VulOperation *> &operations) {
+    if (base != revision_) return failure(IR_BIND, "Stale project revision");
+    if (operations.empty()) return {};
+    return change(operations, true).status;
+}
+
+OperationResult Project::change(const vector<const VulOperation *> &operations, bool batch) {
+    Edit edit{{}, provider_, provider_};
+    optional<Design> working;
     OperationResult result;
     try {
-        handler = it->second();
-        if (!handler) return {failure(IR_INTERNAL, "Missing VULIR operation handler")};
-        result = handler->prepare(design_, op);
+        for (const auto *op : operations) {
+            if (!op) return {failure(IR_UNSUPPORTED, "Null operation")};
+            auto it = registry().find(typeid(*op));
+            if (it == registry().end()) return {failure(IR_UNSUPPORTED, "Unregistered VULIR operation")};
+            auto handler = it->second();
+            if (!handler) return {failure(IR_INTERNAL, "Missing VULIR operation handler")};
+            result = handler->prepare(working ? *working : design_, *op);
+            if (!result.ok()) return result;
+            if (!handler->changesDesign()) {
+                if (batch) return {failure(IR_UNSUPPORTED, "Batch requires write operations")};
+                return result;
+            }
+            if (!working) working.emplace(design_);
+            handler->forward(*working);
+            edit.handlers.push_back(std::move(handler));
+            if (dynamic_cast<const ReplaceDesign *>(op)) edit.after = {};
+        }
+        ++checks_;
+        if (auto diagnostic = vulir::checkFormat(working->document); !diagnostic.ok())
+            return {std::move(diagnostic)};
+        auto next = edit.after ? edit.after() : UnitLookup{};
+        auto provider = edit.after;
+        undo_.push_back(std::move(edit));
+        design_ = std::move(*working);
+        provider_ = std::move(provider);
+        lookup_ = std::move(next);
+        ++generation_;
+        ++revision_;
+        redo_.clear();
+        return result;
     } catch (const std::exception &error) {
         return {diagnose(document(), error)};
     }
-    if (!result.ok() || !handler->changesDesign()) return result;
-    handler->forward(design_);
-    if (auto diagnostic = checkFormat(); !diagnostic.ok()) {
-        handler->reverse(design_);
-        return {std::move(diagnostic)};
-    }
-    undo_.push_back(std::move(handler));
-    redo_.clear();
-    return result;
 }
 
 Diagnostic Project::undo() {
     if (undo_.empty()) return failure(IR_NOT_FOUND, "Nothing to undo");
-    undo_.back()->reverse(design_);
-    redo_.push_back(std::move(undo_.back()));
+    auto &edit = undo_.back();
+    for (auto it = edit.handlers.rbegin(); it != edit.handlers.rend(); ++it) (*it)->reverse(design_);
+    provider_ = edit.before;
+    refresh();
+    ++revision_;
+    redo_.push_back(std::move(edit));
     undo_.pop_back();
     return {};
 }
 
 Diagnostic Project::redo() {
     if (redo_.empty()) return failure(IR_NOT_FOUND, "Nothing to redo");
-    redo_.back()->forward(design_);
-    undo_.push_back(std::move(redo_.back()));
+    auto &edit = redo_.back();
+    for (auto &handler : edit.handlers) handler->forward(design_);
+    provider_ = edit.after;
+    refresh();
+    ++revision_;
+    undo_.push_back(std::move(edit));
     redo_.pop_back();
     return {};
 }

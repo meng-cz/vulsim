@@ -4,42 +4,27 @@
 namespace {
 using vulir::Declaration;
 
-map<string, string> attributes(const Declaration &entry, size_t start, const unordered_set<string> &allowed) {
-    if (entry.has_body || entry.args.size() < start)
-        throw VulException(entry.name + " requires a declaration without a body");
-    map<string, string> attrs;
-    for (size_t i = start; i < entry.args.size(); ++i) {
-        auto item = parseKeyValueArg(entry.args[i]);
-        if (!item || !allowed.contains(item->first) || item->second.empty() ||
-            !attrs.emplace(item->first, item->second).second)
-            throw VulException(entry.name + " invalid or duplicate attribute: " + entry.args[i]);
-    }
-    return attrs;
-}
-
 template<bool Enq>
 class AsyncEndpoint : public VCPPModuleHandler {
     string name() const override { return Enq ? "ASYNCENQ" : "ASYNCDEQ"; }
     void run(VCPPModuleContext &ctx, const Declaration &e) override {
-        auto attrs = attributes(e, 1, {"type", "width"});
-        ctx.declareName(e.args[0], name(), e);
-        ctx.temp.async_ports.push_back({e.args[0], attrs["type"], attrs["width"], Enq});
+        auto attrs = e.attrs;
+        ctx.declareName(attrs.at("name"), name(), e);
+        ctx.temp.async_ports.push_back({attrs.at("name"), attrs["type"], attrs["width"], Enq});
     }
 };
 
 class AsyncQueue : public VCPPModuleHandler {
     string name() const override { return "ASYNCQUEUE"; }
     void run(VCPPModuleContext &ctx, const Declaration &e) override {
-        auto attrs = attributes(e, 3, {"enq_width", "deq_width", "enq", "deq", "enq_alias", "deq_alias"});
+        auto attrs = e.attrs;
         VulTempAsyncQueue q;
-        q.name = e.args[0];
-        q.type = e.args[1];
-        q.depth = e.args[2];
+        q.name = attrs.at("name");
+        q.type = attrs.at("type");
+        q.depth = attrs.at("depth");
         ctx.declareName(q.name, name(), e);
         auto alias = [&](const string &side) {
-            if (attrs.contains(side) && attrs.contains(side + "_alias"))
-                throw VulException("Duplicate ASYNCQUEUE " + side + " alias");
-            auto value = attrs.contains(side) ? attrs[side] : attrs[side + "_alias"];
+            auto value = attrs[side];
             if (!value.empty()) ctx.declareName(value, "ASYNCQUEUE alias", e);
             return value;
         };
@@ -54,12 +39,7 @@ class AsyncQueue : public VCPPModuleHandler {
 class ConnectAsync : public VCPPModuleHandler {
     string name() const override { return "CONNECT_ASYNCQUEUE"; }
     void run(VCPPModuleContext &ctx, const Declaration &e) override {
-        const auto &a = e.args;
-        if (e.has_body || a.size() < 2 || a.size() > 4)
-            throw VulException("CONNECT_ASYNCQUEUE expects child.port, queue.enq/queue.deq or parent port");
-        string left = a.size() == 2 ? a[0] : a[0] + "." + a[1];
-        string right = a.size() == 4 ? a[2] + "." + a[3] : a.back();
-        ctx.temp.async_connections.emplace_back(left, right);
+        ctx.temp.async_connections.emplace_back(e.left.value(), e.right.value());
     }
 };
 

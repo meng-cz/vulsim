@@ -187,7 +187,7 @@ void staticalizeTransactions(InstantiationContext &ctx) {
         if (!entry.second.implemented) {
             const bool forwarded = std::any_of(temp.req_connections.begin(), temp.req_connections.end(),
                 [&](const auto &conn) {
-                    return conn.req_instance.empty() && conn.req_name == entry.first && !conn.serv_instance.empty();
+                    return !conn.from.child && conn.from.port == entry.first && conn.to.child;
                 });
             if (!forwarded) {
                 throw VulException("SERVICE forward declaration for '" + entry.first + "' has no matching implementation");

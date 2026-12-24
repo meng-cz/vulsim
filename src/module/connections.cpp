@@ -22,91 +22,6 @@
 
 namespace vulmodule::detail {
 namespace {
-struct ParsedInstanceExpr {
-    string base_name;
-    vector<string> index_exprs;
-};
-
-static bool isIdentStart(char c) {
-    return std::isalpha(static_cast<unsigned char>(c)) || c == '_';
-}
-
-static bool isIdentChar(char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
-}
-
-static ParsedInstanceExpr parseInstanceExpr(const string &expr_raw) {
-    const string expr = stringop::trim(expr_raw);
-    if (expr.empty()) {
-        return {};
-    }
-
-    size_t pos = 0;
-    if (!isIdentStart(expr[pos])) {
-        throw VulException("Invalid instance expression: '" + expr + "'");
-    }
-    while (pos < expr.size() && isIdentChar(expr[pos])) {
-        ++pos;
-    }
-
-    ParsedInstanceExpr out;
-    out.base_name = expr.substr(0, pos);
-
-    while (pos < expr.size()) {
-        while (pos < expr.size() && std::isspace(static_cast<unsigned char>(expr[pos]))) {
-            ++pos;
-        }
-        if (pos >= expr.size()) {
-            break;
-        }
-        if (expr[pos] != '[') {
-            throw VulException("Invalid instance expression: '" + expr + "'");
-        }
-        const size_t begin = ++pos;
-        int depth = 1;
-        bool in_string = false;
-        bool in_char = false;
-        bool escape = false;
-        for (; pos < expr.size(); ++pos) {
-            const char c = expr[pos];
-            if (in_string || in_char) {
-                if (escape) {
-                    escape = false;
-                } else if (c == '\\') {
-                    escape = true;
-                } else if (in_string && c == '"') {
-                    in_string = false;
-                } else if (in_char && c == '\'') {
-                    in_char = false;
-                }
-                continue;
-            }
-            if (c == '"') {
-                in_string = true;
-                continue;
-            }
-            if (c == '\'') {
-                in_char = true;
-                continue;
-            }
-            if (c == '[') {
-                ++depth;
-            } else if (c == ']') {
-                --depth;
-                if (depth == 0) {
-                    break;
-                }
-            }
-        }
-        if (pos >= expr.size() || expr[pos] != ']') {
-            throw VulException("Unmatched '[' in instance expression: '" + expr + "'");
-        }
-        out.index_exprs.push_back(stringop::trim(expr.substr(begin, pos - begin)));
-        ++pos;
-    }
-    return out;
-}
-
 static const VulStaticInstanceDecl &requireInstanceDecl(
     const unordered_map<InstanceName, VulStaticInstanceDecl> &instances,
     const string &name,
@@ -136,10 +51,10 @@ static VulConnIndexExpr parseConnIndexExpr(const string &expr) {
     return index;
 }
 
-static vector<VulConnIndexExpr> parseConnIndices(const ParsedInstanceExpr &parsed) {
+static vector<VulConnIndexExpr> parseConnIndices(const vulir::Child &parsed) {
     vector<VulConnIndexExpr> out;
-    out.reserve(parsed.index_exprs.size());
-    for (const auto &expr : parsed.index_exprs) {
+    out.reserve(parsed.indices.size());
+    for (const auto &expr : parsed.indices) {
         out.push_back(parseConnIndexExpr(expr));
     }
     return out;
@@ -147,11 +62,10 @@ static vector<VulConnIndexExpr> parseConnIndices(const ParsedInstanceExpr &parse
 
 } // namespace
 
-string concreteChildExpr(const string &expr, const VulStaticConfigLib &config) {
-    const auto parsed = parseInstanceExpr(expr);
+string concreteChildExpr(const vulir::Child &parsed, const VulStaticConfigLib &config) {
     vector<ConfigRealValue> indices;
-    for (const auto &index : parsed.index_exprs) indices.push_back(calculateConstexprValue(index, config));
-    return concreteInstanceName(parsed.base_name, indices);
+    for (const auto &index : parsed.indices) indices.push_back(calculateConstexprValue(index, config));
+    return concreteInstanceName(parsed.name, indices);
 }
 
 void staticalizeConnections(InstantiationContext &ctx) {
@@ -161,23 +75,27 @@ void staticalizeConnections(InstantiationContext &ctx) {
     // req-serv connections
     instance.req_connections.clear();
     for (const auto &temp_conn : temp.req_connections) {
-        VulReqServConnection conn = temp_conn;
-        const ParsedInstanceExpr req_expr = parseInstanceExpr(temp_conn.req_instance);
-        const ParsedInstanceExpr serv_expr = parseInstanceExpr(temp_conn.serv_instance);
-        const bool req_is_top = temp_conn.req_instance.empty();
-        const bool serv_is_top = temp_conn.serv_instance.empty();
-
-        conn.req_instance_base = req_expr.base_name;
+        VulReqServConnection conn;
+        conn.source_loc = temp_conn.source_loc;
+        conn.req_name = temp_conn.from.port;
+        conn.serv_name = temp_conn.to.port;
+        const auto req_expr = temp_conn.from.child.value_or(vulir::Child{});
+        const auto serv_expr = temp_conn.to.child.value_or(vulir::Child{});
+        const bool req_is_top = !temp_conn.from.child;
+        const bool serv_is_top = !temp_conn.to.child;
+        conn.req_instance = req_expr.name;
+        conn.serv_instance = serv_expr.name;
+        conn.req_instance_base = req_expr.name;
         conn.req_indices = parseConnIndices(req_expr);
-        conn.serv_instance_base = serv_expr.base_name;
+        conn.serv_instance_base = serv_expr.name;
         conn.serv_indices = parseConnIndices(serv_expr);
 
         const bool boundary = req_is_top || serv_is_top;
-        auto validate_child_ref = [&](const ParsedInstanceExpr &ref, const vector<VulConnIndexExpr> &indices) {
-            if (ref.base_name.empty()) return;
-            const auto &decl = requireInstanceDecl(instance.instances, ref.base_name, "processing connection");
+        auto validate_child_ref = [&](const vulir::Child &ref, const vector<VulConnIndexExpr> &indices) {
+            if (ref.name.empty()) return;
+            const auto &decl = requireInstanceDecl(instance.instances, ref.name, "processing connection");
             if (indices.size() != decl.array_dims.size())
-                throw VulException("Dimension mismatch for array instance '" + ref.base_name + "'");
+                throw VulException("Dimension mismatch for array instance '" + ref.name + "'");
             for (const auto &idx : indices) {
                 if (!boundary && idx.kind == VulConnIndexKind::Wildcard)
                     throw VulException("Wildcard '*' is only allowed in module boundary connections");
@@ -191,11 +109,11 @@ void staticalizeConnections(InstantiationContext &ctx) {
         bool bound[2] = {};
         for (const auto &idx : conn.req_indices) {
             if (idx.kind == VulConnIndexKind::GeneralExpr)
-                throw VulException("Loop variables on source instance '" + req_expr.base_name +
+                throw VulException("Loop variables on source instance '" + req_expr.name +
                     "' must appear alone in one dimension, such as [$] or [?]");
             if (idx.kind != VulConnIndexKind::LoopVar) continue;
             if (bound[idx.loop_dim])
-                throw VulException("Loop variable appears multiple times on source instance '" + req_expr.base_name + "'");
+                throw VulException("Loop variable appears multiple times on source instance '" + req_expr.name + "'");
             bound[idx.loop_dim] = true;
         }
         for (const auto &idx : conn.serv_indices) {
@@ -227,13 +145,13 @@ void staticalizeConnections(InstantiationContext &ctx) {
     instance.child_service_signatures.clear();
     instance.child_service_ports_materialized = false;
     for (const auto &temp_use : temp.child_service_uses) {
-        const auto expr = parseInstanceExpr(temp_use.instance_expr);
-        const auto &decl = requireInstanceDecl(instance.instances, expr.base_name, "processing USE_CHILD_SERVICE");
-        if (expr.index_exprs.size() != decl.array_dims.size())
+        const auto &expr = temp_use.child;
+        const auto &decl = requireInstanceDecl(instance.instances, expr.name, "processing USE_CHILD_SERVICE");
+        if (expr.indices.size() != decl.array_dims.size())
             throw VulException("Array child instance requires explicit indices in USE_CHILD_SERVICE");
         vector<ConfigRealValue> shape;
-        for (size_t d = 0; d < expr.index_exprs.size(); ++d)
-            if (stringop::trim(expr.index_exprs[d]) == "*") shape.push_back(decl.array_dims[d]);
+        for (size_t d = 0; d < expr.indices.size(); ++d)
+            if (stringop::trim(expr.indices[d]) == "*") shape.push_back(decl.array_dims[d]);
         instance.child_service_shapes[temp_use.alias_name] = shape;
         if (!temp_use.signature.fields.empty())
             instance.child_service_signatures.emplace(temp_use.alias_name,
@@ -244,13 +162,13 @@ void staticalizeConnections(InstantiationContext &ctx) {
         for (uint32_t i = 0; i < count; ++i) {
             const auto wild = portCoordinates(i, shape);
             vector<ConfigRealValue> coords; size_t w = 0;
-            for (size_t d = 0; d < expr.index_exprs.size(); ++d) {
-                auto value = stringop::trim(expr.index_exprs[d]) == "*" ? wild[w++] : calculateConstexprValue(expr.index_exprs[d], local_config_lib);
+            for (size_t d = 0; d < expr.indices.size(); ++d) {
+                auto value = stringop::trim(expr.indices[d]) == "*" ? wild[w++] : calculateConstexprValue(expr.indices[d], local_config_lib);
                 if (value < 0 || value >= decl.array_dims[d]) throw VulException("Indexed child instance out of range in USE_CHILD_SERVICE");
                 coords.push_back(value);
             }
             VulStaticChildServiceUse use;
-            use.alias_name = temp_use.alias_name; use.instance_name = concreteInstanceName(expr.base_name, coords);
+            use.alias_name = temp_use.alias_name; use.instance_name = concreteInstanceName(expr.name, coords);
             use.service_name = temp_use.service_name; use.alias_indexed = !shape.empty(); use.alias_index = i;
             instance.child_service_uses.push_back(std::move(use));
         }
@@ -260,14 +178,14 @@ void staticalizeConnections(InstantiationContext &ctx) {
     // returned std::array, never to function template parameters.
     instance.child_query_uses.clear();
     for (const auto &temp_use : temp.child_query_uses) {
-        const auto expr = parseInstanceExpr(temp_use.instance_expr);
-        const auto &decl = requireInstanceDecl(instance.instances, expr.base_name, "processing USE_CHILD_QUERY");
-        if (expr.index_exprs.size() != decl.array_dims.size())
+        const auto &expr = temp_use.child;
+        const auto &decl = requireInstanceDecl(instance.instances, expr.name, "processing USE_CHILD_QUERY");
+        if (expr.indices.size() != decl.array_dims.size())
             throw VulException("Array child instance requires explicit indices in USE_CHILD_QUERY");
         vector<ConfigRealValue> shape;
         uint64_t count = 1;
-        for (size_t d = 0; d < expr.index_exprs.size(); ++d) {
-            if (stringop::trim(expr.index_exprs[d]) == "*") {
+        for (size_t d = 0; d < expr.indices.size(); ++d) {
+            if (stringop::trim(expr.indices[d]) == "*") {
                 shape.push_back(decl.array_dims[d]);
                 if (uint64_t(decl.array_dims[d]) > UINT32_MAX / count)
                     throw VulException("USE_CHILD_QUERY wildcard shape product must fit uint32_t");
@@ -280,16 +198,16 @@ void staticalizeConnections(InstantiationContext &ctx) {
             auto wildcard = portCoordinates(i, shape);
             vector<ConfigRealValue> coordinates;
             size_t w = 0;
-            for (size_t d = 0; d < expr.index_exprs.size(); ++d) {
-                const auto value = stringop::trim(expr.index_exprs[d]) == "*" ? wildcard[w++]
-                    : calculateConstexprValue(expr.index_exprs[d], local_config_lib);
+            for (size_t d = 0; d < expr.indices.size(); ++d) {
+                const auto value = stringop::trim(expr.indices[d]) == "*" ? wildcard[w++]
+                    : calculateConstexprValue(expr.indices[d], local_config_lib);
                 if (value < 0 || value >= decl.array_dims[d])
                     throw VulException("Indexed child instance out of range in USE_CHILD_QUERY");
                 coordinates.push_back(value);
             }
             VulStaticChildQueryUse use;
             use.alias_name = temp_use.alias_name;
-            use.instance_name = concreteInstanceName(expr.base_name, coordinates);
+            use.instance_name = concreteInstanceName(expr.name, coordinates);
             use.query_name = temp_use.query_name;
             use.ret_type = type;
             use.return_dims = shape;

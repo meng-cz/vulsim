@@ -1,6 +1,6 @@
 # 06 计数器示例
 
-[目录](README.md) · [上一章](05-generation.md)
+[目录](README.md) · [上一章](05-generation.md) · [下一章](07-snapshot.md)
 
 这个示例用 C++20 直接构造 VULIR。它先检查一处端口位宽不匹配，撤销修改后生成 C++ 仿真和纯硬件 RTL。示例只在内存中读取返回文件。
 
@@ -99,4 +99,4 @@ python3 regression/vulir.py
 
 [专项回归](../../regression/vulir.py) 会分别重建并运行 C++ 和 Verilator 仿真工程，检查相同的计数器回绕结果，同时比较内存设计与文本前端生成的 RTL。测试依赖和覆盖范围见[回归说明](../../regression/README.md)。
 
-[目录](README.md) · [上一章](05-generation.md)
+[目录](README.md) · [上一章](05-generation.md) · [下一章](07-snapshot.md)

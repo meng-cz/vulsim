@@ -71,23 +71,18 @@ void staticalizeAsync(InstantiationContext &ctx) {
         }
     }
 
-    auto split = [](const string &expr) -> pair<string,string> {
-        auto dot = expr.rfind('.');
-        if (dot == string::npos) return {"", stringop::trim(expr)};
-        return {stringop::trim(expr.substr(0,dot)), stringop::trim(expr.substr(dot+1))};
-    };
     for (const auto &[a, b] : temp.async_connections) {
-        auto source = split(a), target = split(b);
-        if (source.first.empty() || m.async_queues.contains(source.first)) std::swap(source, target);
-        if (source.first.empty() || m.async_queues.contains(source.first))
+        if (a.child.has_value() == b.child.has_value())
             throw VulException("CONNECT_ASYNCQUEUE requires one child ASYNC port");
-        VulAsyncRoute route{concreteChildExpr(source.first, ctx.local_config_lib), source.second,
-                            target.first.empty() ? target.second : target.first, !target.first.empty()};
+        const auto &source = a.child ? a : b;
+        const auto &target = a.child ? b : a;
+        VulAsyncRoute route{concreteChildExpr(*source.child, ctx.local_config_lib), source.port,
+                            target.queue.empty() ? target.port : target.queue, !target.queue.empty()};
         bool enq;
         if (route.queue) {
-            if (!m.async_queues.contains(route.target) || (target.second != "enq" && target.second != "deq"))
+            if (!m.async_queues.contains(route.target) || (target.side != "enq" && target.side != "deq"))
                 throw VulException("CONNECT_ASYNCQUEUE expected a local queue.enq or queue.deq");
-            enq = target.second == "enq";
+            enq = target.side == "enq";
         } else {
             auto port = m.async_ports.find(route.target);
             if (port == m.async_ports.end() || !port->second.queue.empty())
@@ -96,7 +91,7 @@ void staticalizeAsync(InstantiationContext &ctx) {
             enq = port->second.enq;
         }
         if (!claimed.emplace(route.target, enq).second)
-            throw VulException("ASYNC endpoint already connected or aliased: " + b);
+            throw VulException("ASYNC endpoint already connected or aliased: " + route.target);
         route.enq = enq;
         m.async_routes.push_back(route);
     }

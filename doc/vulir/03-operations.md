@@ -62,7 +62,7 @@
 
 ### 设计与环境
 
-[设计与环境定义](../../src/vulir/input.hpp)中，`Design` 包含 `Document` 和 `Environment`。环境保存工程目录、资源绑定、包内仿真头文件和调试坐标。模块查找器由 `p.setLookup(...)` 独立配置，替换设计或环境、撤销和重做都保留当前查找器。
+[设计与环境定义](../../src/vulir/input.hpp)中，`Design` 包含 `Document` 和 `Environment`。环境保存工程目录、资源绑定、包内仿真头文件和调试坐标。模块查找器由 `p.setLookup(...)` 配置，也可以用 `setProvider(factory)` 为每次构建创建独立查找器。替换环境保留提供者。整体替换设计解除旧绑定，撤销和重做恢复相应历史项的绑定。需要新提供者时，显式调用 `setProvider` 或 `setLookup`。
 
 | 命令 | 参数 | 成功值 | 效果与撤销 | 常见失败 |
 | --- | --- | --- | --- | --- |
@@ -71,10 +71,29 @@
 | `GetEnvironment` | 无 | `Environment` | 读取环境副本。 | 空环境也成功 |
 | `SetEnvironment` | `Environment environment` | 无 | 整体替换环境，撤销恢复旧环境。 | 此时不检查外部文件是否可用 |
 
+## 修订和批量写入
+
+`revision()` 返回项目内单调递增的修订号。成功写入、非空写批次、撤销、重做和更换提供者各递增一次。查询、清空历史、空批次和失败操作保持原修订。更换提供者清空 redo，保留已有撤销记录。外部文件可以独立变化，不能用修订号作为构建缓存键。
+
+```cpp
+vulir::Project p;
+auto base = p.revision();
+vulir::AddUnit top{{"module", "top", "Counter"}};
+vulir::AddNode width{"top", {"parameter", "w", {{"name", "WIDTH"}, {"default", "8"}}}};
+vulir::SelectTop select{"Counter"};
+auto status = p.applyBatch(base, {&top, &width, &select});
+if (status.ok()) {
+    auto input = p.readRevision();
+    p.undo(); // input.design 仍包含 Counter
+}
+```
+
+`applyBatch` 只借用调用期间的命令指针。过期修订、空指针、查询或任一命令失败时整批失败。命令依次作用于临时设计，后续命令能引用刚创建的对象。批末只做一次全篇格式检查，成功后占一个撤销位置。`formatChecks()` 可观察编辑提交时调用格式检查的累计次数。文本导入一次装入完整声明树，加载后没有可撤销记录。
+
 ## 回滚、撤销与重做
 
 1. 工程先准备操作。查询和准备失败的操作直接返回，两份历史保持不变。
-2. 写操作执行后，工程调用 `checkFormat()`。格式失败时立即反向执行，返回诊断。格式通过后，工程保留这次修改，允许继续编辑尚未通过语法检查的设计。
+2. 写操作执行后，工程调用 `checkFormat()`。格式失败时丢弃临时设计，返回诊断。格式通过后，工程保留这次修改，允许继续编辑尚未通过语法检查的设计。
 3. 每次成功写入占一个撤销位置并清空重做记录。查询、失败的编辑、检查和生成均保留两份历史。
 
 用 `p.canUndo()`、`p.canRedo()` 判断是否有记录。`p.undo()` 反向执行最近一次写入并将记录移到重做栈，`p.redo()` 再次正向执行并将记录移回撤销栈。两者都返回 `Diagnostic`，空栈返回 `IR_NOT_FOUND`。`p.clearHistory()` 清空两份历史并保留当前设计。
@@ -123,6 +142,6 @@ int main() {
 - `reversible(exchange)` 在执行、回滚、撤销和重做时调用同一动作。示例中的 `swap` 每次交换工程目录和处理器保存的值，交换两次即可恢复原状。
 - `reversible(forward, reverse)` 在执行和重做时调用 `forward`，在格式失败回滚和撤销时调用 `reverse`。
 
-处理器随历史记录保留。闭包应按值保存备份、ID 或下标，避免捕获命令或容器元素的引用。正反向动作只做已准备好的修改，动作抛出的异常不会由 `execute` 自动回滚。更多用法见[操作回归](../../regression/vulir_operations.cpp)和[完整工程示例](06-example.md)。
+处理器随历史记录保留。闭包应按值保存备份、ID 或下标，避免捕获命令或容器元素的引用。正反向动作只做已准备好的修改，撤销和重做的动作须保证不抛异常。更多用法见[操作回归](../../regression/vulir_operations.cpp)和[完整工程示例](06-example.md)。
 
 [目录](README.md) · [上一章](02-components.md) · [下一章](04-validation.md)

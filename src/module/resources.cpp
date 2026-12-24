@@ -173,6 +173,8 @@ void staticalizeResources(InstantiationContext &ctx) {
         static_rom.addr_width = static_cast<ConfigRealValue>(log2ceil(static_cast<uint64_t>(static_rom.addr_size)));
         static_rom.read_ports = calculateConstexprValue(rom.read_ports, local_config_lib);
         static_rom.init_path = rom.init_path;
+        static_rom.slot = rom.slot;
+        static_rom.discover = rom.discover;
         instance.roms.push_back(std::move(static_rom));
     }
 

@@ -30,6 +30,10 @@ int main(int argc, char **argv) try {
     auto consumer = example.lookup()("Consumer");
     check(consumer && consumer->unit.decls.size() == 4 && consumer->unit.decls.back().kind == "version",
           "unselected version unavailable");
+    auto frozen = example.readRevision();
+    check(example.execute(vulir::ReplaceDesign{{}}).ok() && !example.lookup() &&
+          example.undo().ok() && example.lookup()("Consumer") && example.redo().ok() && !example.lookup() &&
+          frozen.lookup("Consumer"), "lookup survived replacement or lost history");
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';

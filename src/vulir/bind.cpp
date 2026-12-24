@@ -87,7 +87,10 @@ VulBoundModule bindModule(UnitView input, const std::unordered_map<string, strin
         auto asset = input.environment.assets.find(rom.init_path);
         if (asset == input.environment.assets.end() || asset->second.empty())
             raiseDiagnostic(failure(ErrorCode::IR_IMPORT, "unbound ROM asset " + rom.init_path));
+        rom.slot = rom.init_path;
         rom.init_path = asset->second;
+        auto legacy = input.environment.discover.find(rom.slot);
+        rom.discover = legacy != input.environment.discover.end() && legacy->second == rom.init_path;
     }
     vulgeneric::canonicalizePorts(context.temp, binding.global_bundles);
     return std::move(context.temp);

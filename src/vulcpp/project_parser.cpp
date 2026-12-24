@@ -192,29 +192,15 @@ static vector<std::filesystem::path> projectHeaderFiles(
 }
 
 namespace {
-// Keep one unit under construction outside the project. Only complete
-// operations cross the same format gate used by in-memory editors.
-void submit(Project &project, const vulir::VulOperation &operation) {
-    auto result = project.execute(operation);
-    if (!result.ok()) vulir::raiseDiagnostic(std::move(result.status));
-}
-
 struct Loader {
     Project &project;
-    vulir::Environment environment;
+    vulir::Design design;
 
     string add(const string &name, const std::filesystem::path &file, vulir::FileRole role,
                vector<string> dependencies = {}) {
-        vulir::Design part;
-        auto &unit = readUnit(part, name, file, role, false, project.document().units.size() + 1);
+        auto &unit = readUnit(design, name, file, role);
         unit.dependencies = std::move(dependencies);
         const auto id = unit.id;
-        for (auto &slot : part.document.imports) submit(project, vulir::AddImport{std::move(slot)});
-        vulir::AddUnit add{std::move(unit)};
-        add.origins = std::move(part.document.origins);
-        submit(project, add);
-        environment.sources.merge(part.environment.sources);
-        environment.assets.merge(part.environment.assets);
         return id;
     }
 
@@ -236,7 +222,8 @@ struct Loader {
     }
 
     void finish() {
-        submit(project, vulir::SetEnvironment{std::move(environment)});
+        auto result = project.execute(vulir::ReplaceDesign{std::move(design)});
+        if (!result.ok()) vulir::raiseDiagnostic(std::move(result.status));
         project.clearHistory(); // loading establishes the initial undo baseline
     }
 };
@@ -244,7 +231,7 @@ struct Loader {
 
 void readHeaders(Project &project, const vector<std::filesystem::path> &headers,
                  const vector<string> &extra_headers) {
-    Loader loader{project, project.design().environment};
+    Loader loader{project, project.design()};
     loader.headers(headers, extra_headers, {});
     loader.finish();
 }
@@ -253,7 +240,7 @@ Project readProject(const string &project_dir, const string &top_file_path,
                     const string &main_file_path, Search imports) {
     Project project;
     Loader loader{project, {}};
-    for (auto &slot : imports.imports) submit(project, vulir::AddImport{std::move(slot)});
+    loader.design.document.imports = std::move(imports.imports);
     using namespace std::filesystem;
 
     if (!main_file_path.empty()) {
@@ -332,7 +319,7 @@ Project readProject(const string &project_dir, const string &top_file_path,
         for (const auto &candidate : project_candidates) std::cerr << "\n  " << candidate.string();
         std::cerr << std::endl;
     }
-    loader.environment.project_dir = proj_dir.lexically_normal().string();
+    loader.design.environment.project_dir = proj_dir.lexically_normal().string();
 
     loader.headers(header_files, imports.headers, dependencies);
     // A standalone top with no component imports need not walk the tree.
@@ -382,7 +369,7 @@ Project readProject(const string &project_dir, const string &top_file_path,
         return index;
     };
     // Component name collisions apply even to unused modules.
-    if (check_conflicts) projectSources();
+    if (check_conflicts) { auto check = projectSources; check(); }
 
     auto find_module_file = [projectSources = std::move(projectSources)](const string &name) mutable -> std::optional<path> {
         const auto &index = projectSources();
@@ -406,28 +393,28 @@ Project readProject(const string &project_dir, const string &top_file_path,
     loader.add(top, top_path, vulir::FileRole::Module);
     std::optional<string> harness;
     if (!main_path.empty()) harness = loader.add({}, main_path, vulir::FileRole::Harness);
-    submit(project, vulir::SelectTop{top, std::move(harness)});
+    loader.design.document.entry = vulir::Entry{top, std::move(harness)};
     loader.finish();
 
     // Unused duplicates, closed branches and unselected versions must not
     // trigger project searches. Each requested module is read only once.
-    // The provider owns immutable external definitions. Builds copy the
-    // callback, so keep a common cache scoped to this one input project.
-    auto lookup = [find_module_file = std::move(find_module_file),
-                   children = std::make_shared<std::map<string, vulir::Design>>()]
-                  (const string &name) mutable -> std::optional<vulir::UnitView> {
-        auto it = children->find(name);
-        if (it == children->end()) {
-            auto path = find_module_file(name);
-            if (!path) return std::nullopt;
-            vulir::Design child;
-            readUnit(child, name, *path, vulir::FileRole::Module);
-            it = children->emplace(name, std::move(child)).first;
-        }
-        const auto &child = it->second;
-        return vulir::UnitView{child.document.units.front(), child.environment};
-    };
-    project.setLookup(std::move(lookup));
+    // Copy an unpopulated search index for each build. A direct lookup on
+    // Project keeps its own cache alive until the next edit.
+    project.setProvider([find_module_file = std::move(find_module_file)] {
+        return [find_module_file = find_module_file, children = std::map<string, vulir::Design>{}]
+               (const string &name) mutable -> std::optional<vulir::UnitView> {
+            auto it = children.find(name);
+            if (it == children.end()) {
+                auto path = find_module_file(name);
+                if (!path) return std::nullopt;
+                vulir::Design child;
+                readUnit(child, name, *path, vulir::FileRole::Module);
+                it = children.emplace(name, std::move(child)).first;
+            }
+            const auto &child = it->second;
+            return vulir::UnitView{child.document.units.front(), child.environment, &child.document};
+        };
+    });
     return project;
 }
 } // namespace vulcpp

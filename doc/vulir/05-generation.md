@@ -27,13 +27,19 @@
 
 `analyze` 和 `assess` 默认在入口带测试台时选择 `VulComponentBackend::Simulation`，否则选择 `VulComponentBackend::RTL`。可设置 `options.backend` 指定目标，例如在生成前检查带测试台的 RTL 工程。`simgen` 和 `rtlgen` 始终使用函数名对应的后端。
 
+## 顶层实参
+
+`options.topActuals = {{"WIDTH", "int", "13"}};` 适用于纯硬件和带测试台的入口。支持 `int`、`bool`、`type` 和 `option`。请求与测试台分别在调用方作用域求值。同名实参的类别和规范值必须一致，模块默认值仅在两侧都省略时使用。`analysis.actuals.at("WIDTH")` 提供 `form`、`value`、`request`、`harness` 和 `isDefault()`。同值的两个来源可以同时为真。请求不写回文档和历史。
+
+`analysis.view().json()` 返回独立视图中的只读 JSON 字符串。持有视图即可在原工程销毁后读取入口、实例路径、参数、端口、连接、时钟和调度。若只保留字符串，按值复制它。库默认不打印进度，按请求设置 `options.events` 和 `options.explain` 指向调用方管理的流。库的生成入口串行运行，CLI 的 `-j` 可以由单线程协调进程启动并行 RTL 任务。
+
 ## 依赖与可达性
 
 [Core](../../src/vulir/project.cpp) 先检查完整文档，再根据入口绑定参数和展开实例。三个常见的依赖来源如下。
 
-- **模块**。优先在文档中按模块名查找。缺失时使用 `p.setLookup(lookup)` 配置的 [UnitLookup](../../src/vulir/input.hpp)。回调按逻辑名返回 `optional<UnitView>`，提供方须保证单元和环境在整个展开期间有效。`p.lookup()` 可读取当前回调。
+- **模块**。优先在文档中按模块名查找。缺失时使用 `p.setLookup(lookup)` 配置的 [UnitLookup](../../src/vulir/input.hpp)。回调按逻辑名返回 `optional<UnitView>`，Core 在下次调用前复制读取结果。自定义提供者需保证借用在复制结束前有效。`p.lookup()` 可读取当前回调。
 - **头文件和预制件**。[头文件绑定](../../src/vulir/headers.cpp) 按依赖顺序进行，同一头文件先计算常量再求值类型。`options.imports` 提供组件和库，`options.packages` 提供包内单元读取器。文档中的 `component` 和 `library` 槽必须与 `imports.slots` 的名称和种类匹配。
-- **ROM 资源**。即使 ROM 位于未选中的分支，语法检查也要求 `attrs["init"]` 指向已声明的 `asset` 槽。只有展开到该 ROM 时才需要 `Environment.assets` 提供实际绑定。包内相对路径按所选实现或私有模块所在目录解析。
+- **ROM 资源**。即使 ROM 位于未选中的分支，语法检查也要求 `attrs["init"]` 指向已声明的 `asset` 槽。只有展开到该 ROM 时才需要 `Environment.assets` 提供实际绑定。原生 VULIR 的路径相对工程目录精确读取。文本导入的裸文件名允许在工程目录递归发现，显式带目录的路径不回退。包内相对路径按所选实现或私有模块所在目录解析。绑定的字节同时供文件复制与发布 RTL 初始化使用。相同输出名对应不同内容会报错。
 
 Core 先选择 `VERSION`，再在特化时计算 `WHEN`。特化生成 `VulBoundModule`，随后创建静态实例。未选中的版本和分支不贡献实例，编辑操作仍作用于原始声明树。
 

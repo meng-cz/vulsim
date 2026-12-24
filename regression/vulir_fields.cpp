@@ -5,7 +5,9 @@
 #include "vulcpp/reader.hpp"
 #include "vulir/declaration.hpp"
 #include "vulir/kinds.hpp"
-#include "vulir/operations.hpp"
+#include "vulir/project.hpp"
+#include "module/instance.hpp"
+#include "vulcpp/project_parser.hpp"
 #include "vulir/validate.hpp"
 
 #include <iostream>
@@ -133,10 +135,11 @@ void testVulirFields() {
     rules.decls.push_back(readConnection("USE_CHILD_SERVICE(lane[0], push, first, dims=[], ARG(T) x);"));
     validateUnit(rules);
     const auto lowered = lowerDeclarations({rules, empty});
-    check(lowered.at(0).name == "CONNECT_CR_R" && lowered[0].args == vector<string>{"lane[*]", "push", "send"},
+    check(lowered.at(0).name == "CONNECT_CR_R" && lowered[0].from->child->indices == vector<string>{"*"} &&
+          lowered[0].from->port == "push" && lowered[0].to->port == "send",
           "outward request");
     check(!nth(grid, "use_child_service").dims && rules.decls[1].dims.value().empty() &&
-          lowered[1].args.at(3) == "dims=[]", "inferred versus explicitly scalar dimension");
+          lowered[1].dims.value().empty(), "inferred versus explicitly scalar dimension");
 
     const auto queues = read("regression/asyncqueue/Top.vul");
     const auto &route = nth(queues, "connect_async");
@@ -144,6 +147,12 @@ void testVulirFields() {
           route.right->queue == "a" && route.right->side == "deq" && !route.right->child &&
           nth(queues, "connect_async", 1).right->queue == "b", "four-argument and dotted async endpoints");
     check(nth(queues, "async_queue").attrs.at("enq") == "first", "async alias normalization");
+    auto project = vulcpp::readProject("", (root / "regression/asyncqueue/Top.vul").string(), "");
+    auto original = project.analyze();
+    check(original.ok() && original.project.top_module_instance->async_routes.at(0).queue, "queue route");
+    auto wrong = nth(project.document().units.back(), "connect_async");
+    wrong.right = AsyncRef{"deq", Child{"a"}};
+    check(project.execute(UpdateNode{wrong}).ok() && !project.analyze().ok(), "child a is not queue a");
     vector<Node> branches{{"when", "on", {{"expr", "E"}}}, {"when", "off", {{"expr", "!E"}}}};
     branches[0].decls = {readConnection("CONNECT_ASYNCQUEUE(link.enq, src.tx);", "queue_route"),
                          {"async_queue", "q", {{"name", "link"}, {"type", "T"}, {"depth", "2"}}}};

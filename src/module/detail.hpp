@@ -36,7 +36,7 @@ void staticalizeTransactions(InstantiationContext &ctx);
 void staticalizeResources(InstantiationContext &ctx);
 void staticalizeChildren(InstantiationContext &ctx);
 void staticalizeAsync(InstantiationContext &ctx);
-string concreteChildExpr(const string &expr, const VulStaticConfigLib &config);
+string concreteChildExpr(const vulir::Child &expr, const VulStaticConfigLib &config);
 void staticalizeConnections(InstantiationContext &ctx);
 void analyzePipelines(VulStaticModuleInstance &mod);
 

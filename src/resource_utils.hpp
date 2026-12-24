@@ -6,6 +6,9 @@
 #include <system_error>
 
 #include "project.h"
+#include "module/resources.hpp"
+#include "vulir/emission.hpp"
+#include <fstream>
 
 namespace vulresource {
 
@@ -16,6 +19,7 @@ inline std::filesystem::path findShallowestProjectResource(
     const std::filesystem::path &project_dir,
     const std::filesystem::path &resource
 ) {
+    if (resource.has_parent_path()) return project_dir / resource;
     const auto filename = resource.filename();
     if (filename.empty()) {
         throw VulException("Resource path does not name a file: " + resource.string());
@@ -69,6 +73,19 @@ inline std::filesystem::path findShallowestProjectResource(
                            project_dir.string());
     }
     return *best;
+}
+
+inline void write(const VulResource &data, const std::filesystem::path &root) {
+    namespace fs = std::filesystem;
+    const auto destination = vulir::outputPath(root, data.output);
+    fs::create_directories(destination.parent_path());
+    if (fs::exists(destination)) throw VulException("Conflicting output " + data.output);
+    std::ofstream output;
+    output.exceptions(std::ios::badbit | std::ios::failbit);
+    output.open(destination, std::ios::binary);
+    output << data.bytes;
+    output.close();
+    if (data.executable) fs::permissions(destination, fs::perms::owner_exec, fs::perm_options::add);
 }
 
 } // namespace vulresource

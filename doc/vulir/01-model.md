@@ -2,7 +2,7 @@
 
 [目录](README.md) · [下一章](02-components.md)
 
-一个 `vulir::Project` 管理一份可编辑设计、独立的撤销与重做历史，以及可选的模块查找器。同一进程可以同时创建多个工程，各工程可以使用相同的 ID 和模块名。下文中的类型均位于 `vulir` 命名空间。
+一个 `vulir::Project` 管理一份可编辑设计、独立的撤销与重做历史，以及可选的模块查找器。项目按单写者使用。把工作交给后台线程前，先在编辑线程调用 `readRevision()` 复制设计并取得本次查找器。修订号只在当前项目中有意义。需要跨进程重放时，使用[构建快照](07-snapshot.md)。同一进程可以同时创建多个工程，各工程可以使用相同的 ID 和模块名。下文中的类型均位于 `vulir` 命名空间。
 
 ## 设计包含什么
 
@@ -10,13 +10,13 @@
 
 | 对象 | 主要字段 | 用途 |
 | --- | --- | --- |
-| `Design` | `document`、`environment` | 可以通过 `GetDesign` 取出副本，再通过 `ReplaceDesign` 载入另一工程。历史和查找器由各工程自己管理。 |
+| `Design` | `document`、`environment` | 可以通过 `GetDesign` 取出副本，再通过 `ReplaceDesign` 载入另一工程。历史和查找器由各工程自己管理。整体替换解除旧查找器。 |
 | `Document` | `units`、`entry`、`imports`、`origins` | 保存有序单元、可选入口、导入声明和来源映射。默认标识为 `format="VULIR"`、`version="0.1"`、`dialect="vulcpp-0.1"`。 |
 | `Unit` | `kind`、`id`、`name`、`decls` | 一个设计单元及其顶层声明。部分种类还有专用字段，见下表。 |
 | `Node` | `kind`、`id`、`attrs` 及结构字段 | 一条声明，可递归包含其他声明、流水线端点或级内状态。 |
 | `Entry` | `top`、`harness` | 顶层模块的逻辑名和可选的测试台单元 ID。 |
 | `Import` | `kind`、`slot` | 一个 `asset`、`component` 或 `library` 导入槽。资源和包在展开时解析。 |
-| `Environment` | `project_dir`、`assets`、`simulation_headers`、`sources` | 保存工程目录、资源绑定、包内仿真头文件和编译器调试信息。 |
+| `Environment` | `project_dir`、`assets`、`discover`、`simulation_headers`、`sources` | 保存工程目录、资源绑定、包内仿真头文件和编译器调试信息。 |
 
 ## 四种单元
 
@@ -53,6 +53,12 @@
 | `left`、`right` | `AsyncRef{port, child, queue, side}` | 异步端口使用 `port` 和可选的 `child`，队列端使用 `queue` 与 `side`，后者取 `enq` 或 `deq`。 |
 | `body`、`reset`、`init` | `Code{text, lang}` | 行为体、复位代码和连线初值，支持的语言为 `vulcpp`。ROM 的资源槽存入 `attrs["init"]`。 |
 | `decls`、`endpoints`、`states` | `vector<Node>` | 分别存放嵌套声明、流水线端点和级内状态。顺序由数组决定，源码坐标仅用于定位。 |
+
+## 从声明到静态路由
+
+`Declaration` 保留端点、队列端、子实例、各轴选择器和可选维度。静态路由按类别解析，显式的子端口 `a.deq` 不能匹配名为 a 的队列。组件模板输出时才将维度格式化为 VulCPP 文本。
+
+旧处理器仍通过 `args` 读取参数、常量、类型声明前缀、版本和条件、部分存储资源与流水线属性，以及事务的 handshake、priority 和 ready 等字段。它们是 Core 内部适配，快照保存原始 Node。
 
 ## 来源与环境
 

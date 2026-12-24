@@ -352,7 +352,7 @@ int emitModule(rtlgen::RTLGenResult &codes, const VulStaticModuleInstance &modul
     rtlgen::LogicRTLResult rtlzz_result =
         rtlgen::appendLogicRTL(codes, module, hls_out_path.string(), options.library,
                               1024, release, options.circt,
-                              options.processes > 1
+                              options.processes > 1 || options.events != &std::cout
                                   ? std::function<void(const std::string &)>([&reporter](const std::string &step) { reporter.progress(step); })
                                   : std::function<void(const std::string &)>{}, &timing);
     if (!rtlzz_result.ok) {
@@ -511,6 +511,7 @@ void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
              const EmitOptions &options, const PipelineTimingConfig &timing) try {
     validateRtlDriver(project, options);
     const auto &proj_dir = project.project_dir_path;
+    auto *events = options.events;
     const bool release = options.release;
     const bool test_driver = options.test_driver;
 
@@ -538,9 +539,9 @@ void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
             for (const auto &file : files.sources)
                 file_list.push_back("\"" + (package->outputPath() / file).generic_string() + "\"");
         }
-        if (release) {
-            std::cout << "[vulrtlgen] Component compilation order and include paths relative to the output directory:\n";
-            for (const auto &line : file_list) std::cout << line << '\n';
+        if (release && events) {
+            *events << "[vulrtlgen] Component compilation order and include paths relative to the output directory:\n";
+            for (const auto &line : file_list) *events << line << '\n';
         }
         if ((!release || test_driver) && !file_list.empty()) {
             writeLinesToFile(file_list, (out_path / "components.f").string());
@@ -551,8 +552,8 @@ void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
     for (const auto &mod_instance : modules) {
         VulErrorContextGuard _err("generating code for module instance: " + mod_instance->rtlConcreteClassName());
 
-        if (options.processes == 1) {
-            std::cout << "[vulrtlgen] module " << mod_instance->rtlConcreteClassName()
+        if (options.processes == 1 && events) {
+            *events << "[vulrtlgen] module " << mod_instance->rtlConcreteClassName()
                       << ": generating RTL skeleton and API-inline logic\n";
         }
         auto codes = rtlgen::genModuleRTL(
@@ -577,11 +578,7 @@ void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
         // Shared resources are copied only by the coordinator, once per path.
         for (const auto &resource : codes.resource_files) {
             if (!copied_resources.insert(resource).second) continue;
-            const auto destination = outputPath(out_path, resource);
-            const auto source = vulresource::findShallowestProjectResource(
-                std::filesystem::path(proj_dir), resource);
-            std::filesystem::create_directories(destination.parent_path());
-            std::filesystem::copy_file(source, destination);
+            vulresource::write(*project.resources.at(resource), out_path);
         }
         tasks.launch(mod_instance->rtlConcreteClassName(), [&](TaskReporter &reporter) {
             return emitModule(codes, *mod_instance, out_path, options, timing, reporter);
@@ -603,7 +600,7 @@ void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
         rtl.close();
         if (!rtl) throw VulException("Cannot append component resolution to release RTL");
     }
-    std::cout << "[vulrtlgen] Summary:\n";
+    if (events) *events << "[vulrtlgen] Summary:\n";
 
     if (test_driver) {
         VulErrorContextGuard _err("generating Verilator TestMain cpp");
@@ -616,7 +613,7 @@ void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
     // copy vullib files to output directory
     {
         VulErrorContextGuard _err("copying vul library files");
-        std::cout << "[vulrtlgen] copying vul library files from " << options.library << " to " << out_path.string() << std::endl;
+        if (events) *events << "[vulrtlgen] copying vul library files from " << options.library << " to " << out_path.string() << std::endl;
 
         copyVulLibFiles(options.library, out_path, VulRTLLibFiles);
         if (!release || test_driver) {
@@ -636,7 +633,7 @@ void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
         std::filesystem::absolute(out_path).lexically_normal();
     const std::filesystem::path top_rtl_path =
         outputPath(absolute_out_path, project.top_module_instance->rtlSvPath());
-    std::cout << "[vulrtlgen] generation complete: output=\""
+    if (events) *events << "[vulrtlgen] generation complete: output=\""
               << absolute_out_path.string() << "\"; top file=\""
               << top_rtl_path.string() << "\"; top module="
               << project.top_module_instance->simClassName() << std::endl;

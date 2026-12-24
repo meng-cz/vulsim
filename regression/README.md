@@ -33,6 +33,34 @@
 
 脚本运行重建的 C++ 工程和 Verilator 工程，检查 8 位计数器均读出 `254 255 0 1`。它还比较文本与手工设计生成的计数器 RTL，比较前仅统一逻辑文件在临时目录中的路径。最后运行 prodcon 和混合 ARG/RESP 示例，逐拍检查握手、提交和响应结果。
 
+### VULIR 跨进程重放与独立链接
+
+[重放回归](vulir_replay.py) 也由 lite 和 full 自动收集。默认使用 FULL 目录中的消费者。以下命令在[三个构建目录](../doc/vulir/07-snapshot.md)就绪后执行。
+
+```bash
+export MAKEFLAGS=-j1 VUL_REGRESSION_JOBS=1
+python3 regression/vulir_replay.py
+VUL_REPLAY_CORE_BIN="$PWD/build-core/vulcore_consumer" python3 regression/vulir_replay.py
+python3 regression/vulcore_consumer/profiles.py
+```
+
+生产端退出后，脚本删除测试创建的输入副本，给消费者设置独立的工作目录、HOME 和 TMPDIR。CORE 和后端只接收快照及输出位置。脚本负责比对参考视图、组件锁、CLI 端口、ROM 字节和 prodcon 的 20 次提交及输出。每个消费者都检查重放期间组件 describe、generate 和缓存命中次数为零。CIRCT 可按仓库规则通过 `VUL_REGRESSION_CIRCT=0` 跳过。
+
+| 验收 | 自动测试 |
+| --- | --- |
+| R1、R2 | prodcon 连接、ready 和更新顺序，Counter 的 8、13 位仿真及 RTL、错配请求、重复加载和生成 |
+| R3、R4 | 关闭和激活 WHEN、缺失模块与资源、目录冲突、包内私有 ROM、旧快照与重新捕获、发布 RTL 初始化 |
+| R5 | StepCounter 数组坐标和实际参数、GeneratedCounter 的两份特化与两种后端 |
+| R6、R7 | 缺件、损坏、版本、捕获期间目录和提供者变化，结合 `vulir_reader` 和 `vulir_project` 检查替换、同名模块、撤销重做和结果寿命 |
+
+[外部工程](vulcore_consumer/CMakeLists.txt) 的 `profiles.py` 使用独立临时源码副本，移除文本前端和后端，不复制子模块并禁用 Curses。配置与详细链接日志保存在 `build/regression/profiles/{MODEL,CORE}.log`。Unix Makefiles 的实际命令可直接查看。
+
+```bash
+cat build-model/CMakeFiles/vulmodel_consumer.dir/link.txt
+cat build-core/CMakeFiles/vulcore_consumer.dir/link.txt
+cat build/CMakeFiles/vul{sim,rtl}_consumer.dir/link.txt
+```
+
 例如，修改数组端口后，`lite` 会检查矩阵阵列、DMA、查询和流水线实例等路径。[子实例数组专项](generator_array_instances.py) 会统计 2×2 示例和 4×4 矩阵阵列生成的类、RTL 模块及实例数量，检查单个坐标的波形，并通过 C++ 和原生 RTL 仿真核对按列绑定参数及嵌套实例的计算结果。`full` 还会验证不同父模块复用同一子模块时的流水线请求回调，并检查二维实例 `arr[0][0]` 和一维实例 `arr__0[0]` 能否独立读出各自的值。其余工程的 RTL 输出和时序由 `full` 逐一验证。
 
 [波形专项](generator_trace.py) 的 `lite` 用一组 8 周期输入检查寄存器、服务、请求、握手结果、拒绝时的非零响应和空闲清零。`full` 另外解析 VCD 声明和变化时间，核对宽整数、符号位、寄存器数组、实例与多维端口筛选、转发、分频停拍和复位。运行库用例还检查同周期多次写入后恢复 129 位原值时不输出变化，以及 20 位十进制时间戳。测试用标准输入驱动断点交互，检查独立重触发、导出窗口初值、无效比较诊断和关闭追踪的行为。可用 `VUL_REGRESSION_LEVEL=full python3 regression/generator_trace.py` 单独运行。

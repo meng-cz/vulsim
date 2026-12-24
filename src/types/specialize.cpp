@@ -383,6 +383,18 @@ class Resolver {
     // so a reference in an inactive branch cannot request a child export.
     void expandDeclaration(Declaration &entry) {
         for (auto &arg : entry.args) arg = expand(arg);
+        if (entry.dims) for (auto &dim : *entry.dims) dim = expand(dim);
+        auto selectors = [&](auto &child) {
+            if (child) for (auto &index : child->indices) index = expand(index);
+        };
+        selectors(entry.child);
+        if (entry.from) selectors(entry.from->child);
+        if (entry.to) selectors(entry.to->child);
+        if (entry.left) selectors(entry.left->child);
+        if (entry.right) selectors(entry.right->child);
+        if (entry.child || entry.name == "REGISTER" || entry.name.starts_with("ASYNC"))
+            for (auto &[key, value] : entry.attrs)
+                if (key == "type" || key == "depth" || key == "ports" || key.ends_with("width")) value = expand(value);
         for (auto &line : entry.body) line = expand(line);
         for (auto &field : entry.fields) field.type = expand(field.type);
         if (entry.hash) {
@@ -597,7 +609,7 @@ class Resolver {
         VulErrorContextGuard guard{"binding child " + name + " at " + location(context, entry)};
         vector<const Declaration *> sites{&entry};
         auto shape = entry;
-        auto &target = shape.args[0];
+        auto &target = shape.attrs.at("module");
         std::set<string> seen;
         while (aliases.contains(target)) {
             if (!seen.insert(target).second) throw VulException("E_CYCLE: recursive MODULE_ALIAS " + target);
@@ -610,7 +622,9 @@ class Resolver {
         bool element = indices && !indices->empty();
         // Dimensions and clocks belong to the instance, even when a single
         // element gets different arguments from a test override.
-        for (size_t i = 2; i < shape.args.size(); ++i) shape.args[i] = expand(shape.args[i]);
+        if (shape.dims) for (auto &dim : *shape.dims) dim = expand(dim);
+        for (auto &[key,value] : shape.attrs)
+            if (key == "clock_div" || key == "clock_phase") value = expand(value);
         VCPPModuleContext scratch;
         VCPPModuleHandlerRegistry::instance().run(scratch, shape);
         const auto &prototype = scratch.temp.instances.at(0);
@@ -708,7 +722,11 @@ class Resolver {
              kind == "WIRE" || kind == "QUEUE" || kind == "ASYNCQUEUE" ||
              kind == "BRAM" || kind == "LINKEDLIST") && args.size() > 1)
             typeSyntax(args[1]);
-        if (kind == "USE_CHILD_QUERY") typeSyntax(args[3]);
+        if (kind == "USE_CHILD_QUERY") typeSyntax(entry.attrs.at("type"));
+        if (entry.dims) for (const auto &dim : *entry.dims) syntax(dim);
+        if (kind == "CHILD_INSTANCE")
+            for (const auto &[key,value] : entry.attrs)
+                if (key == "clock_div" || key == "clock_phase") syntax(value);
         for (const auto &binding : entry.bindings) {
             if (binding.form == "param" || binding.form == "coord") syntax(binding.value);
             else if (binding.form == "type") typeSyntax(binding.value);
@@ -717,9 +735,7 @@ class Resolver {
             auto attr = parseKeyValueArg(arg);
             if (!attr) continue;
             const auto &[key, value] = *attr;
-            if (key == "dims") {
-                for (const auto &dim : splitTopLevelCsv(value)) syntax(dim);
-            } else if (key == "type") typeSyntax(value);
+            if (key == "type") typeSyntax(value);
             else if (key == "clock_div" || key == "clock_phase" || key == "width" ||
                      key == "enq_width" || key == "deq_width" || key == "ports") syntax(value);
         }
@@ -818,9 +834,10 @@ class Resolver {
                 context.declareName(entry.args[0], kind, entry);
                 aliases.emplace(entry.args[0], entry);
             } else if (kind == "CHILD_INSTANCE") {
-                context.declareName(entry.args[1], kind, entry);
-                children.emplace(entry.args[1], entry);
-                child_order.push_back(entry.args[1]);
+                const auto &name = entry.attrs.at("name");
+                context.declareName(name, kind, entry);
+                children.emplace(name, entry);
+                child_order.push_back(name);
             } else if (compile_time || entry.bundle) {
                 const auto &id = entry.args[0];
                 context.declareName(id, kind, entry);
@@ -958,7 +975,7 @@ public:
                 if (decl != declarations.end() && decl->second.bundle) resolve(decl->first);
             };
             if (entry.name == "QUERY") promote(entry.args[1]);
-            if (entry.name == "USE_CHILD_QUERY") promote(entry.args[3]);
+            if (entry.name == "USE_CHILD_QUERY") promote(entry.attrs.at("type"));
             for (const auto &field : entry.fields) promote(field.type);
         }
         for (const auto &entry : bundles)

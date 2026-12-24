@@ -87,6 +87,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
 
     auto imports = componentImports(parser);
     vulir::EmitOptions options;
+    options.events = &std::cout;
     options.release = parser.get<bool>("--release") || imports.target.release;
     options.circt = parser.get<bool>("--circt");
     string top_file = parser.get<std::string>("--top");
@@ -112,7 +113,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
     imports.target.route = options.circt ? "circt" : "native";
     imports.target.release = options.release;
     VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file, imports, VulComponentBackend::RTL, options.library,
-                                                      parser.get<bool>("--explain") ? &std::cout : nullptr);
+                                                      parser.get<bool>("--explain") ? &std::cout : nullptr, options.events);
     vulir::validateRtlDriver(project, options);
 
     if (parser.get<bool>("--report-only")) {

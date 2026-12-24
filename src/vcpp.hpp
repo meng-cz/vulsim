@@ -24,7 +24,7 @@ VulStaticProject parseVcppStaticProject(
     const vulcomponent::Imports &imports = {},
     VulComponentBackend component_backend = VulComponentBackend::Simulation,
     const string &library = {},
-    std::ostream *explain = nullptr
+    std::ostream *explain = nullptr, std::ostream *events = nullptr
 );
 
 void parseProjectHeaders(VulStaticProject &project, const vector<std::filesystem::path> &headers,

@@ -60,5 +60,7 @@ venv.bak/
 .codex
 .agents
 build
+/build-core/
+/build-model/
 
 

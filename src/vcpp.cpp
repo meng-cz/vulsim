@@ -46,13 +46,23 @@ VulStaticProject parseVcppStaticProject(
     const vulcomponent::Imports &imports,
     VulComponentBackend component_backend,
     const string &library,
-    std::ostream *explain
+    std::ostream *explain, std::ostream *events
 ) {
     vulcpp::Search search{imports.candidates, imports.directories, imports.options.cache, imports.headers};
     if (!imports.candidates.empty())
         search.validate_top = [&](const auto &path) { imports.validateTop(path); };
     for (const auto &[slot, kind] : imports.slots) search.imports.push_back({kind, slot});
     auto project = vulcpp::readProject(project_dir, top_file_path, main_file_path, std::move(search));
-    return vulir::elaborate(project.design(), imports, component_backend, library, explain,
-                             project.lookup(), vulcpp::readPackage);
+    vulir::BuildOptions options;
+    options.imports = imports;
+    options.backend = component_backend;
+    options.library = library;
+    options.explain = explain;
+    options.events = events;
+    options.release = imports.target.release;
+    options.circt = imports.target.route == "circt";
+    options.packages = vulcpp::readPackage;
+    auto result = project.analyze(options);
+    if (!result.ok()) vulir::raiseDiagnostic(result.status);
+    return std::move(result.project);
 }

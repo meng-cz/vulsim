@@ -166,7 +166,9 @@ struct Reader {
         if (node.kind == "rom") {
             auto &init = node.attrs.at("init");
             string slot = "asset." + node.id;
-            design.environment.assets.emplace(slot, parsePathMacroArg(init));
+            const auto path = parsePathMacroArg(init);
+            design.environment.assets.emplace(slot, path);
+            if (!std::filesystem::path(path).has_parent_path()) design.environment.discover.emplace(slot, path);
             design.document.imports.push_back({"asset", slot});
             init = slot;
         }

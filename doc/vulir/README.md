@@ -14,6 +14,7 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端把源码读入
 | [04 工程状态、检查与诊断](04-validation.md) | 怎样区分 `Editable`、`Valid` 和 `Buildable`，如何按错误码和结构路径定位问题 |
 | [05 入口、展开与生成](05-generation.md) | 怎样设置 Top、依赖和目标，如何从返回值重建仿真或 RTL 工程 |
 | [06 计数器示例](06-example.md) | 从空工程出发，制造并撤销一次端口不匹配，再生成两种工程 |
+| [07 构建快照](07-snapshot.md) | 封存未展开的设计、脱离原目录重放、分开链接两个后端 |
 
 ## 选择链接目标
 
@@ -24,6 +25,7 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端把源码读入
 | 声明树和工程编辑 | `vulir_model` | [数据结构](../../src/vulir/model.hpp)、[命令和历史](../../src/vulir/operations.hpp)、[格式与语法检查](../../src/vulir/validate.hpp) |
 | VulCPP 文本前端 | `vulcpp_frontend` | [readUnit](../../src/vulcpp/reader.hpp)、[readProject](../../src/vulcpp/project_parser.hpp) |
 | 语义检查和实例展开 | `vulcore` | [Project::check、Project::analyze、elaborate](../../src/vulir/project.hpp) |
+| 快照捕获和独立重放 | `vulcore` | [captureSnapshot、saveSnapshot、loadSnapshot、analyzeSnapshot](../../src/vulir/snapshot.hpp) |
 | C++ 仿真生成 | `vulsim_backend` | [Project::simgen](../../src/simgen/project.cpp) |
 | SystemVerilog 生成 | `vulrtl_backend` | [Project::rtlgen](../../src/rtlgen/project.cpp) |
 | 按选项选择后端的状态检查 | `vulsim_backend` 和 `vulrtl_backend` | [Project::assess](../../src/vulir/project.hpp) |
@@ -31,6 +33,6 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端把源码读入
 
 只做内存编辑时，包含 `vulir/operations.hpp` 就能使用 `Project`、`execute`、`checkFormat` 和 `checkSyntax`。分析或生成时包含 `vulir/project.hpp`。只使用一个后端时，可直接从该后端的返回值读取工程状态。
 
-本手册描述当前的进程内 C++ 接口。命令行仍使用 `vulsimgen`、`vulrtlgen` 和原有组件工具。当前没有 JSON 交换接口、独立 IR 命令或稳定的二进制 ABI。预制件的发布和使用见[预制件手册](../userguide/10-components.md)。
+本手册描述当前的 C++ 接口和同版本构建快照。命令行仍使用 `vulsimgen`、`vulrtlgen` 和原有组件工具。快照是同版本内部格式，不提供稳定交换协议或二进制 ABI。预制件的发布和使用见[预制件手册](../userguide/10-components.md)。
 
 [开始阅读 01 工程与数据模型](01-model.md)

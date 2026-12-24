@@ -3,6 +3,8 @@
 #include "vulir/validate.hpp"
 
 #include <source_location>
+#include <chrono>
+#include <iostream>
 #include <stdexcept>
 #include <utility>
 
@@ -267,6 +269,30 @@ void extensions() {
 } // namespace
 
 void testVulirOperations() {
+    Project p;
+    AddUnit unit{{"module","top","Top"}};
+    AddNode group{"top", {"when","g",{{"expr","true"}}}};
+    AddNode invalid{"bad", {"tick","t"}};
+    AddNode malformed{"top", {"unknown","bad"}};
+    GetDesign query;
+    check(!p.applyBatch(0, {&unit,&invalid}).ok() && !p.applyBatch(0,{&unit,&malformed}).ok() &&
+          !p.applyBatch(0,{&query}).ok() && p.applyBatch(0,{}).ok() && !p.canUndo() &&
+          p.revision() == 0 && p.document().units.empty(), "failed batch");
+    vector<AddNode> nodes;
+    vector<const VulOperation *> batch{&unit, &group};
+    nodes.reserve(1000);
+    for (int i = 0; i < 1000; ++i)
+        batch.push_back(&nodes.emplace_back("g", Node{"tick","t"+std::to_string(i)}));
+    const auto start = std::chrono::steady_clock::now();
+    const auto checks = p.formatChecks();
+    expect(p.applyBatch(0, batch));
+    std::cout << "1000 nodes in " << std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now()-start).count() << " us, checks=" << p.formatChecks()-checks << '\n';
+    auto frozen = p.readRevision();
+    check(p.formatChecks() == checks+1 && p.revision() == 1 && !p.applyBatch(0,{&group}).ok() &&
+          p.undo().ok() && p.revision() == 2 && !p.canUndo() && p.document().units.empty() &&
+          frozen.design.document.units.at(0).decls.at(0).decls.size() == 1000 &&
+          p.redo().ok() && p.revision() == 3 && !p.canRedo(), "atomic history");
     history();
     subtrees();
     references();

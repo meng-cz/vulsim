@@ -6,13 +6,16 @@
 #include "navigation.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <deque>
 
 namespace vulir {
 
 VulStaticProject elaborate(const Design &design, const vulcomponent::Imports &imports,
                            VulComponentBackend component_backend, const string &library,
-                           std::ostream *explain, UnitLookup fallback, vulcomponent::PackageReader packages) {
+                           std::ostream *explain, UnitLookup fallback, vulcomponent::PackageReader packages,
+                           const vector<Binding> &topActuals, EffectiveActuals *effective,
+                           detail::Archive *archive, std::ostream *events) {
     const auto &doc = design.document;
     validate(doc);
     if (!doc.entry) raiseDiagnostic(failure(ErrorCode::IR_ENTRY, "Select a top module", "/entry"));
@@ -43,6 +46,7 @@ VulStaticProject elaborate(const Design &design, const vulcomponent::Imports &im
     }
     std::unordered_map<string,string> paths;
     std::map<string, UnitView> resolved;
+    std::map<string, UnitBundle> owned;
     auto lookup = [&](const string &name) -> optional<UnitView> {
         if (auto found = resolved.find(name); found != resolved.end()) return found->second;
         auto it = modules.find(name);
@@ -53,12 +57,14 @@ VulStaticProject elaborate(const Design &design, const vulcomponent::Imports &im
             if (result->unit.kind != "module" || result->unit.name != name)
                 raiseDiagnostic(failure(ErrorCode::IR_IMPORT, "expected module " + name));
             validateUnit(result->unit);
+            const auto &bundle = owned.emplace(name, UnitBundle::own("project/" + name, *result)).first->second;
+            result.emplace(bundle.view());
         }
         paths.emplace(name, result->source().file);
         resolved.emplace(name, *result);
         return result;
     };
-    vulcomponent::BuildSession session(project, imports, component_backend, lookup, std::move(packages));
+    vulcomponent::BuildSession session(project, imports, component_backend, lookup, std::move(packages), archive);
     // Public package headers may define types referenced by project headers.
     if (!imports.candidates.empty()) {
         std::deque<string> pending{doc.entry->top};
@@ -75,28 +81,34 @@ VulStaticProject elaborate(const Design &design, const vulcomponent::Imports &im
         }
     }
     bindHeaders(project, design);
-    VulArguments top_arguments;
-    if (harness) {
-        VulErrorContextGuard guard("reading top arguments from " + harness->source().file);
-        top_arguments = bindTopArguments(*harness, project, !imports.report.empty());
-    }
+    auto top_arguments = bindTopArguments(harness, topActuals, project, !imports.report.empty());
     auto top_instance = std::make_shared<VulStaticModuleInstance>();
     top_instance->module_name = doc.entry->top;
     if (is_sim) top_instance->instance_path = {"sim", "top"};
     else top_instance->instance_path = {"top"};
     const auto instance_count = session.elaborate(top_instance, top_arguments, library);
+    if (effective) {
+        const auto &args = top_instance->bindings;
+        for (const auto &[key, value] : args.parameters)
+            (*effective)[key] = {args.booleans.contains(key) ? "bool" : "int", std::to_string(value)};
+        for (const auto &[key, value] : args.types) (*effective)[key] = {"type", value};
+        for (const auto &[key, value] : args.options) (*effective)[key] = {"option", value};
+        for (const auto &arg : topActuals) effective->at(arg.name).request = true;
+        if (harness) for (const auto &arg : harness->unit.actuals) effective->at(arg.name).harness = true;
+    }
     if (harness) {
         VulErrorContextGuard guard("binding test ports from " + harness->source().file);
         project.test_harness = bindHarness(*harness, project);
     }
-    printf("Successfully parsed project. Summary:\n");
-    for (const auto &[name, file] : paths)
-        printf("  [%s]: %s\n", name.c_str(), file.c_str());
-    for (const auto &[name,files] : project.used_components) {
-        const auto &package = *project.components.at(name);
-        printf("  [%s]: component %s\n",package.module.c_str(),package.origin.string().c_str());
+    if (events) {
+        *events << "Successfully parsed project. Summary:\n";
+        for (const auto &[name,file] : paths) *events << "  [" << name << "]: " << file << '\n';
+        for (const auto &[name,files] : project.used_components) {
+            const auto &package = *project.components.at(name);
+            *events << "  [" << package.module << "]: component " << package.origin.string() << '\n';
+        }
+        *events << "Instance hierarchy:\n";
     }
-    printf("Instance hierarchy:\n");
     vector<pair<shared_ptr<VulStaticModuleInstance>, size_t>> dfs_stack;
     bool has_stages = false;
     dfs_stack.reserve(64);
@@ -107,28 +119,26 @@ VulStaticProject elaborate(const Design &design, const vulcomponent::Imports &im
         for (const auto &tick : node->tick_blocks)
             has_stages |= !tick.staged_pipeline.empty();
 
-        for (size_t i = 0; i < depth; ++i) {
-            putchar(' ');
+        if (events) {
+            *events << string(depth, ' ') << node->concatInstancePath("::",true) << " [" << node->module_name << "]";
+            if (node->component) *events << " " << node->component->implementation.source.string();
+            *events << '\n';
         }
-        const std::string instance_path_str = node->concatInstancePath("::", true);
-        printf("%s [%s]%s\n", instance_path_str.c_str(), node->module_name.c_str(),
-               node->component ? (" " + node->component->implementation.source.string()).c_str() : "");
-
         for (size_t i = node->children.size(); i > 0; --i) {
             dfs_stack.push_back({node->children[i - 1], depth + 1});
         }
     }
-    printf("Total instances: %d\n", instance_count);
+    if (events) *events << "Total instances: " << instance_count << "\n";
 
     if (!is_sim && !has_stages) {
-        printf("No main file provided, skipping simulation setup.\n");
+        if (events) *events << "No main file provided, skipping simulation setup.\n";
         session.finish();
         return project;
     }
 
     // A hardware-only build still needs the same action/port checks and
     // local logic order. Represent open top-level pins with synthetic routes.
-    printf("Setting up transaction hierarchy and update sequence...\n");
+    if (events) *events << "Setting up transaction hierarchy and update sequence...\n";
 
     shared_ptr<VulStaticModuleInstance> fake_main = std::make_shared<VulStaticModuleInstance>();
     fake_main->instance_path = {"sim", "main"};
@@ -201,7 +211,7 @@ VulStaticProject elaborate(const Design &design, const vulcomponent::Imports &im
     if (!is_sim) sim_top.reset();
 
     session.finish();
-    printf("Setup complete.\n");
+    if (events) *events << "Setup complete.\n";
 
     return project;
 }
@@ -219,7 +229,9 @@ Analysis Project::analyze(const BuildOptions &options) const {
     const auto &input = selected ? *selected : design_;
     const auto &doc = input.document;
     const auto backend = options.backendFor(doc);
+    static std::atomic<uint64_t> nextRequest{1};
     Analysis result;
+    result.requestId = nextRequest.fetch_add(1, std::memory_order_relaxed);
     result.entry = doc.entry;
     try {
         auto imports = options.imports;
@@ -227,7 +239,8 @@ Analysis Project::analyze(const BuildOptions &options) const {
         imports.target.release = options.release;
         imports.target.route = backend == VulComponentBackend::RTL && options.circt ? "circt" : "native";
         result.target = imports.target;
-        result.project = elaborate(input, imports, backend, options.library, options.explain, lookup_, options.packages);
+        result.project = elaborate(input, imports, backend, options.library, options.explain, freshLookup(), options.packages,
+                                   options.topActuals, &result.actuals, options.archive, options.events);
         // Use the real expanded hierarchy, so inactive WHENs, unused
         // versions and instances of package-private modules don't count.
         std::set<string> reached;

@@ -96,6 +96,7 @@ static int runVulSimGen(int argc, char * argv[]) {
     }
     const std::filesystem::path main_path(main_file);
     vulir::EmitOptions options;
+    options.events = &std::cout;
     options.library = parser.get<std::string>("--lib");
     options.program = main_path.stem().string();
     options.trace_file = parser.get<std::string>("--tracefile");
@@ -109,7 +110,7 @@ static int runVulSimGen(int argc, char * argv[]) {
     VulErrorContextGuard _err{"generating project from " + main_path.parent_path().string()};
     auto project = parseVcppStaticProject(
         proj_dir, top_file, main_path.string(), imports, VulComponentBackend::Simulation,
-        options.library, parser.get<bool>("--explain") ? &std::cout : nullptr);
+        options.library, parser.get<bool>("--explain") ? &std::cout : nullptr, options.events);
     if (parser.get<bool>("--report-only")) {
         if (imports.report.empty()) throw VulException("E_ARG: --report-only requires --report");
         writeComponentReport(imports, project.component_report);

@@ -29,11 +29,6 @@ bool parseReqServAttribute(
     const string &key = attr->first;
     const string &value = attr->second;
 
-    if (key == "dims") {
-        if (!options.allow_dims) throw VulException(macro_name + " does not support dims");
-        appendDimList(reqserv.port_dims, value);
-        return true;
-    }
     if (key == "handshake") {
         if (!options.allow_handshake) {
             throw VulException(macro_name + " does not support attribute 'handshake'");
@@ -68,5 +63,6 @@ void bindSignature(const vulir::Declaration &entry, VulBoundPort &port, ReqServP
     for (size_t i = 1; i < entry.args.size(); ++i)
         if (!parseReqServAttribute(port, options, entry.name, entry.args[i]))
             throw VulException("Malformed " + entry.name + " attribute " + entry.args[i]);
+    if (entry.dims) port.port_dims = *entry.dims;
     port.fields = entry.fields;
 }

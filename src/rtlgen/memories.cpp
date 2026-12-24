@@ -28,7 +28,10 @@ namespace detail {
 // Only validated hex digits are interpolated into the SystemVerilog initializer.
 static void emitROMData(vector<string> &rtl, const VulStaticDigitalROM &rom, const std::filesystem::path &path,
                         const string &parameter) {
-    const auto input = cppparse::stripComments(cppparse::readFileLines(path.string()));
+    std::istringstream bytes(rom.resource->bytes);
+    vector<string> lines;
+    for (string line; std::getline(bytes, line); ) lines.push_back(std::move(line));
+    const auto input = cppparse::stripComments(lines);
     std::map<uint64_t, string> words;
     uint64_t address = 0;
     for (const auto &line : input.lines) {
@@ -304,18 +307,11 @@ void _procBRAMAndROM(RTLGenContext &ctx, const string &project_dir) {
         ctx.rtl_inst.push_back("  .ReadPorts(" + read_ports_str + "),\n");
         if (ctx.release) {
             const string parameter = "rom_" + rom_name + "__init";
-            // Package resources already have a validated relative path. A
-            // filename-only project search can pick another variant's data.
-            const auto source = ctx.module.component
-                ? ctx.module.component->package->root / rom.init_path
-                : vulresource::findShallowestProjectResource(project_dir,rom.init_path);
-            emitROMData(ctx.rtl_decl, rom, source, parameter);
+            emitROMData(ctx.rtl_decl, rom, rom.resource->output, parameter);
             ctx.rtl_inst.push_back("  .InitData(" + parameter + ")\n");
         } else {
-            string init = rom.init_path;
-            if (ctx.module.component)
-                init = ctx.module.component->package->simulationResourcePath(init).generic_string();
-            else ctx.resource_files.push_back(init);
+            const auto &init = rom.resource->output;
+            ctx.resource_files.push_back(init);
             ctx.rtl_inst.push_back("  .ReadMemHPath(\"" + escape_verilog_string(init) + "\")\n");
         }
         ctx.rtl_inst.push_back(") " + rom_name + "__inst (\n");

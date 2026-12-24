@@ -13,6 +13,6 @@ VulBoundModule bindModule(UnitView, const std::unordered_map<string, string> &gl
 vector<VulParameterSchema> parameterSchema(UnitView);
 vector<string> unconditionalChildren(const Unit &);
 
-VulArguments bindTopArguments(UnitView, VulStaticProject &, bool trace_bindings);
+VulArguments bindTopArguments(optional<UnitView>, const vector<Binding> &, VulStaticProject &, bool trace_bindings);
 VulStaticTestHarnessModule bindHarness(UnitView, const VulStaticProject &);
 } // namespace vulir

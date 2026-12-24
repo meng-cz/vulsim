@@ -135,6 +135,13 @@ struct BuildOptions;
 struct GeneratedFiles;
 struct Analysis;
 
+struct Revision {
+    uint64_t number, generation;
+    Design design;
+    UnitLookup lookup;
+};
+using LookupFactory = std::function<UnitLookup()>;
+
 class Project {
 public:
     Project() = default;
@@ -146,6 +153,10 @@ public:
     const Document &document() const { return design_.document; }
     const Design &design() const { return design_; }
     OperationResult execute(const VulOperation &);
+    Diagnostic applyBatch(uint64_t baseRevision, const vector<const VulOperation *> &);
+    uint64_t revision() const { return revision_; }
+    uint64_t formatChecks() const { return checks_; }
+    Revision readRevision() const { return {revision_, generation_, design_, freshLookup()}; }
     Diagnostic undo();
     Diagnostic redo();
     bool canUndo() const { return !undo_.empty(); }
@@ -153,7 +164,15 @@ public:
     void clearHistory() { undo_.clear(); redo_.clear(); }
 
     // The lookup is a build dependency, outside the editable document.
-    void setLookup(UnitLookup lookup) { lookup_ = std::move(lookup); }
+    void setLookup(UnitLookup lookup) {
+        setProvider(lookup ? LookupFactory([lookup = std::move(lookup)] { return lookup; }) : LookupFactory{});
+    }
+    void setProvider(LookupFactory provider) {
+        provider_ = std::move(provider);
+        refresh();
+        ++revision_;
+        redo_.clear();
+    }
     const UnitLookup &lookup() const { return lookup_; }
 
     Diagnostic checkFormat() const { return vulir::checkFormat(document()); }
@@ -171,7 +190,16 @@ public:
 private:
     Design design_;
     UnitLookup lookup_;
-    using History = vector<std::unique_ptr<VulOperationHandler>>;
+    LookupFactory provider_;
+    UnitLookup freshLookup() const { return provider_ ? provider_() : UnitLookup{}; }
+    void refresh() { lookup_ = freshLookup(); ++generation_; }
+    uint64_t revision_ = 0, generation_ = 0, checks_ = 0;
+    struct Edit {
+        vector<std::unique_ptr<VulOperationHandler>> handlers;
+        LookupFactory before, after;
+    };
+    OperationResult change(const vector<const VulOperation *> &, bool batch);
+    using History = vector<Edit>;
     History undo_, redo_;
 };
 } // namespace vulir

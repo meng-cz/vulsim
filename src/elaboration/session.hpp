@@ -11,6 +11,7 @@
 struct VulStaticProject;
 enum class VulComponentBackend;
 
+namespace vulir::detail { struct Archive; }
 namespace vulcomponent {
 
 namespace fs = std::filesystem;
@@ -49,6 +50,7 @@ class BuildSession {
     const Imports &imports;
     vulir::UnitLookup lookup;
     PackageReader read_package;
+    vulir::detail::Archive *archive;
     std::map<std::tuple<string, fs::path, FileRole, string>, vulir::Design> package_units;
     UnitView packageUnit(const string &, const fs::path &, FileRole, const Selection * = nullptr);
     BuildTarget target;
@@ -91,7 +93,7 @@ class BuildSession {
     const Specialization &specialize(const Source &, const Draft &, const VulArguments &, Instance &);
 public:
     BuildSession(VulStaticProject &, const Imports &, VulComponentBackend,
-                 vulir::UnitLookup lookup = {}, PackageReader reader = {});
+                 vulir::UnitLookup lookup = {}, PackageReader reader = {}, vulir::detail::Archive *archive = nullptr);
     UnitView publicUnit(const Package &, const fs::path & = {});
     PackagePtr load(const string &);
     uint32_t elaborate(const shared_ptr<Instance> &, const VulArguments &, const string &library = {});

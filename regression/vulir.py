@@ -42,7 +42,7 @@ def component_library(root):
     local.mkdir()
     (sim / "Accumulator.vul").rename(local / "Accumulator.vul")
     for source in (sim / "Counting.vul", local / "Accumulator.vul"):
-        (source.parent / "table.hex").write_text("01\n02\n")
+        (source.parent / "table.hex").write_text("01\n02\n" if source.parent == sim else "03\n04\n")
         source.write_text("ROM(coeff, 8, 2, init=table.hex);\n" + source.read_text())
     data["simulation"][1]["files"] = ["sim/private/Accumulator.vul", "sim/table.hex", "sim/private/table.hex"]
     manifest.write_text(json.dumps(data))
