@@ -11,6 +11,7 @@
 TOP("./Smoke.vul");
 PROJECT(".");
 REQUEST(alu, ARG(uint8_t) x, ARG(uint8_t) y, RESP(Arithmetic) out);
+REQUEST(adc64, ARG(Int<65>) x, ARG(Int<64>) y, RESP(Int<65>) sum);
 REQUEST(tables, ARG(uint8_t) id, ARG(uint8_t) op, RESP(uint32_t) hits,
         RESP(uint32_t) now, RESP(uint32_t) later);
 REQUEST(issue, ARG(bool) put, ARG(bool) take);
@@ -201,6 +202,23 @@ SIMULATION() {
     check("reset copy", copy(), 0);
     check("reset staged_valid", staged_valid(), 0);
     check("reset staged_result", staged_result(), 0);
+
+    // The third 32-bit word holds just the carry bit on both wide ports.
+    auto add64 = [&](uint64_t x, uint64_t y, bool carry) {
+        Int<65> sum{};
+        adc64(Cat(Int<1>(carry), Int<64>(x)), Int<64>(y), sum);
+        const unsigned __int128 expected = static_cast<unsigned __int128>(x) + y + carry;
+        const auto words = sum.get_data();
+        check("adc low", uint32_t(words[0]), uint32_t(expected));
+        check("adc high", uint32_t(words[0] >> 32), uint32_t(expected >> 32));
+        check("adc carry", words[1], uint32_t(expected >> 64));
+        sim_nextcycle();
+        ++cycle;
+    };
+    add64(0xffffffffULL, 0, true);
+    add64(UINT64_MAX, 0, true);
+    add64(UINT64_MAX, UINT64_MAX, false);
+    add64(0, 0, false);
 
     // The oracle uses only native arithmetic. Full enumerates every pair of bytes.
     auto compute = [&](uint32_t x, uint32_t y) {

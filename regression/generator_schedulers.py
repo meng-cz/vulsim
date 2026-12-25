@@ -104,7 +104,7 @@ initial begin
 end
 """
     sv.write_text(sv.read_text().replace("endmodule", checks + "endmodule", 1))
-    for command in (["verilator", "--binary", "-j", "2", "--top-module", "Top_sim_top",
+    for command in (["verilator", "--binary", "-j", "1", "--top-module", "Top_sim_top",
                      "sim/top.sv", "priorityqueue.sv", "map.sv"], ["obj_dir/VTop_sim_top"]):
         result = run(command, out)
         if result.returncode:

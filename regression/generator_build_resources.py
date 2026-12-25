@@ -48,7 +48,7 @@ include(cmake/stage_assets.cmake)
             subprocess.run(["cmake", "-S", src, "-B", out, "-G", generator], check=True)
 
         def build(*args):
-            subprocess.run(["cmake", "--build", out, "--parallel", "4", *args], check=True)
+            subprocess.run(["cmake", "--build", out, "--parallel", "1", *args], check=True)
 
         configure()
         build("--target", "vulsimgen")

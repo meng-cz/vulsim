@@ -4,13 +4,11 @@
 
 ## 复现和日志
 
-在主仓库根目录依次运行。两个回归级别共享构建目录。
+在主仓库根目录依次运行。两个级别自动构建且互斥。`VUL_REGRESSION_JOBS` 未设置时并发上限为 4，详见[回归说明](../README.md#并发与互斥)。
 
 ```bash
-cmake -S . -B build
-cmake --build build --parallel 12
-VUL_REGRESSION_JOBS=10 bash regression.sh lite
-VUL_REGRESSION_JOBS=10 bash regression.sh full
+bash regression.sh lite
+bash regression.sh full
 ```
 
 | 检查 | 结果 | 退出码 |

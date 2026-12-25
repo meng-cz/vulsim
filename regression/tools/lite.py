@@ -1,5 +1,7 @@
 """Run independent generator checks in parallel, keeping one log per job."""
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -7,6 +9,8 @@ import shlex
 import subprocess
 import sys
 import time
+
+from parallel import dispatch, job_limit
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build"
@@ -16,9 +20,9 @@ LOGS = BUILD / "regression" / LEVEL
 CXX = shlex.split(os.environ.get("CXX", "c++"))
 
 
-def run(args, log, cwd=ROOT):
+def run(args, log, cwd=ROOT, env=None):
     print("$", shlex.join(map(str, args)), file=log, flush=True)
-    subprocess.run(args, cwd=cwd, check=True, stdout=log, stderr=subprocess.STDOUT)
+    subprocess.run(args, cwd=cwd, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
 
 
 def check_rtl(out, include, log):
@@ -37,7 +41,7 @@ def check_rtl(out, include, log):
          "-I", include / "vltstd", driver], log, out)
 
 
-def check(source, backend, include):
+def check(source, backend, include, slots):
     name = source.name if not backend else f"{source.parent.name}-{backend}"
     path = (BUILD if FULL and backend else LOGS) / f"{name}.log"
     start = time.monotonic()
@@ -47,7 +51,7 @@ def check(source, backend, include):
                 cmd = [sys.executable, source]
                 if source.name == "generator_components_v1.py":
                     cmd.extend(["--report", BUILD / f"components-{LEVEL}.json"])
-                run(cmd, log)
+                run(cmd, log, env=dict(os.environ, VUL_REGRESSION_JOBS=str(slots)))
             else:
                 out = BUILD / name
                 generator = BUILD / ("vulsimgen" if backend == "sim" else "vulrtlgen")
@@ -70,23 +74,40 @@ def check(source, backend, include):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", action="store_true", help="configure and build before testing")
+    parser.add_argument("sources", nargs="+", type=Path)
+    args = parser.parse_args()
+    jobs = job_limit()
+    BUILD.mkdir(exist_ok=True)
+    with (BUILD / ".regression.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("Another regression is already running in this checkout")
+        if args.build:
+            build = ["cmake", "--build", "build", "--parallel", str(jobs)]
+            if subprocess.call(["cmake", "-S", ".", "-B", "build"], cwd=ROOT) or subprocess.call(build, cwd=ROOT):
+                return 1
+        return run_suite(args.sources, jobs)
+
+
+def run_suite(sources, jobs):
     start = time.monotonic()
-    limit = os.environ.get("VUL_REGRESSION_JOBS", str(min(12, os.cpu_count() or 1)))
-    if not limit.isdecimal() or int(limit) < 1:
-        sys.exit("VUL_REGRESSION_JOBS must be a positive integer")
-    jobs = int(limit)
     backends = ["sim", "rtl"]
     if os.environ.get("VUL_REGRESSION_CIRCT") != "0":
         backends.append("circt")
     include = Path(subprocess.check_output(["verilator", "--getenv", "VERILATOR_ROOT"],
                                            text=True).strip()) / "include"
     # These short simulations spend most of their time compiling Verilator's
-    # runtime and model. Keep user-supplied make flags and full builds intact.
+    # runtime and model. Each ordinary task already occupies one slot.
     if not FULL:
         os.environ.setdefault("MAKEFLAGS", "OPT_FAST=-O0 OPT_GLOBAL=-O0")
+    os.environ["MAKEFLAGS"] = (os.environ.get("MAKEFLAGS", "") + " -j1").strip()
+    os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = "1"
     LOGS.mkdir(parents=True, exist_ok=True)
     tasks = []
-    for source in map(Path, sys.argv[1:]):
+    for source in sources:
         for backend in ([""] if source.suffix == ".py" else backends):
             tasks.append((source, backend))
     # Start the large designs and the longer standalone tests first.
@@ -102,18 +123,24 @@ def main():
     failures = []
     failed_sources = set()
     with ThreadPoolExecutor(jobs) as pool:
-        pending = {pool.submit(check, src, backend, include): src for src, backend in tasks}
-        for future in as_completed(pending):
-            ok, path, elapsed = future.result()
+        # Leave room for other tests while preserving two-way cache and
+        # matrix checks whenever the overall budget allows them.
+        widths = {"generator_components_v1.py": min(jobs, max(2, (jobs + 1) // 2)),
+                  "generator_pipeline_delays.py": min(2, jobs)}
+        plan = []
+        for src, backend in tasks:
+            slots = widths.get(src.name, 1)
+            plan.append((slots, (src, backend, include, slots)))
+        for (src, *_), (ok, path, elapsed) in dispatch(pool, check, plan, jobs):
             print(f"[{'PASS' if ok else 'FAIL'}] {path.stem} ({elapsed:.1f}s)", flush=True)
             if not ok:
-                failed_sources.add(pending[future])
+                failed_sources.add(src)
                 failures.append(path)
                 print("\n".join(path.read_text(errors="replace").splitlines()[-20:]), file=sys.stderr)
     print(f"[{LEVEL}] {len(tasks) - len(failures)} passed, {len(failures)} failed "
           f"in {time.monotonic() - start:.1f}s")
     if FULL:
-        print(f"[regression] Results: {len(sys.argv)-1-len(failed_sources)} passed, "
+        print(f"[regression] Results: {len(sources)-len(failed_sources)} passed, "
               f"{len(failed_sources)} failed (full)")
     for path in failures:
         print(f"  {path}")

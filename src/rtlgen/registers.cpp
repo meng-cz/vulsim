@@ -257,38 +257,23 @@ void _procRegisters(RTLGenContext &ctx) {
                 ctx.rtl_decl.push_back("wire [" + ewid_m1_str + ":0] " + wdata_wire_name + "[" + size_str + "];\n");
             }
 
-            // generate always block for register update
-            ctx.rtl_logic.push_back("always @(posedge clk) begin\n");
-            ctx.rtl_logic.push_back("  if (rstn == 0) begin\n");
-            ctx.rtl_logic.push_back("    for (int i = 0; i < " + size_str + "; i++) begin\n");
-            ctx.rtl_logic.push_back("      " + reg_decl_name + "[i] <= " + resetvalue_wire_name + "[i];\n");
-            ctx.rtl_logic.push_back("    end\n");
-            ctx.rtl_logic.push_back("  end else begin\n");
-            ctx.rtl_logic.push_back("    for (int i = 0; i < " + size_str + "; i++) begin\n");
-            if (uses_reset) {
-                ctx.rtl_logic.push_back("      if (" + resetnext_wire_name + "[i]) begin\n");
-                ctx.rtl_logic.push_back("        " + reg_decl_name + "[i] <= " + resetvalue_wire_name + "[i];\n");
-                ctx.rtl_logic.push_back("      end else ");
+            // Use constant indices for nonblocking writes even when the array
+            // exceeds Verilator 5.020's procedural loop unrolling limit.
+            ctx.rtl_logic.push_back("for (genvar __vul_i = 0; __vul_i < " + size_str +
+                                    "; ++__vul_i) begin : __vul_update_" + reg.name + "\n");
+            ctx.rtl_logic.push_back("  always @(posedge clk) begin\n");
+            const string element = reg_decl_name + "[__vul_i]";
+            const string reset = resetvalue_wire_name + "[__vul_i]";
+            ctx.rtl_logic.push_back("    if (rstn == 0) " + element + " <= " + reset + ";\n");
+            if (uses_reset)
+                ctx.rtl_logic.push_back("    else if (" + resetnext_wire_name + "[__vul_i]) " + element + " <= " + reset + ";\n");
+            if (uses_hold)
+                ctx.rtl_logic.push_back("    else if (" + holdnext_wire_name + "[__vul_i]) " + element + " <= " + element + ";\n");
+            for (uint32_t j = 0; j < wrport_num; ++j) {
+                const string index = is_ported ? "[__vul_i][" + std::to_string(j) + "]" : "[__vul_i]";
+                ctx.rtl_logic.push_back("    else if (" + wen_wire_name + index + ") " +
+                                        element + " <= " + wdata_wire_name + index + ";\n");
             }
-            if (uses_hold) {
-                ctx.rtl_logic.push_back("if (" + holdnext_wire_name + "[i]) begin\n");
-                ctx.rtl_logic.push_back("        " + reg_decl_name + "[i] <= " + reg_decl_name + "[i];\n");
-                ctx.rtl_logic.push_back("      end else ");
-            }
-            ctx.rtl_logic.push_back("begin\n");
-            if (!is_ported) {
-                ctx.rtl_logic.push_back("      if (" + wen_wire_name + "[i]) begin\n");
-                ctx.rtl_logic.push_back("        " + reg_decl_name + "[i] <= " + wdata_wire_name + "[i];\n");
-                ctx.rtl_logic.push_back("      end\n");
-            } else {
-                for (uint32_t j = 0; j < wrport_num; j++) {
-                    ctx.rtl_logic.push_back("      " + (j==0?string(""):string("else ")) + "if (" + wen_wire_name + "[i][" + std::to_string(j) + "]) begin\n");
-                    ctx.rtl_logic.push_back("        " + reg_decl_name + "[i] <= " + wdata_wire_name + "[i][" + std::to_string(j) + "];\n");
-                    ctx.rtl_logic.push_back("      end\n");
-                }
-            }
-            ctx.rtl_logic.push_back("      end\n");
-            ctx.rtl_logic.push_back("    end\n");
             ctx.rtl_logic.push_back("  end\n");
             ctx.rtl_logic.push_back("end\n");
         }

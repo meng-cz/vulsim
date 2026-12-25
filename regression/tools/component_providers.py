@@ -176,7 +176,7 @@ def A35(ctx):
     pkg = project(ctx)
     def make(name, *extra):
         return json.loads(ctx.run(*command(ctx, pkg, out=name), *extra))["stats"]["generate_calls"]
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with ThreadPoolExecutor(max_workers=ctx.jobs) as pool:
         assert sorted(pool.map(make, ("one", "two"))) == [0, 1]
     def contents(name):
         files = ctx.tmp / name

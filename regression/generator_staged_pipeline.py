@@ -276,7 +276,7 @@ def check(case, out, tool, backend, error, quick):
             probe = case / "ReleaseProbe.sv"
             if probe.is_file():
                 obj = out.parent / f"probe-{case.name}-{backend}"
-                run(["verilator", "--binary", "--timing", "-j", "2", "--Mdir", obj,
+                run(["verilator", "--binary", "--timing", "-j", "1", "--Mdir", obj,
                      "--top-module", "ReleaseProbe", probe, *sorted(generated)])
                 log = run([obj / "VReleaseProbe"])
                 assert f"STAGED {case.name} release PASS" in log, log

@@ -6,6 +6,8 @@
 
 两个回归级别都覆盖 P0 至 P6 的 37 项预制件验收。下文各阶段列出完整检查范围。[逐项结果](../../component/acceptance.json) 保存各级的后端、状态、命令数、负例数和周期矩阵，以及 full 的缓存统计。生成命令和原始日志位置见[回归结果及复现](#回归结果及复现)。
 
+下文并发参数记录验收当时的显式设置。当前两级回归必须依次运行，`VUL_REGRESSION_JOBS` 未设置时并发上限为 4，详见源码仓库的 `regression/README.md`。
+
 ## P0 基线
 
 2026-12-22，HEAD 2ec5dc7fd8f161b330cbf70b7eff8d0584fceae9。初始工作树仅有未跟踪的设计文档。子模块 rtlzz cdde9d4、fase-rv64 1adee4a、rvcorevul 70a4a61。Linux x86_64，32 个逻辑处理器，GCC 11.4，CMake 3.22.1，Ninja 1.10.1，LLVM/Clang 18.1.8，Verilator 5.040，circt-opt LLVM 24.0.0git。

@@ -16,7 +16,7 @@ def run(profile, checkout, out):
                      "-DVUL_BUILD_PROFILE=" + profile, "-DCMAKE_DISABLE_FIND_PACKAGE_Curses=ON"]
         print(*configure, file=log, flush=True)
         subprocess.run(configure, stdout=log, stderr=subprocess.STDOUT, check=True)
-        subprocess.run(["cmake", "--build", build, "--parallel", "2", "--verbose"],
+        subprocess.run(["cmake", "--build", build, "--parallel", "1", "--verbose"],
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     subprocess.run([build / "external_model"], check=True)
     if profile == "MODEL":

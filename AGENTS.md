@@ -52,8 +52,8 @@ build/vulrtlgen --circt -m regression/smoke/Main.utb -o "$work/circt" && "$work/
 
 ## 回归与诊断
 
-按 [回归说明](regression/README.md) 在开发改动后运行 `bash regression.sh lite`，版本提交前运行 `bash regression.sh full`。脚本会自动构建。两级共用输出目录，按顺序运行。缺少 CIRCT 时可追加 `--no-circt`，报告结果时说明跳过的路径。
+按 [回归说明](regression/README.md) 在开发改动后运行 `bash regression.sh lite`，版本提交前运行 `bash regression.sh full`。脚本会自动构建。构建与测试的并发上限由 `VUL_REGRESSION_JOBS` 控制，未显式设置时固定为 4。按需指定正整数，例如 `VUL_REGRESSION_JOBS=2 bash regression.sh full`。主仓库和 RTLzz 的各组回归必须依次运行。第二次启动会在构建前报错退出。缺少 CIRCT 时可追加 `--no-circt`，报告结果时说明跳过的路径。
 
 - 定向复现可在构建后运行 `python3 regression/generator_components_v1.py --case A43` 检查外部组件回调，或用 `VUL_REGRESSION_LEVEL=full python3 regression/generator_trace.py` 检查波形和断点。
 - 回归自动收集 `regression/*.py` 与 `regression/*/Main.utb`。新增原语时给 `regression/smoke/` 增加短序列与预期值。运行库专项在 `regression/vullib.py` 和 `regression/vullib/`。
-- `lite` 日志在 `build/regression/lite/`。`full` 的工程日志在 `build/<工程名>-<后端>.log`。设置 `VUL_REGRESSION_JOBS=8` 可并行执行完整回归，Python 专项日志写入 `build/regression/full/`。组件报告在 `build/components-{lite,full}.json`，可按用例编号和种子复现。
+- `lite` 日志在 `build/regression/lite/`。`full` 的工程日志在 `build/<工程名>-<后端>.log`。Python 专项日志写入 `build/regression/full/`。组件报告在 `build/components-{lite,full}.json`，可按用例编号和种子复现。

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cumulative component acceptance. Run from any directory, e.g. --case A42 --seed 37."""
 import argparse
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import ProcessPoolExecutor
 import importlib
 import json
 import os
@@ -14,6 +14,7 @@ import time
 import traceback
 
 import generator_components as old
+from tools.parallel import dispatch, job_limit
 
 ROOT = old.ROOT
 LITE = os.environ.get("VUL_REGRESSION_LEVEL") == "lite"
@@ -24,7 +25,8 @@ CASES = {("B" if not phase else "A") + str(phase) + str(i): phase
 
 
 class Context:
-    def __init__(self, tmp, seed, case):
+    def __init__(self, tmp, seed, case, jobs):
+        self.jobs = jobs
         self.root, self.tmp, self.seed = ROOT, tmp, seed
         self.lite, self.circt = LITE, CIRCT
         self.backends = backends(case)
@@ -156,18 +158,18 @@ def backends(name):
     if LITE and name in ("A15", "A45"):
         return ["rtl"]
     if name in ("B01", "A14", "A34", "A35", "A64") or (
-            LITE and name in ("A13", "A23", "A24", "A43", "A63", "A65")):
+            LITE and name in ("A13", "A24", "A43", "A63", "A65")):
         return ["sim"]
     if name in ("A11", "A31", "A45", "A51", "A53", "B04", "A33", "A36", "A24", "A26", "A63") or (
-            LITE and name in ("B02", "B03", "A22", "A32", "A41", "A52", "A54", "A56", "A61", "A62")):
+            LITE and name in ("B02", "B03", "A22", "A23", "A32", "A41", "A52", "A54", "A56", "A61", "A62")):
         return ["sim", "rtl"]
     return ["sim", "rtl"] + (["circt"] if CIRCT else [])
 
 
-def run_case(name, seed, revision):
+def run_case(name, seed, revision, slots):
     load_cases()
     with tempfile.TemporaryDirectory(prefix=f"vul-{name}-") as temp:
-        ctx = Context(Path(temp), seed, name)
+        ctx = Context(Path(temp), seed, name, slots)
         row = dict(id=name, phase=PHASES[CASES[name]], revision=revision, seed=seed,
                    backends=ctx.backends, configuration="lite" if LITE else "full",
                    commands=ctx.commands, metrics=ctx.metrics,
@@ -205,8 +207,11 @@ def main():
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--report", type=Path)
     parser.add_argument("--seed", type=int, default=37)
-    parser.add_argument("--jobs", type=int, default=int(os.getenv("VUL_COMPONENT_JOBS","4")))
+    parser.add_argument("--jobs", type=int, default=os.getenv("VUL_COMPONENT_JOBS"),
+                        help="component jobs, capped by VUL_REGRESSION_JOBS (default 4)")
     args = parser.parse_args()
+    limit = job_limit()
+    args.jobs = min(limit, args.jobs) if args.jobs is not None else limit
     if args.jobs < 1:
         parser.error("--jobs must be positive")
     load_cases()
@@ -221,9 +226,11 @@ def main():
         # Dispatch expensive elaborations early. Reports stay in stable ID order.
         heavy = ("A41", "A32", "A42", "A44", "A22", "A56", "A54", "A62")
         schedule = sorted(cases, key=lambda name: heavy.index(name) if name in heavy else len(heavy))
-        pending = [pool.submit(run_case,name,args.seed,revision) for name in schedule]
-        for future in as_completed(pending):
-            row = future.result()
+        plan = []
+        for name in schedule:
+            slots = min(2, args.jobs) if name in ("A35", "A65") else 1
+            plan.append((slots, (name, args.seed, revision, slots)))
+        for _, row in dispatch(pool, run_case, plan, args.jobs):
             records[row["id"]] = row
             if args.report:
                 args.report.parent.mkdir(parents=True, exist_ok=True)

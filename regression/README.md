@@ -12,6 +12,29 @@
 
 本地尚未配置 CIRCT 时，可以使用 `bash regression.sh --no-circt` 或 `bash regression.sh full --no-circt`。该选项同时跳过 Python 专项中的 CIRCT 检查。版本提交前请在配置好全部后端的环境中运行 `bash regression.sh full`。
 
+## 并发与互斥
+
+`lite` 和 `full` 共用并发上限 **`VUL_REGRESSION_JOBS`，未设置时固定为 4**。仅接受正整数，空值、零、负数和非数字会在构建前报错。上限不随 CPU 数量变化。要临时调整一次运行的上限，可执行 `VUL_REGRESSION_JOBS=2 bash regression.sh full`。设为 `1` 可串行排查问题。
+
+脚本先按该上限构建工具，再按同一上限调度 Python 专项和工程后端。组件子任务及流水线并行生成共用这份配额。普通任务内的 Make 和 CMake 构建按单作业运行。并发数按可同时执行的作业计算，不统计工具内部的辅助线程。
+
+同一工作树中，主仓库与 RTLzz 的回归脚本从配置前到测试结束共用 `build/.regression.lock`。无论同级重跑、交叉启动 `lite` 和 `full`，还是使用 `--no-circt`，后启动的回归都会立即返回非零状态，不排队、不改写已有日志。进程退出后系统释放锁，无需删除锁文件。手工构建和单独复现用例也请避开正在运行的回归。
+
+可用 `python3 regression/tools/test_parallel.py` 在临时目录检查并发上限、两级调度与锁冲突。该测试使用模拟构建命令，不会改写工作树的构建产物。
+
+## Verilator 环境
+
+主仓库与 RTLzz 的 `lite` 和 `full` 均以 **Verilator 5.020** 为稳定回归基线。切换版本后，在运行回归的同一终端检查工具和头文件，避免 `PATH` 指向新版本而 `VERILATOR_ROOT` 仍指向旧版本。
+
+```bash
+command -v verilator
+verilator --version
+verilator --getenv VERILATOR_ROOT
+realpath "$(verilator --getenv VERILATOR_ROOT)/include/verilated_types.h"
+```
+
+宽端口驱动从 `VlWide<N>` 推导 32 位字数。原生 RTL 在相加前将 `AddCarry` 的两个加数及进位对齐到结果位宽。回归保留默认位宽告警和错误退出行为。
+
 ## 1. lite 开发回归
 
 `lite` 覆盖全部回归工程。修改声明、公共类型或接口后，即使出错的工程与当前开发的功能无关，也能在日常回归中发现生成和编译问题。
@@ -131,7 +154,7 @@ cat "$work/cases/cases.tsv"
 | `LINKEDLIST` | 两端不同的读写优先级、禁用单端口组和同周期插入取出 |
 | `PRIORITYQUEUE`、`PRIORITYMAP` | 纯键与键值、结构体键、截位和原始键返回、最大或最小优先、空队列读写冲突 |
 | `IDPOOL` | 最小编号与轮转选择、并发分配、重复归还、当周期和下周期复用 |
-| `Int<N>` | 边界值、进位、符号扩展、混合符号比较和乘法、移位、归约、拼接、重复和位段读写 |
+| `Int<N>` | 边界值、进位、符号扩展、混合符号比较和乘法、移位、归约、拼接、重复和位段读写。65 位请求和响应检查跨 32、64 位进位及奇数个字时的尾字读写 |
 
 ## 2. full 完整回归
 
@@ -207,7 +230,7 @@ python3 regression/generator_components_v1.py --case A42 --seed 37
 | ID | lite 的主要检查 | full 增加的检查 |
 | --- | --- | --- |
 | B02、B03、A15、A43、A45 | StepCounter 的实现选择和共享 SV 去重、AsyncRelay 仿真、SimCounter 缺少 RTL 的诊断、组合环和独立发布检查。旧格式专项另跑三路异步端口仿真 | 逐项运行完整旧包夹具、发布检查和 200 万拍吞吐测试。A43 对照 VUL 和外部 SV 的 Tick 请求，检查回调时机及先读后写顺序 |
-| A12、A13、A22–A24 | 共享 VUL 三路生成并比较签名，仿真验证行为。检查类型、端口与导出，嵌套传参同时跑仿真和原生 RTL | 共享 VUL、用户类型、RegFile 增加两条 RTL 仿真，导出与条件端口增加原生 RTL |
+| A12、A13、A22–A24 | 共享 VUL 三路生成并比较签名，仿真验证行为。检查类型、端口与导出，嵌套传参和 128 项 RegFile 同时跑仿真和原生 RTL | 共享 VUL、用户类型增加两条 RTL 仿真，RegFile 增加 CIRCT RTL，导出与条件端口增加原生 RTL |
 | A32 | ReductionTree 的 12 种配置对比生成的 VUL 仿真和生成的 SV 原生 RTL | 生成的 VUL 走两条 RTL 路径，生成的 SV 增加 CIRCT |
 | A41 | FIFO 的 16 种配置比较 C++ 模型、共享 VUL 仿真和外部 SV 原生 RTL | 共享 VUL 走两条 RTL 路径，外部 SV 增加 CIRCT |
 | A42、A44 | BankedMemory 和 DelayLine 三路逐拍比较，另跑动态计数器仿真和两种故障注入 | 增加动态计数器三路差分和长随机序列 |
@@ -228,14 +251,12 @@ A32、A41、A42、A44 在各自的 UTB 中用独立记分板检查行为，并�
 
 A22 检查从测试入口开始多层传递表达式、布尔值、选项、局部类型和数组别名。A36 编译同一工程内多个配置生成的同名 C++ 模型及辅助文件。A56 对[嵌套结构体 FIFO](../example/component_v1/typed_fifo/Top.vul)运行发布差分，检查缺少目标实例会失败、CLI 覆盖后参数和布局与独立预览一致、生成器看到准确的类型表与目标。可通过 `python3 regression/generator_components_v1.py --case A56` 单独复现。
 
-`regression.sh` 分别写入 `build/components-lite.json` 和 `build/components-full.json`，记录源码版本、后端、种子、命令、预期、退出码、用时、日志尾部及测量值。缺少所需工具时记录 BLOCKED，断言不符记录 FAIL，两者均返回非零。使用 `--no-circt` 只验证所选后端。独立驱动通过 `--jobs` 或 `VUL_COMPONENT_JOBS` 控制并发，默认 4。测量时间时可单独运行 A45，避免与其它编译任务争用 CPU。若已准备一个同机编译、含 `build/vulsimgen` 的基线源码目录，可用 `python3 regression/tools/compare_component_sim.py 基线源码目录` 交替运行基线和本版本，比较吞吐与机器码摘要。
+`regression.sh` 分别写入 `build/components-lite.json` 和 `build/components-full.json`，记录源码版本、后端、种子、命令、预期、退出码、用时、日志尾部及测量值。缺少所需工具时记录 BLOCKED，断言不符记录 FAIL，两者均返回非零。使用 `--no-circt` 只验证所选后端。独立驱动默认使用 `VUL_REGRESSION_JOBS` 的上限。`--jobs` 或 `VUL_COMPONENT_JOBS` 只能调低组件并发，整组运行时还受分配给组件的作业数限制。单作业模式下 A35 的两次缓存访问和 A65 的矩阵任务依次执行。测量时间时可单独运行 A45，避免与其它编译任务争用 CPU。若已准备一个同机编译、含 `build/vulsimgen` 的基线源码目录，可用 `python3 regression/tools/compare_component_sim.py 基线源码目录` 交替运行基线和本版本，比较吞吐与机器码摘要。
 
 ## 3. 查看结果与复现
 
-- `lite` 按 Python 脚本和工程后端分别计数。默认最多并行运行 12 项，且不超过检测到的 CPU 数。可以用 `VUL_REGRESSION_JOBS=4 bash regression.sh` 调低并行数。短仿真优先节省编译时间。未设置 `MAKEFLAGS` 时，回归驱动为 Verilator 的模型和运行库设置 `OPT_FAST=-O0 OPT_GLOBAL=-O0`。用户指定的 `MAKEFLAGS` 和 `full` 的编译选项保持原样。每项的命令和输出保存在 `build/regression/lite/<名称>.log`，例如 `build/regression/lite/maps_mp-rtl.log`。
-- `full` 按 Python 脚本和工程计数。每个工程内的后端并行运行，全部选中后端成功才算通过。Python 诊断直接显示在终端，工程日志保存在 `build/<工程名>-sim.log`、`build/<工程名>-rtl.log` 和 `build/<工程名>-circt.log`。
-
-full 默认逐项执行 Python 专项并逐工程启动三个后端。指定 `VUL_REGRESSION_JOBS=10 bash regression.sh full` 则并行分发独立任务，Python 日志写入 `build/regression/full/`，同时汇总任务数与工程数。
+- `lite` 按 Python 脚本和工程后端分别计数。未设置 `MAKEFLAGS` 时，短仿真的 Verilator 模型和运行库使用 `OPT_FAST=-O0 OPT_GLOBAL=-O0`。每项的命令和输出保存在 `build/regression/lite/<名称>.log`，例如 `build/regression/lite/maps_mp-rtl.log`。
+- `full` 同时汇总独立任务数与通过的 Python 脚本和工程数。工程的全部选中后端成功才算通过。Python 日志保存在 `build/regression/full/`，工程日志保存在 `build/<工程名>-<后端>.log`。
 
 两个级别的计数单位不同。测试失败后脚本会继续执行其余项目，最后汇总失败项并返回非零值。两个级别共用工程输出目录，请依次运行。要进一步验证某个工程的行为，可在 `lite` 结束后直接运行生成的脚本，例如 `build/maps_mp-rtl/run.sh`。
 

@@ -86,11 +86,17 @@ clang-18 --version
 
 ### 测试环境依赖
 
-两种 RTL 测试均需要 Verilator、C++ 编译器和 make，Python 回归需要 Python 3。Ubuntu 可在前述构建依赖之外安装：
+建议安装与 `lite` 和 `full` 回归基线一致的 **Verilator 5.020**。原生 RTL 和 CIRCT RTL 测试均需要 Verilator、C++ 编译器和 make，Python 回归需要 Python 3。仅运行生成的 C++ 仿真时无需 Verilator。
+
+如果 Ubuntu 软件源提供 5.020，可用包管理器安装：
 
 ```bash
 sudo apt install python3 verilator
 ```
+
+如果软件源提供其他版本，请按官方文档安装构建依赖，在 Verilator 源码仓库中执行 `git checkout v5.020` 后编译安装。[Verilator 官方源码编译安装指南](https://verilator.org/guide/latest/install.html#git-quick-install)
+
+安装后运行 `verilator --version`，确认当前终端使用的是 5.020。
 
 ### CIRCT 后端依赖
 
@@ -138,25 +144,6 @@ make -j8
 默认的单配置构建在 GCC 和 Clang 上使用 `-O2` 编译工具链的 C++ 代码，保留断言。调试生成器时可使用 `cmake -DCMAKE_BUILD_TYPE=Debug ..`。显式指定的构建类型或 C++ 优化级别优先。生成的仿真程序使用独立的编译选项。
 
 在 `build/` 目录下，可用 `cmake --build . --target vulsimgen --parallel 8` 单独构建仿真生成器，或将目标换成 `vulrtlgen` 单独构建 RTL 生成器。默认构建会按文件依赖更新运行库、示例、文档和 `install/` 下的安装包。只需更新安装包及其依赖时可指定 `--target copy_install_dir`。
-
-也可以在项目根目录运行回归脚本。脚本会先配置并构建工具。
-
-- **开发中每次修改后运行 `lite`**。默认遍历全部回归工程，运行 C++ 仿真，检查两种 RTL 后端的生成结果与测试驱动接口，并对冒烟工程做逐周期仿真。
-- **每个版本提交前运行 `full`**。完整回归包含冒烟测试、语法与诊断检查、集成测试和关键组件的长周期正确性测试。
-
-```bash
-# 默认运行 lite，等价于 bash regression.sh lite
-bash regression.sh
-
-# 每个版本提交前运行完整回归
-bash regression.sh full
-
-# 本地未安装 CIRCT 时，两级都可以跳过该后端
-bash regression.sh --no-circt
-bash regression.sh full --no-circt
-```
-
-两级默认都验证 C++ 仿真、原生 RTL 和 CIRCT RTL。
 
 构建完成后会在 `build` 目录下生成如下文件：
 - `vulsimgen`：VulCPP 仿真代码生成工具，用于将 VulCPP 项目转换为可执行的仿真代码
@@ -222,6 +209,29 @@ cd rtlout
 
 `vulrtlgen` 至少需要 `-t/--top` 或 `-m/--main` 之一；使用 `-m` 时，TestMain 中的 `TOP(...)` 可提供顶层模块路径。`-r/--release` 会省略中间文件，`--circt` 选择 CIRCT HW/Comb/Seq 后端。
 使用 `-m` 且未指定 `-r/--release` 时，输出目录会包含 Verilator C++ 驱动和 `run.sh`。运行脚本需要已安装 Verilator 与 C++ 编译器，并会构建后立即启动仿真。可从任意当前目录调用该脚本，额外参数会传递给仿真程序。Verilator 构建日志和仿真日志分别保存在 `verilator_build.log` 与 `simulation.log`；失败时脚本会显示对应日志并返回失败状态。
+
+
+## 回归测试
+
+
+也可以在项目根目录运行回归脚本。脚本会先配置并构建工具。
+
+- **开发中每次修改后运行 `lite`**。默认遍历全部回归工程，运行 C++ 仿真，检查两种 RTL 后端的生成结果与测试驱动接口，并对冒烟工程做逐周期仿真。
+- **每个版本提交前运行 `full`**。完整回归包含冒烟测试、语法与诊断检查、集成测试和关键组件的长周期正确性测试。
+
+```bash
+# 默认运行 lite，等价于 bash regression.sh lite
+bash regression.sh
+
+# 每个版本提交前运行完整回归
+bash regression.sh full
+
+# 本地未安装 CIRCT 时，两级都可以跳过该后端
+bash regression.sh --no-circt
+bash regression.sh full --no-circt
+```
+
+两级默认都验证 C++ 仿真、原生 RTL 和 CIRCT RTL。构建和测试的并发上限由 `VUL_REGRESSION_JOBS` 控制，**未设置时固定为 4**。显式设置正整数可调整上限，例如 `VUL_REGRESSION_JOBS=2 bash regression.sh full`。
 
 
 ## 开发文档：

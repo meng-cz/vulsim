@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import tempfile
 
+from tools.parallel import job_limit
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 PROFILE = "pipeline-delays.json"
@@ -99,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix="vul-delays-") as tmp:
     # Uniform-cost multiply makes each partial product as expensive as the original.
     profile({"Multiply": {"base": 9}}, 0.2)
     for flags in [[]] + ([["--circt"]] if CIRCT else []):
-        generate(rtl, "--config-dir", directory, "-j", "2", *flags)
+        generate(rtl, "--config-dir", directory, "-j", str(min(2, job_limit())), *flags)
         dbg = report()
         assert "intact_delay=9.000000 rewrites=0" in dbg, dbg[-1000:]
         assert "allowed_delay=10.800000 final_delay=9.000000" in dbg

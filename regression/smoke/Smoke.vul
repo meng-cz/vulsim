@@ -3,6 +3,7 @@
 
 INTERFACE() {
     SERVICE(alu, ARG(uint8_t) x, ARG(uint8_t) y, RESP(Arithmetic) out);
+    SERVICE(adc64, ARG(Int<65>) x, ARG(Int<64>) y, RESP(Int<65>) sum);
     SERVICE(tables, ARG(uint8_t) id, ARG(uint8_t) op, RESP(uint32_t) hits,
             RESP(uint32_t) now, RESP(uint32_t) later);
     SERVICE(issue, ARG(bool) put, ARG(bool) take);
@@ -251,6 +252,10 @@ HELPER() {
         word.at<31>() = x.pick(y.to<uint32_t>() & 7U);
         return word.to<uint32_t>();
     }
+}
+
+SERVICE(adc64, ARG(Int<65>) x, ARG(Int<64>) y, RESP(Int<65>) sum) {
+    sum = AddCarry(Int<64>(x), y, x.at<64>());
 }
 
 SERVICE(alu, ARG(uint8_t) x, ARG(uint8_t) y, RESP(Arithmetic) out) {

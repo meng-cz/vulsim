@@ -126,7 +126,7 @@ def check_matrix(ctx):
 
     targets = ctx.backends
     report = ctx.tmp / "matrix.json"
-    result = cli(ctx, "test" if ctx.lite else "diff", *args, "--matrix", "--jobs", 2,
+    result = cli(ctx, "test" if ctx.lite else "diff", *args, "--matrix", "--jobs", ctx.jobs,
                  "--report", report, *([] if ctx.circt else ["--no-circt"]))
     assert result == json.loads(report.read_text())
     assert result["passed"] == 2 and result["builds"] == 2 * len(targets)
@@ -153,7 +153,7 @@ def check_matrix(ctx):
         {"name":"bad", "parameters":{"TAG_BITS":0}},
         {"name":"good", "parameters":{"TAG_BITS":5}},
         {"name":"repeat", "parameters":{"TAG_BITS":5}}]}))
-    negative = cli(ctx, "validate", *args, "--matrix", spec, "--jobs", 2,
+    negative = cli(ctx, "validate", *args, "--matrix", spec, "--jobs", ctx.jobs,
                    "--report", report, error="E_CONSTRAINT")
     assert negative == json.loads(report.read_text())
     assert (negative["passed"], negative["failed"]) == (1, 1)

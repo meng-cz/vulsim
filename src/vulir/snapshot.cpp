@@ -85,6 +85,9 @@ using Data = BuildSnapshot::Data;
 void require(bool condition, const string &key) {
     if (!condition) throw VulException("VULIR snapshot: " + key);
 }
+bool matchesString(const Json &value, const string &expected) {
+    return value.is_string() && value.get_ref<const string &>() == expected;
+}
 string read(const fs::path &path) {
     require(fs::is_regular_file(fs::symlink_status(path)), "missing file " + path.string());
     std::ifstream in(path, std::ios::binary);
@@ -283,13 +286,13 @@ BuildSnapshot loadSnapshot(const fs::path &root) {
     data->id = m.at("snapshotId");
     m.erase("snapshotId");
     const auto &hashes = m.at("unitDigests");
-    require(hashes.at("design") == digest(m.at("design").dump()), "invalid design");
+    require(matchesString(hashes.at("design"), digest(m.at("design").dump())), "invalid design");
     for (const auto &[key,hash] : hashes.items()) {
         if (key == "design") continue;
         const auto split = key.find('/');
         const auto &group = m.at(key.substr(0,split));
         const auto name = key.substr(split+1);
-        require(group.contains(name) && digest(group.at(name).dump()) == hash, "invalid unit " + key);
+        require(group.contains(name) && matchesString(hash, digest(group.at(name).dump())), "invalid unit " + key);
     }
     require(data->id == digest(m.dump()), "manifest digest mismatch");
     data->request = m.at("request").get<BuildRequest>();
@@ -395,7 +398,8 @@ FrozenBuild::FrozenBuild(const BuildSnapshot &snapshot, const ReplayHost &host) 
     options.events = options.explain = nullptr;
     state_->activity = {archive.describe,archive.generate,archive.cacheHits};
     if (!state_->analysis.ok()) raiseDiagnostic(state_->analysis.status);
-    require(state_->analysis.project.component_lock == m.at("component_lock"),"component resolution mismatch");
+    require(matchesString(m.at("component_lock"), state_->analysis.project.component_lock),
+            "component resolution mismatch");
 }
 
 DesignView FrozenBuild::view() const { return state_->analysis.view(); }

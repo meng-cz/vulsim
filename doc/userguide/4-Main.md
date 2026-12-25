@@ -25,6 +25,8 @@ OPTION_PARAMETER(MODE, FAST);
 
 `defhelper.hpp` 和 `run.hpp` 用于编辑期声明，不进入最终生成代码。项目全局类型与配置由项目 header 提供。标准库头文件可用于仿真代码。
 
+使用 `vulrtlgen -m` 生成测试台后，可在输出目录运行 `./run.sh`。原生 RTL 和 CIRCT RTL 使用相同的 C++ 驱动，稳定回归基线为 Verilator 5.020。若本机有多个版本，请用 `verilator --version` 和 `verilator --getenv VERILATOR_ROOT` 确认可执行文件和头文件来自同一套安装。
+
 ## 发布硬件 RTL
 
 `vulrtlgen -r`（`--release`）输出 SystemVerilog 源码、预制件使用的 RTL 头文件，以及选中实现的 `files` 中列出的 `.hex` 和 `.mem` 数据文件。使用 `-m` 时仍会读取 Main 中的工程绑定和参数，但发布目录中没有仿真 Main、C++ 头文件、运行脚本或调试文件。原生和 CIRCT 后端遵循相同规则。

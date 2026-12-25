@@ -1,4 +1,5 @@
 """Capture live inputs, destroy them and rebuild with frontend-free executables."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -61,7 +62,8 @@ def prepare(source, name):
 def damage(snapshot, sandbox):
     for mode, error in (("delete", "missing dependency"), ("change", "damaged dependency"),
                         ("version", "incompatible manifest version"), ("toolchain", "incompatible toolchain"),
-                        ("unit", "invalid unit modules/")):
+                        ("unit", "invalid unit modules/"), ("unit_type", "invalid unit modules/"),
+                        ("lock_type", "component resolution mismatch")):
         broken = sandbox / mode
         shutil.copytree(snapshot, broken)
         blob = next((broken / "blobs").iterdir())
@@ -76,8 +78,16 @@ def damage(snapshot, sandbox):
                 doc["format"] += 1
             elif mode == "toolchain":
                 doc["llvm"] = "incompatible"
-            else:
+            elif mode == "unit":
                 doc["modules"].pop(next(iter(doc["modules"])))
+            elif mode == "unit_type":
+                doc["unitDigests"]["modules/" + next(iter(doc["modules"]))] = None
+            elif mode == "lock_type":
+                # Keep the manifest consistent so replay reaches the component lock check.
+                doc["component_lock"] = {}
+                del doc["snapshotId"]
+                encoded = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                doc["snapshotId"] = hashlib.sha256(encoded.encode()).hexdigest()
             manifest.write_text(json.dumps(doc))
         invoke([CORE, broken], sandbox, error)
 
