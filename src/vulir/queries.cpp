@@ -4,7 +4,7 @@ namespace vulir::editing {
 namespace {
 const vector<string> defaults{"id","kind","name"};
 
-OperationResult list(const Design &d, const ListNodes &q, const string *name = nullptr, bool direct = false) {
+OperationResult list(Editor &e, const Design &d, const ListNodes &q, const string *name = nullptr, bool direct = false) {
     Rows rows;
     const auto &fields = q.fields.empty() ? defaults : q.fields;
     const auto depth = direct || !q.recursive ? std::min(q.maxDepth,size_t{1}) : q.maxDepth;
@@ -32,7 +32,7 @@ OperationResult list(const Design &d, const ListNodes &q, const string *name = n
             visit(visit,u,depth);
         }
     } else {
-        auto site = object(d.document,q.parentId);
+        auto site = object(d.document,q.parentId,e.queries());
         if (site.steps.empty()) visit(visit,d.document.units[site.unit],depth);
         else visit(visit,site.node(d.document),depth);
     }
@@ -47,24 +47,24 @@ OperationResult run(Editor &, const Design &d, const ListUnits &q) {
             rows.items.push_back(projectFields(u,q.fields.empty() ? defaults : q.fields));
     return {{},std::move(rows)};
 }
-OperationResult run(Editor &, const Design &d, const ListNodes &q) { return list(d,q); }
-OperationResult run(Editor &, const Design &d, const GetChildren &q) { return list(d,q,nullptr,true); }
-OperationResult run(Editor &, const Design &d, const FindByName &q) { return list(d,q,&q.name); }
-OperationResult run(Editor &, const Design &d, const ListConnections &q) {
+OperationResult run(Editor &e, const Design &d, const ListNodes &q) { return list(e,d,q); }
+OperationResult run(Editor &e, const Design &d, const GetChildren &q) { return list(e,d,q,nullptr,true); }
+OperationResult run(Editor &e, const Design &d, const FindByName &q) { return list(e,d,q,&q.name); }
+OperationResult run(Editor &e, const Design &d, const ListConnections &q) {
     auto spec = q;
     spec.kinds = {"connect","connect_async"};
     if (spec.fields.empty()) spec.fields = {"id","kind","mode","from","to","left","right"};
-    return list(d,spec);
+    return list(e,d,spec);
 }
-OperationResult run(Editor &, const Design &d, const ListVersions &q) {
-    const auto &u = unit(d,q.parentId);
+OperationResult run(Editor &e, const Design &d, const ListVersions &q) {
+    const auto &u = unit(d,q.parentId,e.queries());
     require(u.kind=="module",IR_SCOPE,"Expected a module");
     auto spec = q;
     spec.kinds = {"version"};
-    return list(d,spec,nullptr,true);
+    return list(e,d,spec,nullptr,true);
 }
-OperationResult run(Editor &, const Design &d, const GetFields &q) {
-    const auto site = object(d.document,q.id);
+OperationResult run(Editor &e, const Design &d, const GetFields &q) {
+    const auto site = object(d.document,q.id,e.queries());
     auto fields = site.steps.empty() ? projectFields(d.document.units[site.unit], q.fields)
                                      : projectFields(site.node(d.document), q.fields);
     Rows rows;
@@ -72,34 +72,25 @@ OperationResult run(Editor &, const Design &d, const GetFields &q) {
     return {{},std::move(rows)};
 }
 OperationResult run(Editor &e, const Design &d, const GetParent &q) {
-    auto site = nodeSite(d.document,q.value);
+    auto site = nodeSite(d.document,q.value,e.queries());
     site.steps.pop_back();
     return run(e,d,GetFields{objectId(d.document,site),defaults});
 }
-OperationResult run(Editor &, const Design &d, const GetLocation &q) {
-    auto site = nodeSite(d.document,q.value);
+OperationResult run(Editor &e, const Design &d, const GetLocation &q) {
+    auto site = nodeSite(d.document,q.value,e.queries());
     auto step = site.steps.back();
     site.steps.pop_back();
     return {{},NodeLocation{d.document.units[site.unit].id,objectId(d.document,site),step.list,step.index}};
 }
-OperationResult run(Editor &, const Design &d, const GetNodes &q) {
-    std::map<string,const Node *> found;
-    for (const auto &id : q.ids) found.emplace(id,nullptr);
-    auto visit = [&](auto &&self, const vector<Node> &nodes) -> void {
-        for (const auto &n : nodes) {
-            if (auto it = found.find(n.id); it!=found.end()) it->second = &n;
-            self(self,n.decls);
-            self(self,n.endpoints);
-            self(self,n.states);
-        }
-    };
-    for (const auto &u : d.document.units) visit(visit,u.decls);
+OperationResult run(Editor &e, const Design &d, const GetNodes &q) {
     vector<Node> result;
     Rows projected;
     for (const auto &id : q.ids) {
-        require(found.at(id),IR_NOT_FOUND,"No such node: " + id);
-        if (q.fields.empty()) result.push_back(*found.at(id));
-        else projected.items.push_back(projectFields(*found.at(id),q.fields));
+        auto site = findSite(d.document,id,e.queries());
+        require(site && !site->steps.empty(),IR_NOT_FOUND,"No such node: "+id);
+        auto &n=site->node(d.document);
+        if (q.fields.empty()) result.push_back(n);
+        else projected.items.push_back(projectFields(n,q.fields));
     }
     if (!q.fields.empty()) return {{},std::move(projected)};
     return {{},std::move(result)};
@@ -132,8 +123,8 @@ OperationResult run(Editor &, const Design &d, const GetStatistics &) {
     }
     return {{},std::move(s)};
 }
-OperationResult run(Editor &, const Design &d, const GetInterface &q) {
-    const auto &u = unit(d,q.value);
+OperationResult run(Editor &e, const Design &d, const GetInterface &q) {
+    const auto &u = unit(d,q.value,e.queries());
     require(u.kind=="module" || u.kind=="component_interface", IR_SCOPE,"Expected a module or component interface");
     if (!u.decls.empty() && u.decls.front().kind=="interface") return {{},u.decls.front().decls};
     auto extract = [&](auto &&self, const vector<Node> &nodes) -> vector<Node> {

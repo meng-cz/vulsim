@@ -39,7 +39,7 @@ class AsyncQueue : public VCPPModuleHandler {
 class ConnectAsync : public VCPPModuleHandler {
     string name() const override { return "CONNECT_ASYNCQUEUE"; }
     void run(VCPPModuleContext &ctx, const Declaration &e) override {
-        ctx.temp.async_connections.emplace_back(e.left.value(), e.right.value());
+        ctx.temp.async_connections.emplace_back(e.left.value(), e.right.value(), e.source);
     }
 };
 

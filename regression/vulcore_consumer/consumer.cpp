@@ -26,6 +26,17 @@ int main(int argc, char **argv) try {
     host.temporaryDirectory = std::filesystem::temp_directory_path();
     auto build = vulir::analyzeSnapshot(snapshot, &snapshot.request(), host);
     if (!build.requestId() || events.str().find("Total instances:") == std::string::npos) return 5;
+    auto nav = build.navigation();
+    if (nav.revision || nav.snapshotId!=snapshot.id() || nav.requestId!=build.requestId() || nav.records.empty()) return 14;
+    for (size_t i=0;i<nav.records.size();++i) {
+        const auto &item = nav.at(i);
+        if (item.top || item.synthetic) continue;
+        auto ids=nav.find(item.declaration);
+        if (std::find(ids.begin(),ids.end(),i)==ids.end()) {
+            std::cerr << "Cannot resolve declaration for " << item.name << " at record " << i << "\n";
+            return 15;
+        }
+    }
     const auto stats = build.componentActivity();
     if (stats.describe || stats.generate || stats.cacheHits) return 10;
     std::cout << build.view().json() << '\n';
@@ -58,8 +69,15 @@ int main(int argc, char **argv) try {
             std::ostringstream bytes;
             bytes << in.rdbuf();
             bool executable = (file.status().permissions() & fs::perms::owner_exec) != fs::perms::none;
-            if (memory.output.files.at(name) != bytes.str() || memory.output.executables.contains(name) != executable)
-                throw std::runtime_error("sink mismatch " + name);
+            const auto &expected = memory.output.files.at(name);
+            const auto actual = bytes.str();
+            if (expected != actual) {
+                const auto offset = std::mismatch(expected.begin(),expected.end(),actual.begin(),actual.end()).first - expected.begin();
+                throw std::runtime_error("sink mismatch " + name + " at byte " + std::to_string(offset) +
+                    " memory=" + expected.substr(offset,120) + " disk=" + actual.substr(offset,120));
+            }
+            if (memory.output.executables.contains(name) != executable)
+                throw std::runtime_error("sink mode mismatch " + name);
         }
         if (count != memory.output.files.size()) return 9;
     }

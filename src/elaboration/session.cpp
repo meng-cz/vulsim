@@ -71,6 +71,8 @@ UnitView BuildSession::packageUnit(const string &name, const fs::path &file, Fil
                                    const Selection *model) {
     if (!read_package && !(archive && archive->offline)) throw VulException("E_DEPENDENCY: no unit provider for package " + name);
     const auto key = std::make_tuple(name, file, role, model ? model->implementation.id : string{});
+    const auto sourceKey = model ? model->package->outputPath().string()+"/"+model->implementation.id+"/"+name
+                                 : "component/"+name;
     auto it = package_units.find(key);
     if (it == package_units.end()) {
         vulir::Design result;
@@ -100,11 +102,11 @@ UnitView BuildSession::packageUnit(const string &name, const fs::path &file, Fil
         if (doc.units.size() != 1 || doc.units.front().kind != expected ||
             (role != FileRole::Header && doc.units.front().name != name))
             vulir::raiseDiagnostic(vulir::failure(vulir::ErrorCode::IR_IMPORT, "mismatched package unit for " + name));
-        vulir::validateUnit(doc.units.front(), role == FileRole::Implementation, &doc.origins);
+        vulir::validateSourceUnit(doc.units.front(),sourceKey,role == FileRole::Implementation,&doc.origins);
         it = package_units.emplace(key, std::move(result)).first;
     }
     const auto &design = it->second;
-    return {design.document.units.at(0), design.environment};
+    return {design.document.units.at(0), design.environment, nullptr, sourceKey};
 }
 
 UnitView BuildSession::publicUnit(const Package &pkg, const fs::path &file) {
@@ -365,6 +367,7 @@ void BuildSession::expand(Instance &m, const VulArguments &args) {
     auto cached = prototypes.find(&draft);
     if (reusable && cached != prototypes.end()) {
         Instance copy = cached->second;
+        copy.declarationSource = std::move(m.declarationSource);
         copy.parent = std::move(m.parent);
         copy.instance_path = std::move(m.instance_path);
         copy.instance_decl_name = std::move(m.instance_decl_name);
@@ -375,6 +378,7 @@ void BuildSession::expand(Instance &m, const VulArguments &args) {
         if (reusable) {
             auto &prototype = prototypes.emplace(&draft,m).first->second;
             prototype.parent.reset();
+            prototype.declarationSource = {};
             prototype.instance_path.clear();
             prototype.instance_decl_name.clear();
             prototype.instance_array_indices.clear();
@@ -403,6 +407,7 @@ void BuildSession::bindInstance(const Source &src, const Draft &draft, Instance 
     bool separate = src.package && !src.package->single_file;
     if (separate) {
         scratch.parent = m.parent;
+        scratch.declarationSource = m.declarationSource;
         scratch.instance_path = m.instance_path;
         scratch.instance_decl_name = m.instance_decl_name;
         scratch.instance_array_indices = m.instance_array_indices;
@@ -506,6 +511,7 @@ uint32_t BuildSession::elaborate(const shared_ptr<Instance> &top_instance, const
                 auto child = std::make_shared<VulStaticModuleInstance>();
                 child->instance_path = instance_ptr->instance_path;
                 child->instance_path.push_back(concreteInstanceName(child_name, coords));
+                child->declarationSource = decl.source;
                 child->instance_decl_name = child_name;
                 child->clock_div = decl.clock_div;
                 child->clock_phase = decl.clock_phase;

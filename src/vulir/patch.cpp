@@ -72,7 +72,7 @@ template<class T> void exchange(T &object, Changes &changes) {
         auto take = [&]<class V>(V &field) {
             if (value) {
                 auto *supplied = std::get_if<V>(&*value);
-                require(supplied,IR_SCHEMA,"Wrong field type for " + key);
+                require(supplied,IR_SCHEMA,"Wrong field type for " + key,object.id,key);
                 std::swap(field,*supplied);
             } else {
                 value.emplace(std::move(field));
@@ -108,17 +108,25 @@ template<class T> void exchange(T &object, Changes &changes) {
                 continue;
             }
         }
-        raiseDiagnostic(failure(IR_SCHEMA,"Unknown or immutable field " + key));
+        raiseDiagnostic(operationFailure(IR_SCHEMA,"Unknown or immutable field " + key,object.id,key));
     }
 }
 OperationResult patch(Editor &editor, const Design &d, const PatchNode &op, bool isUnit) {
-    auto site = object(d.document,op.id);
-    require(site.steps.empty()==isUnit,IR_SCOPE,"Unexpected patch target " + op.id);
+    const auto targetField = op.set.size()+op.unset.size()==1
+        ? (op.set.empty() ? op.unset.front() : op.set.begin()->first) : "id";
+    auto site = object(d.document,op.id,nullptr,targetField);
+    require(site.steps.empty()==isUnit,IR_SCOPE,"Unexpected patch target " + op.id,op.id,"id");
+    const auto &kind = isUnit ? d.document.units[site.unit].kind : site.node(d.document).kind;
+    const auto &spec = describeKind(kind);
     Changes changes;
-    for (const auto &[k,v] : op.set) changes.emplace(k,v);
-    for (const auto &k : op.unset)
-        require(changes.emplace(k,std::nullopt).second,IR_SCHEMA,"Conflicting edits to " + k);
-    require(!changes.empty(),IR_SCHEMA,"Empty patch");
+    auto add = [&](const string &key,optional<FieldValue> value) {
+        const auto *field = spec.canonicalField(key);
+        require(field && field->writable,IR_SCHEMA,"Unknown or immutable field " + key,op.id,key);
+        require(changes.emplace(key,std::move(value)).second,IR_SCHEMA,"Conflicting edits to " + key,op.id,key);
+    };
+    for (const auto &[key,value] : op.set) add(key,value);
+    for (const auto &key : op.unset) add(key,std::nullopt);
+    require(!changes.empty(),IR_SCHEMA,"Empty patch",op.id,"set");
     editor.reversible([site,changes=std::move(changes),saved=SourceInfo{}](Design &live) mutable {
         auto &u = live.document.units.at(site.unit);
         auto pos = live.environment.sources.find(u.id);
@@ -142,10 +150,12 @@ template<class Op> OperationResult editField(Editor &e, const Design &d, const O
     const auto &n = node(d,op.id);
     auto update = [&](auto records, string key) {
         using Record = typename decltype(records)::value_type;
-        auto check = [&](size_t index) { require(index<records.size(),IR_INDEX,"Field index out of range"); };
+        auto check = [&](size_t index, const string &field="index") {
+            require(index<records.size(),IR_INDEX,"Field index out of range",op.id,field);
+        };
         if constexpr (std::is_same_v<Op,MoveField>) {
-            check(op.from);
-            check(op.to);
+            check(op.from,"from");
+            check(op.to,"to");
             auto item = std::move(records[op.from]);
             records.erase(records.begin()+op.from);
             records.insert(records.begin()+op.to,std::move(item));
@@ -154,10 +164,10 @@ template<class Op> OperationResult editField(Editor &e, const Design &d, const O
             records.erase(records.begin()+op.index);
         } else {
             auto field = std::get_if<Record>(&op.field);
-            require(field,IR_SCHEMA,"Expected " + key);
+            require(field,IR_SCHEMA,"Expected " + key,op.id,"field");
             if constexpr (std::is_same_v<Op,InsertField>) {
                 auto i = op.index==append ? records.size() : op.index;
-                require(i<=records.size(),IR_INDEX,"Field insertion index out of range");
+                require(i<=records.size(),IR_INDEX,"Field insertion index out of range",op.id,"index");
                 records.insert(records.begin()+i,*field);
             } else {
                 check(op.index);
@@ -167,7 +177,7 @@ template<class Op> OperationResult editField(Editor &e, const Design &d, const O
         return patch(e,d,PatchNode{op.id,{{key,std::move(records)}}},false);
     };
     if (n.kind=="struct") return update(n.members,"members");
-    require(n.kind=="request" || n.kind=="service" || n.kind=="use_child_service", IR_SCOPE,"Expected a port or struct");
+    require(n.kind=="request" || n.kind=="service" || n.kind=="use_child_service", IR_SCOPE,"Expected a port or struct",op.id,"id");
     return update(n.fields,"fields");
 }
 } // namespace

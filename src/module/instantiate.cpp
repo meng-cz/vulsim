@@ -73,6 +73,8 @@ void instantiateModule(
     instance.helper_codes = temp.helper_codes;
     instance.helper_codes_debug = temp.helper_codes_debug;
     instance.declaration_locs = temp.declaration_locs;
+    instance.definitionSource = temp.definitionSource;
+    instance.portSources = temp.portSources;
     instance.staged_pipelines = temp.staged_pipelines;
     vulmodule::detail::analyzePipelines(instance);
 }

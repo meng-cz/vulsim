@@ -55,7 +55,41 @@ struct Site {
     }
 };
 
-inline optional<Site> findSite(const Document &doc, const string &id) {
+struct RelationIndex;
+struct QueryCache {
+    mutable optional<std::map<string,Site>> positions;
+    std::shared_ptr<const RelationIndex> relations;
+    EditorStats *stats = nullptr;
+    optional<Site> find(const Document &doc, const string &id) const {
+        if (!positions) {
+            std::map<string,Site> table;
+            auto visit = [&](auto &&self, Site &path, const vector<Node> &nodes, ChildList list) -> void {
+                for (size_t i=0; i<nodes.size(); ++i) {
+                    const auto &n=nodes[i];
+                    path.steps.push_back({list,i});
+                    table.emplace(n.id,path);
+                    self(self,path,n.decls,ChildList::Decls);
+                    self(self,path,n.endpoints,ChildList::Endpoints);
+                    self(self,path,n.states,ChildList::States);
+                    path.steps.pop_back();
+                }
+            };
+            for (size_t i=0;i<doc.units.size();++i) {
+                Site path{i,{}};
+                table.emplace(doc.units[i].id,path);
+                visit(visit,path,doc.units[i].decls,ChildList::Decls);
+            }
+            positions.emplace(std::move(table));
+            ++stats->positionBuilds;
+        }
+        auto it = positions->find(id);
+        if (it==positions->end()) return {};
+        return it->second;
+    }
+};
+
+inline optional<Site> findSite(const Document &doc, const string &id, const QueryCache *cache=nullptr) {
+    if (cache) return cache->find(doc,id);
     for (size_t i = 0; i < doc.units.size(); ++i) {
         Site site{i, {}};
         auto &unit = doc.units[i];
@@ -114,29 +148,40 @@ struct Metadata {
     }
 };
 
-inline void require(bool valid, ErrorCode code, const string &message) {
-    if (!valid) raiseDiagnostic(failure(code,message));
+inline Diagnostic operationFailure(ErrorCode code, string message, string target, string field, string path={}) {
+    auto status = failure(code,std::move(message),std::move(path));
+    status.target = std::move(target);
+    status.field = std::move(field);
+    return status;
 }
-inline Site object(const Document &doc, const string &id) {
-    auto site = findSite(doc,id);
-    require(site.has_value(), IR_NOT_FOUND, "No such object: " + id);
+inline void require(bool valid, ErrorCode code, const string &message,
+                    const string &target={}, const string &field={}) {
+    if (!valid) raiseDiagnostic(operationFailure(code,message,target,field));
+}
+inline Site object(const Document &doc, const string &id, const QueryCache *cache=nullptr,
+                   const string &field="id", const string &target={}) {
+    auto site = findSite(doc,id,cache);
+    require(site.has_value(), IR_NOT_FOUND, "No such object: " + id,target.empty() ? id : target,field);
     return *site;
 }
-inline Site nodeSite(const Document &doc, const string &id) {
-    auto site = object(doc,id);
-    require(!site.steps.empty(),IR_SCOPE,"Expected a node: " + id);
+inline Site nodeSite(const Document &doc, const string &id, const QueryCache *cache=nullptr,
+                     const string &field="id") {
+    auto site = object(doc,id,cache,field);
+    require(!site.steps.empty(),IR_SCOPE,"Expected a node: " + id,id,field);
     return site;
 }
-inline size_t unitIndex(const Document &doc, const string &id) {
-    auto site = object(doc,id);
-    require(site.steps.empty(),IR_SCOPE,"Expected a unit: " + id);
+inline size_t unitIndex(const Document &doc, const string &id, const QueryCache *cache=nullptr) {
+    auto site = object(doc,id,cache);
+    require(site.steps.empty(),IR_SCOPE,"Expected a unit: " + id,id,"id");
     return site.unit;
 }
 inline const string &objectId(const Document &doc, const Site &site) {
     return site.steps.empty() ? doc.units.at(site.unit).id : site.node(doc).id;
 }
 inline const Node &node(const Design &d, const string &id) { return nodeSite(d.document,id).node(d.document); }
-inline const Unit &unit(const Design &d, const string &id) { return d.document.units.at(unitIndex(d.document,id)); }
+inline const Unit &unit(const Design &d, const string &id, const QueryCache *cache=nullptr) {
+    return d.document.units.at(unitIndex(d.document,id,cache));
+}
 inline bool wire(const Node &n) { return n.kind=="connect" || n.kind=="connect_async"; }
 inline string nameOf(const Node &n) {
     if (auto it = n.attrs.find("name"); it != n.attrs.end()) return it->second;
@@ -146,10 +191,12 @@ inline string nameOf(const Node &n) {
 
 class Editor : public VulOperationHandler {
 public:
+    using VulOperationHandler::queries;
     using VulOperationHandler::reversible;
     // Compose existing handlers against the same input. Removals are planned
     // in reverse document order, so preceding indices remain valid.
-    void delegate(const Design &, const VulOperation &);
+    void delegate(const Design &, const VulOperation &,
+                  std::pair<std::string_view,std::string_view> fieldAlias={});
 private:
     std::shared_ptr<vector<std::unique_ptr<VulOperationHandler>>> children_;
 };
@@ -159,6 +206,12 @@ template<class T> class Adapter final : public Editor {
     }
 };
 template<class... T> void install() { (RegisterOperation<T,Adapter<T>>{}, ...); }
+ChangeSet compareDesigns(const Design &, const Design &);
+References structuralGraph(const Document &);
+void ensureRegistered();
+vector<std::type_index> registeredTypes();
+std::set<string> occupiedIds(const Document &);
+string freshId(std::set<string> &, const string &base);
 void registerQueries();
 void registerPatches();
 void registerTree();

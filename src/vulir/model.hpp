@@ -17,15 +17,16 @@ using std::optional;
 struct Code {
     string text;
     string lang = "vulcpp";
+    bool operator==(const Code &) const = default;
 };
-struct Member { string name, type; vector<string> dims; };
-struct EnumItem { string name; optional<string> value; };
-struct Field { string role, name, type; };
-struct Binding { string name, form, value; };
-struct Child { string name; vector<string> indices; };
-struct Endpoint { string port; optional<Child> child; };
-struct AsyncRef { string port; optional<Child> child; string queue, side; };
-struct KeyHash { string type, expr; };
+struct Member { string name, type; vector<string> dims; bool operator==(const Member &) const = default; };
+struct EnumItem { string name; optional<string> value; bool operator==(const EnumItem &) const = default; };
+struct Field { string role, name, type; bool operator==(const Field &) const = default; };
+struct Binding { string name, form, value; bool operator==(const Binding &) const = default; };
+struct Child { string name; vector<string> indices; bool operator==(const Child &) const = default; };
+struct Endpoint { string port; optional<Child> child; bool operator==(const Endpoint &) const = default; };
+struct AsyncRef { string port; optional<Child> child; string queue, side; bool operator==(const AsyncRef &) const = default; };
+struct KeyHash { string type, expr; bool operator==(const KeyHash &) const = default; };
 
 struct Node {
     string kind, id;
@@ -56,14 +57,15 @@ struct Unit {
     vector<string> includes;
 };
 
-struct Position { int32_t line = 0, column = 0; };
+struct Position { int32_t line = 0, column = 0; bool operator==(const Position &) const = default; };
 struct Origin {
     string kind, uri;
     Position start, end;
     string object, field;
+    bool operator==(const Origin &) const = default;
 };
-struct Entry { string top; optional<string> harness; };
-struct Import { string kind, slot; };
+struct Entry { string top; optional<string> harness; bool operator==(const Entry &) const = default; };
+struct Import { string kind, slot; bool operator==(const Import &) const = default; };
 struct Document {
     vector<Unit> units;
     optional<Entry> entry;

@@ -20,8 +20,6 @@ struct VulStaticTestHarnessModule;
 
 namespace simgen {
 
-string genCurrentTimeString();
-
 bool usesTestApi(const VulStaticTestHarnessModule &test);
 void appendTestApi(vector<string> &out, const VulStaticBundleLib &bundles);
 

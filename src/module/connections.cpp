@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "vulir/location_error.hpp"
 #include "detail.hpp"
 #include "configexpr.hpp"
 #include "stringop.hpp"
@@ -62,12 +63,6 @@ static vector<VulConnIndexExpr> parseConnIndices(const vulir::Child &parsed) {
 
 } // namespace
 
-string concreteChildExpr(const vulir::Child &parsed, const VulStaticConfigLib &config) {
-    vector<ConfigRealValue> indices;
-    for (const auto &index : parsed.indices) indices.push_back(calculateConstexprValue(index, config));
-    return concreteInstanceName(parsed.name, indices);
-}
-
 void staticalizeConnections(InstantiationContext &ctx) {
     auto &instance = ctx.instance;
     const auto &temp = ctx.temp;
@@ -76,6 +71,7 @@ void staticalizeConnections(InstantiationContext &ctx) {
     instance.req_connections.clear();
     for (const auto &temp_conn : temp.req_connections) {
         VulReqServConnection conn;
+        conn.source = temp_conn.source;
         conn.source_loc = temp_conn.source_loc;
         conn.req_name = temp_conn.from.port;
         conn.serv_name = temp_conn.to.port;
@@ -86,9 +82,9 @@ void staticalizeConnections(InstantiationContext &ctx) {
         conn.req_instance = req_expr.name;
         conn.serv_instance = serv_expr.name;
         conn.req_instance_base = req_expr.name;
-        conn.req_indices = parseConnIndices(req_expr);
+        conn.req_indices = vulir::withSource(conn.source,"/from/child/indices",[&] { return parseConnIndices(req_expr); });
         conn.serv_instance_base = serv_expr.name;
-        conn.serv_indices = parseConnIndices(serv_expr);
+        conn.serv_indices = vulir::withSource(conn.source,"/to/child/indices",[&] { return parseConnIndices(serv_expr); });
 
         const bool boundary = req_is_top || serv_is_top;
         auto validate_child_ref = [&](const vulir::Child &ref, const vector<VulConnIndexExpr> &indices) {
@@ -103,24 +99,32 @@ void staticalizeConnections(InstantiationContext &ctx) {
                     throw VulException("Loop variables are only allowed in internal array connection rules");
             }
         };
-        validate_child_ref(req_expr, conn.req_indices);
-        validate_child_ref(serv_expr, conn.serv_indices);
+        vulir::withSource(conn.source, instance.instances.contains(req_expr.name) ?
+                "/from/child/indices" : "/from/child/name", [&] { validate_child_ref(req_expr,conn.req_indices); });
+        vulir::withSource(conn.source, instance.instances.contains(serv_expr.name) ?
+                "/to/child/indices" : "/to/child/name", [&] { validate_child_ref(serv_expr,conn.serv_indices); });
 
         bool bound[2] = {};
-        for (const auto &idx : conn.req_indices) {
-            if (idx.kind == VulConnIndexKind::GeneralExpr)
-                throw VulException("Loop variables on source instance '" + req_expr.name +
-                    "' must appear alone in one dimension, such as [$] or [?]");
-            if (idx.kind != VulConnIndexKind::LoopVar) continue;
-            if (bound[idx.loop_dim])
-                throw VulException("Loop variable appears multiple times on source instance '" + req_expr.name + "'");
-            bound[idx.loop_dim] = true;
+        for (size_t i=0; i<conn.req_indices.size(); ++i) {
+            const auto &idx=conn.req_indices[i];
+            vulir::withSource(conn.source,"/from/child/indices/"+std::to_string(i),[&] {
+                if (idx.kind == VulConnIndexKind::GeneralExpr)
+                    throw VulException("Loop variables on source instance '" + req_expr.name +
+                        "' must appear alone in one dimension, such as [$] or [?]");
+                if (idx.kind != VulConnIndexKind::LoopVar) return;
+                if (bound[idx.loop_dim])
+                    throw VulException("Loop variable appears multiple times on source instance '" + req_expr.name + "'");
+                bound[idx.loop_dim] = true;
+            });
         }
-        for (const auto &idx : conn.serv_indices) {
-            if (idx.expr.find('$') != string::npos && !bound[0])
-                throw VulException("Destination expression '" + idx.expr + "' uses '$' without a matching source-side [$]");
-            if (idx.expr.find('?') != string::npos && !bound[1])
-                throw VulException("Destination expression '" + idx.expr + "' uses '?' without a matching source-side [?]");
+        for (size_t i=0; i<conn.serv_indices.size(); ++i) {
+            const auto &idx=conn.serv_indices[i];
+            vulir::withSource(conn.source,"/to/child/indices/"+std::to_string(i),[&] {
+                if (idx.expr.find('$') != string::npos && !bound[0])
+                    throw VulException("Destination expression '" + idx.expr + "' uses '$' without a matching source-side [$]");
+                if (idx.expr.find('?') != string::npos && !bound[1])
+                    throw VulException("Destination expression '" + idx.expr + "' uses '?' without a matching source-side [?]");
+            });
         }
         instance.req_connections.push_back(std::move(conn));
     }

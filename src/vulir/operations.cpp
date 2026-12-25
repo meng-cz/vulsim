@@ -12,24 +12,37 @@ using enum ErrorCode;
 using namespace editing;
 using Handler = VulOperationHandler;
 
+// Invoke only a candidate factory. Copying a host callable can itself throw.
+template<class Prepare>
+Diagnostic prepareProvider(Prepare prepare) {
+    try {
+        prepare();
+        return {};
+    } catch (const std::exception &error) {
+        return failure(IR_PROVIDER, error.what());
+    } catch (...) {
+        return failure(IR_PROVIDER, "Module lookup factory failed");
+    }
+}
+
 auto &registry() {
     static std::map<std::type_index, Handler::Factory> factories;
     return factories;
 }
 
-OperationResult missing(const string &key) {
-    return {failure(IR_NOT_FOUND, "No such element: " + key)};
+OperationResult missing(const string &key, const string &field="id") {
+    return {operationFailure(IR_NOT_FOUND, "No such element: " + key,key,field)};
 }
 
-OperationResult outOfRange(const string &path) {
-    return {failure(IR_INDEX, "Insertion index exceeds list size", path)};
+OperationResult outOfRange(const string &path, const string &id) {
+    return {operationFailure(IR_INDEX, "Insertion index exceeds list size",id,"index",path)};
 }
 
 class AddUnitHandler final : public OperationHandler<AddUnit> {
     OperationResult plan(const Design &d, const AddUnit &op) override {
         const auto size = d.document.units.size();
         const auto index = op.index == append ? size : op.index;
-        if (index > size) return outOfRange("/units");
+        if (index > size) return outOfRange("/units",op.unit.id);
         vector<string> keys;
         if (!op.origins.empty()) {
             std::set<string> ids{op.unit.id};
@@ -37,7 +50,7 @@ class AddUnitHandler final : public OperationHandler<AddUnit> {
                 subtreeIds(node, [&](const string &id) { ids.insert(id); });
             for (const auto &[key, _] : op.origins) {
                 if (!ids.contains(key))
-                    return {failure(IR_ORIGIN, "Origin outside the added unit: " + key, "/origins")};
+                    return {operationFailure(IR_ORIGIN, "Origin outside the added unit: " + key,op.unit.id,"origins","/origins")};
                 keys.push_back(key);
             }
         }
@@ -54,14 +67,15 @@ RegisterOperation<AddUnit, AddUnitHandler> addUnit;
 class AddNodeHandler final : public OperationHandler<AddNode> {
     OperationResult plan(const Design &d, const AddNode &op) override {
         auto site = findSite(d.document, op.parent_id);
-        if (!site) return missing(op.parent_id);
+        if (!site) return missing(op.parent_id,"parent_id");
         const auto list = op.list;
         if ((site->steps.empty() && list != ChildList::Decls) ||
             (list != ChildList::Decls && list != ChildList::States && list != ChildList::Endpoints))
-            return {failure(IR_SCHEMA, "Invalid child list for parent", locate(d.document, op.parent_id).path)};
+            return {operationFailure(IR_SCHEMA, "Invalid child list for parent",op.parent_id,"list",
+                                     locate(d.document, op.parent_id).path)};
         const auto size = site->children(d.document, list).size();
         const auto index = op.index == append ? size : op.index;
-        if (index > size) return outOfRange(locate(d.document, op.parent_id).path);
+        if (index > size) return outOfRange(locate(d.document, op.parent_id).path,op.parent_id);
         this->reversible([parent = *site, list, index, item = optional<Node>(op.node)](Design &design) mutable {
             exchangeItem(parent.children(design.document, list), index, item);
         });
@@ -76,7 +90,7 @@ template<class Op> class UnitHandler final : public OperationHandler<Op> {
             if constexpr (std::is_same_v<Op, UpdateUnit>) return op.value.id;
             else return op.value;
         }();
-        const auto site = findSite(d.document, id);
+        const auto site = findSite(d.document, id, std::is_same_v<Op,GetUnit> ? this->queries() : nullptr);
         if (!site || !site->steps.empty()) return missing(id);
         const size_t index = site->unit;
         const Unit &old = d.document.units.at(index);
@@ -110,7 +124,7 @@ template<class Op> class NodeHandler final : public OperationHandler<Op> {
             if constexpr (std::is_same_v<Op, UpdateNode>) return op.value.id;
             else return op.value;
         }();
-        auto site = findSite(d.document, id);
+        auto site = findSite(d.document, id, std::is_same_v<Op,GetNode> ? this->queries() : nullptr);
         if (!site || site->steps.empty()) return missing(id);
         const auto &old = site->node(d.document);
         if constexpr (std::is_same_v<Op, GetNode>) return {{}, old};
@@ -151,7 +165,7 @@ template<class Op> class ImportHandler final : public OperationHandler<Op> {
                 else return op.value;
             }();
             auto it = std::ranges::find(items, key, &Import::slot);
-            if (it == items.end()) return missing(key);
+            if (it == items.end()) return missing(key,"slot");
             const size_t index = it - items.begin();
             if constexpr (std::is_same_v<Op, GetImport>) return {{}, *it};
             else if constexpr (std::is_same_v<Op, UpdateImport>) {
@@ -208,8 +222,8 @@ class SelectTopHandler final : public OperationHandler<SelectTop> {
             top |= unit.kind == "module" && unit.name == op.entry.top;
             harness |= unit.kind == "harness" && unit.id == op.entry.harness;
         }
-        if (!top) return {failure(IR_ENTRY, "Unknown top module " + op.entry.top, "/entry/top")};
-        if (!harness) return {failure(IR_ENTRY, "Unknown harness " + *op.entry.harness, "/entry/harness")};
+        if (!top) return {operationFailure(IR_ENTRY, "Unknown top module " + op.entry.top,op.entry.top,"top","/entry/top")};
+        if (!harness) return {operationFailure(IR_ENTRY, "Unknown harness " + *op.entry.harness,*op.entry.harness,"harness","/entry/harness")};
         this->reversible([entry = optional<Entry>(op.entry)](Design &design) mutable {
             std::swap(design.document.entry, entry);
         });
@@ -263,10 +277,15 @@ class SetEnvironmentHandler final : public OperationHandler<SetEnvironment> {
 RegisterOperation<SetEnvironment, SetEnvironmentHandler> setEnvironment;
 } // namespace
 
-void editing::Editor::delegate(const Design &d, const VulOperation &op) {
+void editing::Editor::delegate(const Design &d, const VulOperation &op,
+                               std::pair<std::string_view,std::string_view> fieldAlias) {
     auto child = registry().at(typeid(op))();
     auto result = child->prepare(d,op);
-    if (!result.ok()) raiseDiagnostic(result.status);
+    if (!result.ok()) {
+        if (!fieldAlias.first.empty() && result.status.field==fieldAlias.first)
+            result.status.field=fieldAlias.second;
+        raiseDiagnostic(std::move(result.status));
+    }
     require(child->changesDesign(), ErrorCode::IR_INTERNAL, "Expected a write command");
     if (!children_) {
         children_ = std::make_shared<vector<std::unique_ptr<VulOperationHandler>>>();
@@ -283,6 +302,34 @@ bool VulOperationHandler::registerHandler(std::type_index type, Factory factory)
     if (!factory || !registry().emplace(type, factory).second)
         throw std::logic_error("Invalid or duplicate VULIR operation registration");
     return true;
+}
+
+editing::QueryCache &Project::queryCache() const {
+    if (!queries_) queries_ = std::make_shared<editing::QueryCache>();
+    queries_->stats = &stats_; // A Project may have moved since the last query.
+    return *queries_;
+}
+
+void Project::installProvider(LookupFactory &provider, UnitLookup &lookup) noexcept {
+    queries_.reset();
+    provider_.swap(provider);
+    lookup_.swap(lookup);
+    ++generation_;
+    ++revision_;
+}
+
+void Project::setProvider(LookupFactory provider) {
+    UnitLookup lookup = provider ? provider() : UnitLookup{};
+    installProvider(provider, lookup);
+    redo_.clear();
+}
+
+Diagnostic Project::trySetProvider(const LookupFactory &provider) {
+    return prepareProvider([&] { setProvider(provider); });
+}
+
+Diagnostic Project::trySetProvider(LookupFactory &&provider) {
+    return prepareProvider([&] { setProvider(std::move(provider)); });
 }
 
 OperationResult Project::execute(const VulOperation &op) {
@@ -311,8 +358,29 @@ Diagnostic Project::applyBatch(uint64_t base, const vector<const VulOperation *>
     return status;
 }
 
-OperationResult Project::change(const vector<const VulOperation *> &operations, bool batch,
-                                vector<OperationResult> *results) {
+BatchResult Project::applyBatchDetailed(uint64_t base, const vector<const VulOperation *> &operations) {
+    BatchResult out{{},base,revision_};
+    if (base != revision_) {
+        out.status = failure(IR_STALE,"Stale project revision");
+        out.stage = FailureStage::Revision;
+        return out;
+    }
+    if (operations.empty()) return out;
+    out.status = change(operations,true,&out.results,&out).status;
+    if (!out.ok()) {
+        out.results.clear();
+        out.changes = {};
+        out.target = out.status.target;
+        out.field = out.status.field;
+        return out;
+    }
+    out.revision = revision_;
+    out.stage = FailureStage::None;
+    for (auto &entry : out.results) entry.revision = revision_;
+    return out;
+}
+
+void editing::ensureRegistered() {
     // Explicit registration keeps the command groups reachable in static libraries.
     [[maybe_unused]] static const bool registered = [] {
         editing::registerQueries();
@@ -322,42 +390,77 @@ OperationResult Project::change(const vector<const VulOperation *> &operations, 
         editing::registerHardware();
         return true;
     }();
+}
+
+vector<std::type_index> editing::registeredTypes() {
+    ensureRegistered();
+    vector<std::type_index> types;
+    for (const auto &[type, _] : registry()) types.push_back(type);
+    return types;
+}
+
+OperationResult Project::change(const vector<const VulOperation *> &operations, bool batch,
+                                vector<OperationResult> *results, BatchResult *detail) {
+    editing::ensureRegistered();
     Edit edit;
     optional<Design> working;
     OperationResult result;
     try {
+        if (results) results->reserve(operations.size());
+        edit.handlers.reserve(operations.size());
         for (const auto *op : operations) {
+            if (detail) {
+                detail->stage = FailureStage::Operation;
+                detail->opIndex = edit.handlers.size();
+            }
             if (!op) return {failure(IR_UNSUPPORTED, "Null operation")};
             auto it = registry().find(typeid(*op));
             if (it == registry().end()) return {failure(IR_UNSUPPORTED, "Unregistered VULIR operation")};
             auto handler = it->second();
             if (!handler) return {failure(IR_INTERNAL, "Missing VULIR operation handler")};
+            // A batch must resolve against its own evolving tree.
+            if (!batch) handler->queries_ = &queryCache();
             result = handler->prepare(working ? *working : design_, *op);
+            handler->queries_ = nullptr;
             if (!result.ok()) return result;
             if (!handler->changesDesign()) {
                 if (batch) return {failure(IR_UNSUPPORTED, "Batch requires write operations")};
                 return result;
             }
-            if (!working) {
-                working.emplace(design_);
-                edit.before = edit.after = provider_;
-            }
+            if (!working) { working.emplace(design_); ++stats_.workingCopies; }
             handler->forward(*working);
             if (results) results->push_back(std::move(result));
             edit.handlers.push_back(std::move(handler));
-            if (dynamic_cast<const ReplaceDesign *>(op)) edit.after = {};
+            if (dynamic_cast<const ReplaceDesign *>(op)) edit.replacesDesign = true;
+        }
+        if (detail) {
+            detail->opIndex.reset();
+            detail->stage = FailureStage::Format;
         }
         ++checks_;
         if (auto diagnostic = vulir::checkFormat(working->document); !diagnostic.ok())
             return {std::move(diagnostic)};
-        auto next = edit.after ? edit.after() : UnitLookup{};
-        auto provider = edit.after;
+        if (detail) detail->stage = FailureStage::History;
+        edit.changes = editing::compareDesigns(design_,*working);
+        if (detail) detail->changes = edit.changes;
+        LookupFactory provider;
+        UnitLookup next;
+        if (!edit.replacesDesign) {
+            auto status = prepareProvider([&] {
+                provider = provider_;
+                if (provider) next = provider();
+            });
+            if (!status.ok()) {
+                if (detail) detail->stage = FailureStage::Provider;
+                return {std::move(status)};
+            }
+        }
+        // Allocate the history slot before touching the live design or binding.
+        static_assert(std::is_nothrow_move_assignable_v<Design>);
         undo_.push_back(std::move(edit));
         design_ = std::move(*working);
-        provider_ = std::move(provider);
-        lookup_ = std::move(next);
-        ++generation_;
-        ++revision_;
+        installProvider(provider, next);
+        if (undo_.back().replacesDesign) undo_.back().otherProvider.swap(provider);
         redo_.clear();
         if (results) return {};
         return result;
@@ -366,27 +469,60 @@ OperationResult Project::change(const vector<const VulOperation *> &operations, 
     }
 }
 
-Diagnostic Project::undo() {
-    if (undo_.empty()) return failure(IR_NOT_FOUND, "Nothing to undo");
-    auto &edit = undo_.back();
-    for (auto it = edit.handlers.rbegin(); it != edit.handlers.rend(); ++it) (*it)->reverse(design_);
-    provider_ = edit.before;
-    refresh();
-    ++revision_;
-    redo_.push_back(std::move(edit));
-    undo_.pop_back();
+BatchResult Project::historyDetailed(bool undo) {
+    BatchResult out{{},revision_,revision_};
+    out.status = moveHistory(undo,&out.changes);
+    if (!out.ok()) {
+        out.stage = out.status.code==IR_PROVIDER ? FailureStage::Provider : FailureStage::History;
+        out.changes = {};
+    }
+    out.revision = revision_;
+    return out;
+}
+
+BatchResult Project::undoDetailed() { return historyDetailed(true); }
+BatchResult Project::redoDetailed() { return historyDetailed(false); }
+
+Diagnostic Project::moveHistory(bool undo, ChangeSet *changes) {
+    auto &source = undo ? undo_ : redo_;
+    auto &target = undo ? redo_ : undo_;
+    if (source.empty()) return failure(IR_NOT_FOUND, undo ? "Nothing to undo" : "Nothing to redo");
+    try {
+        if (target.size() == target.capacity()) target.reserve(target.size() * 2 + 1);
+        if (changes) {
+            *changes = source.back().changes;
+            if (undo) {
+                changes->added.swap(changes->removed);
+                for (auto &move : changes->moved) std::swap(move.before,move.after);
+            }
+        }
+    } catch (const std::exception &error) {
+        return diagnose(document(), error);
+    }
+    auto &edit = source.back();
+    LookupFactory provider;
+    UnitLookup next;
+    auto status = prepareProvider([&] {
+        provider = edit.replacesDesign ? edit.otherProvider : provider_;
+        if (provider) next = provider();
+    });
+    if (!status.ok()) return status;
+
+    // Exchange actions mutate their own backups. Run them only after all
+    // fallible preparation, and never replay an action to compensate a failure.
+    static_assert(std::is_nothrow_move_constructible_v<Edit>);
+    if (undo) {
+        for (auto it = edit.handlers.rbegin(); it != edit.handlers.rend(); ++it) (*it)->reverse(design_);
+    } else {
+        for (auto &handler : edit.handlers) handler->forward(design_);
+    }
+    installProvider(provider, next);
+    if (edit.replacesDesign) edit.otherProvider.swap(provider);
+    target.push_back(std::move(edit));
+    source.pop_back();
     return {};
 }
 
-Diagnostic Project::redo() {
-    if (redo_.empty()) return failure(IR_NOT_FOUND, "Nothing to redo");
-    auto &edit = redo_.back();
-    for (auto &handler : edit.handlers) handler->forward(design_);
-    provider_ = edit.after;
-    refresh();
-    ++revision_;
-    undo_.push_back(std::move(edit));
-    redo_.pop_back();
-    return {};
-}
+Diagnostic Project::undo() { return moveHistory(true); }
+Diagnostic Project::redo() { return moveHistory(false); }
 } // namespace vulir

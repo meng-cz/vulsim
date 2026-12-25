@@ -143,4 +143,6 @@ struct VulAsyncRoute {
     string target;  // local queue or outward-facing port
     bool queue;
     bool enq = false;
+    vulir::SourceRef source;
+    bool childOnLeft = true;
 };

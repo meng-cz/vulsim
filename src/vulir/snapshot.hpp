@@ -68,6 +68,7 @@ class FrozenBuild {
     friend ProjectStatus emitRtl(const FrozenBuild &, ArtifactSink &);
 public:
     DesignView view() const;
+    Navigation navigation() const;
     uint64_t requestId() const;
     ComponentActivity componentActivity() const;
 };

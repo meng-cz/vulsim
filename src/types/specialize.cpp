@@ -5,6 +5,7 @@
 #include "layout.hpp"
 #include "stringop.hpp"
 #include "vulir/arguments.hpp"
+#include "vulir/location_error.hpp"
 #include "elaboration/module_handlers.hpp"
 
 #include <cctype>
@@ -452,8 +453,12 @@ class Resolver {
 
     void resolve(const string &id) {
         if (resolved.contains(id)) return;
-        Visit visit(stack, id);
         const auto &entry = declarations.at(id);
+        vulir::withSource(entry.source,{},[&] { resolveDeclaration(id,entry); });
+    }
+
+    void resolveDeclaration(const string &id, const Declaration &entry) {
+        Visit visit(stack, id);
         const auto &kind = entry.name;
         const auto &args = request.args;
         const auto *frozen = scope == Scope::Body ? nullptr : request.frozen;
@@ -603,9 +608,13 @@ class Resolver {
     VulTempInstance &instance(const string &name) {
         if (instances.contains(name)) return instances.at(name);
         if (!children.contains(name)) throw VulException("E_BIND: unknown child " + name);
+        const auto &entry = children.at(name);
+        return vulir::withSource(entry.source,{},[&]() -> VulTempInstance & { return bindInstance(name,entry); });
+    }
+
+    VulTempInstance &bindInstance(const string &name, const Declaration &entry) {
         Visit visit(stack, name);
         Recording pause(record,nullptr);
-        const auto &entry = children.at(name);
         VulErrorContextGuard guard{"binding child " + name + " at " + location(context, entry)};
         vector<const Declaration *> sites{&entry};
         auto shape = entry;
@@ -807,7 +816,7 @@ class Resolver {
     // Collect declarations before resolving any references. A discarded
     // branch is parsed using private scratch state; names never leak out.
     void collect(const vector<Declaration> &entries, vector<Declaration> &active, bool enabled) {
-        for (const auto &entry : entries) {
+        for (const auto &entry : entries) try {
             const auto &kind = entry.name;
             if (kind == "WHEN") continue;
             const bool parameter = kinds.contains(kind);
@@ -856,14 +865,18 @@ class Resolver {
                     }
                 }
             } else active.push_back(entry);
+        } catch (...) {
+            vulir::rethrowWithSource(entry.source);
         }
         if (enabled && !constraints.empty() && (!request.frozen || scope == Scope::Body)) earlyConstraints();
-        for (const auto &entry : entries) {
+        for (const auto &entry : entries) try {
             if (entry.name != "WHEN") continue;
             if (!entry.has_body) throw VulException("E_ARG: WHEN expects a block at " + location(context, entry));
             VulErrorContextGuard guard{"evaluating WHEN at " + location(context, entry)};
             if (!enabled) number(entry.args[0], nullptr, true);
             collect(entry.nested, active, enabled && number(entry.args[0]));
+        } catch (...) {
+            vulir::rethrowWithSource(entry.source);
         }
     }
 
@@ -885,7 +898,7 @@ class Resolver {
         for (const auto &[name, _] : request.args.options) check(name, "option");
     }
 
-    void checkConstraint(const Declaration &constraint) {
+    void checkConstraint(const Declaration &constraint) try {
         const auto &args = constraint.args;
         VulErrorContextGuard guard{"checking REQUIRE(" + args[0] + ") at " + location(context, constraint)};
         if (number(args[0])) return;
@@ -895,6 +908,8 @@ class Resolver {
         for (const auto &[key, value] : bound.options) detail += " " + key + "=" + value;
         for (const auto &[key, value] : bound.types) detail += " " + key + "=" + value;
         throw VulException("E_CONSTRAINT: " + args[1] + " (" + args[0] + ")" + detail);
+    } catch (...) {
+        vulir::rethrowWithSource(constraint.source);
     }
 
 public:
@@ -965,7 +980,7 @@ public:
 
         // Keep strictly local bundle declarations in their original scope
         // and order. Only a reference across a template boundary hoists one.
-        for (auto &entry : active) {
+        for (auto &entry : active) try {
             expandDeclaration(entry);
             if (entry.name == "STAGED_PIPELINE") stagedDeclarations(entry, &entry.selected_body);
             // Independently declared structures with the same local name
@@ -977,6 +992,8 @@ public:
             if (entry.name == "QUERY") promote(entry.args[1]);
             if (entry.name == "USE_CHILD_QUERY") promote(entry.attrs.at("type"));
             for (const auto &field : entry.fields) promote(field.type);
+        } catch (...) {
+            vulir::rethrowWithSource(entry.source);
         }
         for (const auto &entry : bundles)
             if (!resolved.contains(entry.args[0]))

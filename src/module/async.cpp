@@ -1,3 +1,4 @@
+#include "vulir/location_error.hpp"
 #include "detail.hpp"
 #include "configexpr.hpp"
 #include "types/layout.hpp"
@@ -71,29 +72,57 @@ void staticalizeAsync(InstantiationContext &ctx) {
         }
     }
 
-    for (const auto &[a, b] : temp.async_connections) {
-        if (a.child.has_value() == b.child.has_value())
-            throw VulException("CONNECT_ASYNCQUEUE requires one child ASYNC port");
+    for (const auto &[a, b, declaration] : temp.async_connections) {
+        vulir::withEndpoints(declaration,[&] {
+            if (a.child.has_value() == b.child.has_value())
+                throw VulException("CONNECT_ASYNCQUEUE requires one child ASYNC port");
+        },true);
         const auto &source = a.child ? a : b;
         const auto &target = a.child ? b : a;
-        VulAsyncRoute route{concreteChildExpr(*source.child, ctx.local_config_lib), source.port,
-                            target.queue.empty() ? target.port : target.queue, !target.queue.empty()};
-        bool enq;
-        if (route.queue) {
-            if (!m.async_queues.contains(route.target) || (target.side != "enq" && target.side != "deq"))
-                throw VulException("CONNECT_ASYNCQUEUE expected a local queue.enq or queue.deq");
-            enq = target.side == "enq";
-        } else {
-            auto port = m.async_ports.find(route.target);
-            if (port == m.async_ports.end() || !port->second.queue.empty())
-                throw VulException("CONNECT_ASYNCQUEUE expected a local ASYNC port: " + route.target);
-            port->second.forwarded = true;
-            enq = port->second.enq;
+        const auto &child = *source.child;
+        const string path = a.child ? "/left/child" : "/right/child";
+        const auto &dims = vulir::withSource(declaration,path+"/name",[&]() -> const auto & {
+            auto it = m.instances.find(child.name);
+            if (it == m.instances.end())
+                throw VulException("Unknown child instance in CONNECT_ASYNCQUEUE: " + child.name);
+            return it->second.array_dims;
+        });
+        vulir::withSource(declaration,path+"/indices",[&] {
+            if (child.indices.size() != dims.size())
+                throw VulException("Dimension mismatch for array instance '" + child.name + "'");
+        });
+        vector<ConfigRealValue> indices;
+        for (size_t axis = 0; axis < dims.size(); ++axis) {
+            indices.push_back(vulir::withSource(declaration,path+"/indices/"+std::to_string(axis),[&] {
+                auto value = calculateConstexprValue(child.indices[axis],ctx.local_config_lib);
+                if (value < 0 || value >= dims[axis])
+                    throw VulException("CONNECT_ASYNCQUEUE index out of range for '" + child.name +
+                                       "': " + std::to_string(value));
+                return value;
+            }));
         }
-        if (!claimed.emplace(route.target, enq).second)
-            throw VulException("ASYNC endpoint already connected or aliased: " + route.target);
-        route.enq = enq;
-        m.async_routes.push_back(route);
+        vulir::withSource(declaration,a.child ? "/right" : "/left",[&] {
+            VulAsyncRoute route{concreteInstanceName(child.name,indices), source.port,
+                                target.queue.empty() ? target.port : target.queue, !target.queue.empty()};
+            bool enq;
+            if (route.queue) {
+                if (!m.async_queues.contains(route.target) || (target.side != "enq" && target.side != "deq"))
+                    throw VulException("CONNECT_ASYNCQUEUE expected a local queue.enq or queue.deq");
+                enq = target.side == "enq";
+            } else {
+                auto port = m.async_ports.find(route.target);
+                if (port == m.async_ports.end() || !port->second.queue.empty())
+                    throw VulException("CONNECT_ASYNCQUEUE expected a local ASYNC port: " + route.target);
+                port->second.forwarded = true;
+                enq = port->second.enq;
+            }
+            if (!claimed.emplace(route.target, enq).second)
+                throw VulException("ASYNC endpoint already connected or aliased: " + route.target);
+            route.source = declaration;
+            route.childOnLeft = a.child.has_value();
+            route.enq = enq;
+            m.async_routes.push_back(route);
+        });
     }
     for (const auto &[name, q] : m.async_queues)
         for (bool enq : {true, false})
@@ -121,7 +150,9 @@ void bindChildAsyncFacts(VulStaticModuleInstance &child) {
         if (route.child != child.instance_path.back()) continue;
         auto found = child.async_ports.find(route.port);
         if (found == child.async_ports.end() || !found->second.queue.empty())
-            throw VulException("E_BIND: Unknown child ASYNC port: " + route.child + "." + route.port);
+            vulir::withSource(route.source,route.childOnLeft ? "/left/port" : "/right/port",[&] {
+                throw VulException("E_BIND: Unknown child ASYNC port: " + route.child + "." + route.port);
+            });
         auto &port = found->second;
         if (route.queue) {
             const auto &queue = parent->async_queues.at(route.target);
@@ -150,28 +181,33 @@ void bindAsyncQueues(VulStaticModuleInstance &m, bool standalone) {
     const ConcreteChildIndex children(m);
     std::set<pair<string,string>> connected;
     for (const auto &r : m.async_routes) {
-        const auto &child = children.at(r.child);
-        auto it = child->async_ports.find(r.port);
-        const auto label = r.child + "." + r.port;
-        if (it == child->async_ports.end() || !it->second.queue.empty())
-            throw VulException("Unknown child ASYNC port: " + label);
-        auto &port = it->second;
-        if (!connected.emplace(r.child, r.port).second)
-            throw VulException("Duplicate ASYNC port connection: " + label);
-        if (port.enq != r.enq) throw VulException("ASYNC direction mismatch: " + label);
-        const auto &type = r.queue ? m.async_queues.at(r.target).type : m.async_ports.at(r.target).type;
-        // Local structs belong to the declaring class. A same-named type in
-        // the child is distinct and may even have a different packed layout.
-        if (r.queue && std::any_of(m.local_bundles.begin(), m.local_bundles.end(),
-                [&](const auto &bundle) { return bundle.name == type.type; }))
-            throw VulException("ASYNC type crossing a module boundary must be shared: " + type.type);
-        const auto width = r.queue ? (r.enq ? m.async_queues.at(r.target).enq_width :
-                                              m.async_queues.at(r.target).deq_width) :
-                                     m.async_ports.at(r.target).width;
-        if (!port.type.type.empty() && port.type != type) throw VulException("E_BIND: ASYNC type mismatch: " + label);
-        if (port.width && port.width != width) throw VulException("E_BIND: ASYNC width mismatch: " + label);
-        port.width = width;
-        port.type = type;
+        vulir::withSource(r.source,r.childOnLeft ? "/left/port" : "/right/port",[&] {
+            const auto &child = vulir::withSource(r.source,r.childOnLeft ? "/left/child/name" : "/right/child/name",
+                [&]() -> decltype(auto) { return children.at(r.child); });
+            auto it = child->async_ports.find(r.port);
+            const auto label = r.child + "." + r.port;
+            if (it == child->async_ports.end() || !it->second.queue.empty())
+                throw VulException("Unknown child ASYNC port: " + label);
+            auto &port = it->second;
+            if (!connected.emplace(r.child, r.port).second)
+                throw VulException("Duplicate ASYNC port connection: " + label);
+            vulir::withEndpoints(r.source,[&] {
+                if (port.enq != r.enq) throw VulException("ASYNC direction mismatch: " + label);
+                const auto &type = r.queue ? m.async_queues.at(r.target).type : m.async_ports.at(r.target).type;
+                // Local structs belong to the declaring class. A same-named type in
+                // the child is distinct and may even have a different packed layout.
+                if (r.queue && std::any_of(m.local_bundles.begin(), m.local_bundles.end(),
+                        [&](const auto &bundle) { return bundle.name == type.type; }))
+                    throw VulException("ASYNC type crossing a module boundary must be shared: " + type.type);
+                const auto width = r.queue ? (r.enq ? m.async_queues.at(r.target).enq_width :
+                                                      m.async_queues.at(r.target).deq_width) :
+                                             m.async_ports.at(r.target).width;
+                if (!port.type.type.empty() && port.type != type) throw VulException("E_BIND: ASYNC type mismatch: " + label);
+                if (port.width && port.width != width) throw VulException("E_BIND: ASYNC width mismatch: " + label);
+                port.width = width;
+                port.type = type;
+            },true);
+        });
     }
     for (auto &child : m.children) {
         for (const auto &[name, p] : child->async_ports)

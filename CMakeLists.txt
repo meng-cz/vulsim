@@ -21,10 +21,12 @@ endif()
 # The text reader and Core both depend on the model and shared lexical
 # utilities. Neither target links the other. Only the drivers compose them.
 add_library(vul_common STATIC src/errormsg.cpp src/type.cpp src/cppparse/source.cpp)
-add_library(vulir_model STATIC src/vulir/kinds.cpp src/vulir/validate.cpp src/vulir/arguments.cpp
+add_library(vulir_model STATIC src/vulir/kinds.cpp src/vulir/schema.cpp src/vulir/edit_plan.cpp
+    src/vulir/draft.cpp src/vulir/load_units.cpp src/vulir/validate.cpp src/vulir/arguments.cpp
     src/vulir/navigation.cpp src/vulir/operations.cpp src/vulir/queries.cpp
     src/vulir/patch.cpp src/vulir/tree.cpp src/vulir/references.cpp src/vulir/hardware.cpp)
 target_link_libraries(vulir_model PUBLIC vul_common)
+target_include_directories(vulir_model PRIVATE third_party)
 target_include_directories(vul_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(vul_common PUBLIC cxx_std_20)
 add_executable(vulmodel_consumer regression/vulcore_consumer/model.cpp)
@@ -32,6 +34,8 @@ target_link_libraries(vulmodel_consumer PRIVATE vulir_model)
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     add_executable(vulir_editor regression/vulir_editor.cpp)
     target_link_libraries(vulir_editor PRIVATE vulir_model)
+    add_executable(vulir_bench EXCLUDE_FROM_ALL regression/vulir_bench.cpp)
+    target_link_libraries(vulir_bench PRIVATE vulir_model)
 endif()
 if(VUL_BUILD_PROFILE STREQUAL "MODEL")
     return()
@@ -149,6 +153,7 @@ add_library(vulcore STATIC ${CORE_SOURCES}
     src/vulir/harness.cpp src/vulir/headers.cpp src/vulir/project.cpp
     src/vulir/snapshot.cpp src/vulir/view.cpp
     src/apiinline/utils.cpp third_party/miniz/miniz.c)
+target_compile_definitions(vulcore INTERFACE VULIR_LINK_CORE)
 target_link_libraries(vulcore PUBLIC vulir_model)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json")
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/doc/component/manifest.schema.json" VUL_MANIFEST_SCHEMA)
@@ -193,6 +198,7 @@ file(GLOB SIM_SOURCES CONFIGURE_DEPENDS src/simgen/*.cpp)
 list(REMOVE_ITEM SIM_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/simgen/common.cpp"
                              "${CMAKE_CURRENT_SOURCE_DIR}/src/simgen/headers.cpp")
 add_library(vulsim_backend STATIC ${SIM_SOURCES} src/trace.cpp)
+target_compile_definitions(vulsim_backend INTERFACE VULIR_LINK_SIM)
 target_link_libraries(vulsim_backend PUBLIC vulgen_headers)
 target_include_directories(vulsim_backend PRIVATE tools)
 
@@ -200,6 +206,7 @@ file(GLOB RTL_SOURCES CONFIGURE_DEPENDS src/rtlgen/*.cpp src/apiinline/*.cpp)
 list(REMOVE_ITEM RTL_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/apiinline/utils.cpp")
 add_library(vulrtl_backend STATIC ${RTL_SOURCES} src/rtlgen_rtlzz.cpp
             src/pipeline_config.cpp src/rtlzz_bridge.cpp)
+target_compile_definitions(vulrtl_backend INTERFACE VULIR_LINK_RTL)
 target_link_libraries(vulrtl_backend PUBLIC predicate-expand-objects vulgen_headers)
 target_include_directories(vulrtl_backend PRIVATE tools)
 
@@ -220,6 +227,8 @@ foreach(test_name IN ITEMS instance_lifetime scheduling_stages apiinline_tokens)
     target_link_libraries(${test_name} PRIVATE vulcore)
 endforeach()
 target_link_libraries(instance_lifetime PRIVATE vuldriver)
+add_executable(vulir_rename regression/vulir_rename.cpp)
+target_link_libraries(vulir_rename PRIVATE vuldriver vulsim_backend vulrtl_backend)
 add_executable(vulir_producer regression/vulcore_consumer/producer.cpp)
 target_link_libraries(vulir_producer PRIVATE vuldriver vulsim_backend vulrtl_backend)
 

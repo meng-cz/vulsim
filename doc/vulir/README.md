@@ -10,12 +10,13 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端把源码读入
 | --- | --- |
 | [01 工程与数据模型](01-model.md) | 4 种单元分别保存什么，如何区分 ID、模块名、入口和导入槽 |
 | [02 设计组件与声明节点](02-components.md) | 57 种节点对应哪些 VulCPP 声明，允许放在哪里，需要哪些字段 |
-| [03 工程操作与撤销重做](03-operations.md) | 如何调用基础命令、原子提交批次、撤销和注册可逆操作 |
+| [03 工程操作与撤销重做](03-operations.md) | 如何原子提交批次、切换模块查找器、在工厂失败后重试撤销或重做、注册可逆操作 |
 | [04 工程状态、检查与诊断](04-validation.md) | 怎样区分 `Editable`、`Valid` 和 `Buildable`，如何按错误码和结构路径定位问题 |
 | [05 入口、展开与生成](05-generation.md) | 怎样设置 Top、依赖和目标，如何从返回值重建仿真或 RTL 工程 |
 | [06 计数器示例](06-example.md) | 从空工程出发，制造并撤销一次端口不匹配，再生成两种工程 |
 | [07 构建快照](07-snapshot.md) | 封存未展开的设计、脱离原目录重放、分开链接两个后端 |
 | [08 设计浏览、编辑与结构引用](08-editor.md) | 按字段及深度查询、局部修改、移动和复制子树、查看引用、编辑连接与实例 |
+| [09 编辑器工作区](09-workspace.md) | 字段发现、严格读取、批量编辑、结构改名、来源导航、草稿保存与依赖装入 |
 
 ## 选择链接目标
 
@@ -24,7 +25,8 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端把源码读入
 | 组件 | CMake 目标 | 常用入口 |
 | --- | --- | --- |
 | 声明树和工程编辑 | `vulir_model` | [数据结构](../../src/vulir/model.hpp)、[命令和历史](../../src/vulir/operations.hpp)、[格式与语法检查](../../src/vulir/validate.hpp) |
-| VulCPP 文本前端 | `vulcpp_frontend` | [readUnit](../../src/vulcpp/reader.hpp)、[readProject](../../src/vulcpp/project_parser.hpp) |
+| 草稿编解码与编辑计划 | `vulir_model` | [encodeDraft、decodeDraft](../../src/vulir/draft.hpp)、[EditPlan](../../src/vulir/edit_plan.hpp) |
+| VulCPP 文本前端 | `vulcpp_frontend` | [readUnit、matchReload](../../src/vulcpp/reader.hpp)、[readProject](../../src/vulcpp/project_parser.hpp) |
 | 语义检查和实例展开 | `vulcore` | [Project::check、Project::analyze、elaborate](../../src/vulir/project.hpp) |
 | 快照捕获和独立重放 | `vulcore` | [captureSnapshot、saveSnapshot、loadSnapshot、analyzeSnapshot](../../src/vulir/snapshot.hpp) |
 | C++ 仿真生成 | `vulsim_backend` | [Project::simgen](../../src/simgen/project.cpp) |

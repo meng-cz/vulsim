@@ -7,20 +7,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-// The bundled JSON header disables optional::from_json when implicit
-// conversions are enabled. Decode null explicitly, including optional<bool>.
-namespace nlohmann {
-template<class T> struct adl_serializer<std::optional<T>> {
-    static void from_json(const json &j, std::optional<T> &v) {
-        if (j.is_null()) v.reset();
-        else v.emplace(j.get<T>());
-    }
-    static void to_json(json &j, const std::optional<T> &v) {
-        if (v) j = *v;
-        else j = nullptr;
-    }
-};
-}
+#include "document_json.hpp"
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(VulArgumentExpression, kind, expression, choices)
 namespace vulcomponent {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BuildTarget, backend, route, vendor, family, release)
@@ -44,24 +31,6 @@ namespace vulir {
 namespace fs = std::filesystem;
 using vulcomponent::Json;
 using vulcomponent::digest;
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Code, text, lang)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Member, name, type, dims)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(EnumItem, name, value)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Field, role, name, type)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Binding, name, form, value)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Child, name, indices)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Endpoint, port, child)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(AsyncRef, port, child, queue, side)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(KeyHash, type, expr)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Node, kind, id, attrs, handshake, debug, dims, fields, bindings, members,
-                                  enum_items, items, hash, child, from, to, left, right, body, reset, init,
-                                  decls, endpoints, states)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Unit, kind, id, name, decls, dependencies, actuals, includes)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Entry, top, harness)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Import, kind, slot)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Position, line, column)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Origin, kind, uri, start, end, object, field)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Document, units, entry, imports, origins, format, version, dialect)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(SourceInfo, file, declarations, code, actuals)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Environment, sources, assets, simulation_headers)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Design, document, environment)
@@ -179,7 +148,7 @@ BuildSnapshot captureSnapshot(Revision input, BuildOptions options) {
         if (!child) return {};
         if (!design.environment.project_dir.empty() && !child->source().file.empty() &&
             fs::is_regular_file(child->source().file)) remember(child->source().file);
-        auto bundle = UnitBundle::own("project/" + name, *child);
+        auto bundle = UnitBundle::own(projectSourceKey(name), *child);
         return children.emplace(name, std::move(bundle)).first->second.view();
     });
     const auto analysis = project.analyze(options);
@@ -380,7 +349,7 @@ FrozenBuild::FrozenBuild(const BuildSnapshot &snapshot, const ReplayHost &host) 
     if (!loaded.ok()) raiseDiagnostic(loaded.status);
     std::map<string,UnitBundle> modules;
     for (const auto &[name,record] : m.at("modules").items()) {
-        UnitBundle bundle{"project/" + name,record.at("design").get<Design>(),record.at("selected")};
+        UnitBundle bundle{projectSourceKey(name),record.at("design").get<Design>(),record.at("selected")};
         require(bundle.selected < bundle.design.document.units.size() && bundle.view().unit.name == name,
                 "module identity " + name);
         modules.emplace(name,std::move(bundle));
@@ -393,6 +362,7 @@ FrozenBuild::FrozenBuild(const BuildSnapshot &snapshot, const ReplayHost &host) 
     options.archive = &archive;
     options.events = host.events;
     options.explain = host.explain;
+    state_->snapshotId = snapshot.id();
     state_->analysis = project.analyze(options);
     options.archive = nullptr;
     options.events = options.explain = nullptr;
@@ -402,6 +372,12 @@ FrozenBuild::FrozenBuild(const BuildSnapshot &snapshot, const ReplayHost &host) 
             "component resolution mismatch");
 }
 
+Navigation FrozenBuild::navigation() const {
+    auto result = state_->analysis.navigation();
+    result.revision.reset();
+    result.snapshotId = state_->snapshotId;
+    return result;
+}
 DesignView FrozenBuild::view() const { return state_->analysis.view(); }
 
 uint64_t FrozenBuild::requestId() const { return state_->analysis.requestId; }

@@ -1,4 +1,6 @@
+#include "vulir/location_error.hpp"
 #include "validate.hpp"
+#include "schema.hpp"
 #include "arguments.hpp"
 #include "kinds.hpp"
 #include "navigation.hpp"
@@ -135,23 +137,14 @@ void checkAttrs(const Node &node, const Kind &shape, const string &path, bool sy
             check(value.find('\0') == string::npos, field, "NUL in message");
         else if (key == "init")
             check(id(value), field, "invalid asset slot");
-        else if (key == "mode" && kind == "connect") {
-            if (value != "cr_cs" && value != "cr_s" && value != "cr_r" && value != "s_cs")
-                fail(IR_CONNECT, field, "unknown connection mode");
-        } else if (key == "mode" && kind == "bram")
-            check(value == "generic" || value == "1rw", field, "BRAM mode must be 'generic' or '1rw'");
-        else if (key == "mode" && kind == "id_pool")
-            check(value == "alloc_first" || value == "free_first", field, "mode must be alloc_first or free_first");
-        else if (key == "mode" || key == "head_mode" || key == "tail_mode")
-            check(value == "read_first" || value == "write_first", field, key + " must be read_first or write_first");
-        else if (key == "order")
-            check(value == "min_first" || value == "max_first", field, "order must be min_first or max_first");
-        else if (key == "end_priority")
-            check(value == "head_first" || value == "tail_first", field, "end_priority must be head_first or tail_first");
-        else if (key == "policy" && kind == "id_pool")
-            check(value == "lowest" || value == "round_robin", field, "policy must be lowest or round_robin");
-        else if (key == "policy")
-            check(value == "fifo" || value == "lru" || value == "mru", field, "policy must be fifo, lru or mru");
+        else if (const auto *f = describeKind(kind).canonicalField("attrs."+key); f && !f->values.empty()) {
+            if (std::ranges::find(f->values,value) == f->values.end()) {
+                if (kind=="connect") fail(IR_CONNECT,field,"unknown connection mode");
+                string message = kind=="bram" ? "BRAM mode must be 'generic' or '1rw'" :
+                    key+" must be "+f->values.front()+(f->values.size()==3 ? ", "+f->values[1] : "")+" or "+f->values.back();
+                fail(IR_SCHEMA,field,message);
+            }
+        }
         else check(text(value), field, "expected nonblank text without NUL");
     }
 }
@@ -207,17 +200,15 @@ void checkConnections(const Node &n, const string &path, bool syntax) {
     } else check(!n.left && !n.right, path + (n.left ? "/left" : "/right"), "unexpected async endpoint");
 }
 
-void checkRecords(const Node &n, const string &path, bool syntax) {
+void checkRecords(const Node &n, const string &path, bool syntax, bool draft) {
     const auto &k = n.kind;
-    const bool port = k == "service" || k == "request";
-    const bool use = k == "use_child_service" || k == "use_child_query";
+    const auto &spec = describeKind(k);
     if (n.dims) {
-        check(port || use || k == "alias" || k == "register" || k == "instance", path + "/dims", "unexpected dimensions");
+        check(spec.canonicalField("dims"), path + "/dims", "unexpected dimensions");
         checkDimensions(*n.dims, path + "/dims", syntax);
     }
     if (n.hash) {
-        check(k == "set" || k == "map" || k == "sync_set" || k == "sync_map" ||
-              k == "priority_queue" || k == "priority_map", path + "/hash", "unexpected hash");
+        check(spec.canonicalField("hash"), path + "/hash", "unexpected hash");
         auto part = [&](const string &value, const string &key) {
             check(text(value) && (!syntax || value.find_first_of("\n\r;") == string::npos),
                   path + "/hash/" + key, "Expected single-line KeyHash(integer_type, expression)");
@@ -226,15 +217,16 @@ void checkRecords(const Node &n, const string &path, bool syntax) {
         part(n.hash->expr, "expr");
     }
     if (!n.bindings.empty()) {
-        check(k == "instance" || k == "module_alias", path + "/bindings", "unexpected bindings");
+        check(spec.canonicalField("bindings"), path + "/bindings", "unexpected bindings");
         checkBindings(n.bindings, path + "/bindings", false, syntax);
     }
-    check(port || !n.handshake, path + "/handshake", "unexpected handshake");
-    check(k == "query" || !n.debug, path + "/debug", "unexpected debug");
-    check(port || k == "use_child_service" || n.fields.empty(), path + "/fields", "unexpected fields");
-    check(k == "struct" || n.members.empty(), path + "/members", "unexpected members");
+    check(spec.canonicalField("handshake") || !n.handshake, path + "/handshake", "unexpected handshake");
+    check(spec.canonicalField("debug") || !n.debug, path + "/debug", "unexpected debug");
+    check(spec.canonicalField("fields") || n.fields.empty(), path + "/fields", "unexpected fields");
+    check(spec.canonicalField("members") || n.members.empty(), path + "/members", "unexpected members");
+    const auto enumPath = path + (draft ? "/enum_items" : "/items");
     if (syntax || !n.enum_items.empty())
-        check((k == "enum") == !n.enum_items.empty(), path + "/items", "missing or unexpected enum items");
+        check((k == "enum") == !n.enum_items.empty(), enumPath, "missing or unexpected enum items");
     if (syntax || !n.items.empty())
         check((k == "option_parameter") == !n.items.empty(), path + "/items", "missing or unexpected option items");
     set<string> names;
@@ -255,7 +247,7 @@ void checkRecords(const Node &n, const string &path, bool syntax) {
     }
     for (size_t i = 0; i < n.enum_items.size(); ++i) {
         const auto &[key, value] = n.enum_items[i];
-        const auto field = path + "/items/" + to_string(i);
+        const auto field = enumPath + "/" + to_string(i);
         check(validName(key), field + "/name", "invalid or repeated enum item " + key);
         if (value) check(text(*value), field + "/value", "invalid enum value");
     }
@@ -281,12 +273,11 @@ void checkBehavior(const Node &n, Scope scope, const string &path, bool syntax) 
         } else if (n.body && n.handshake == true)
             fail(IR_HANDSHAKE, path + "/ready", "SERVICE with handshake=1 requires ready=<condition>");
     } else if (!inlineBody && (syntax || n.body)) {
-        bool required = k == "tick" || k == "global" || k == "simulation" || k == "helper" ||
-                        k == "pipeline" || k == "stage" || k == "query_impl" || k == "service_impl";
+        bool required = describeKind(k).canonicalField("body") != nullptr;
         check(n.body.has_value() == required, path + "/body", k + (required ? " requires a body" : " cannot have a body"));
     }
-    check(!n.reset || k == "register" || k == "ireg" || k == "state", path + "/reset", "unexpected reset");
-    check(!n.init || k == "wire", path + "/init", "unexpected initializer");
+    check(!n.reset || describeKind(k).canonicalField("reset"), path + "/reset", "unexpected reset");
+    check(!n.init || describeKind(k).canonicalField("init"), path + "/init", "unexpected initializer");
     auto code = [&](const optional<Code> &c, const string &field) {
         if (!c) return;
         check(c->lang == "vulcpp", path + field + "/lang", "unsupported behavior language");
@@ -297,16 +288,40 @@ void checkBehavior(const Node &n, Scope scope, const string &path, bool syntax) 
     code(n.init, "/init");
 }
 
-enum class Level { Format, UnitSyntax, DocumentSyntax };
+enum class Level { Format, Draft, UnitSyntax, DocumentSyntax };
+
+struct LimitReached {};
+struct Collector {
+    const Document &doc;
+    size_t limit;
+    Level level;
+    DiagnosticList list;
+    void add(const std::exception &error) {
+        if (list.diagnostics.size()==limit) {
+            list.truncated = true;
+            throw LimitReached{};
+        }
+        auto diag = diagnose(doc,error);
+        if (level==Level::Format) diag.phase = Phase::Format;
+        list.diagnostics.push_back(std::move(diag));
+    }
+};
 
 struct Validator {
+    Collector *collector = nullptr;
+    template<class F> bool attempt(F action) {
+        if (!collector) { action(); return true; }
+        try { action(); return true; }
+        catch (const ValidationError &error) { collector->add(error); return false; }
+    }
     const Origins *origins;
-    bool syntax, complete;
+    bool syntax, complete, draft;
     map<string, string> ids;
     set<string> assets, modules, harnesses;
 
     Validator(const Origins *origins, Level level)
-        : origins(origins), syntax(level != Level::Format), complete(level == Level::DocumentSyntax) {}
+        : origins(origins), syntax(level == Level::UnitSyntax || level == Level::DocumentSyntax),
+          complete(level == Level::DocumentSyntax), draft(level == Level::Draft) {}
 
     string identify(const string &key, const string &path) {
         if (!id(key)) fail(IR_ID, path + "/id", "invalid id '" + key + "'");
@@ -323,14 +338,19 @@ struct Validator {
         return description;
     }
 
-    void visit(const vector<Node> &nodes, Scope scope, const string &path) {
+    bool visit(const vector<Node> &nodes, Scope scope, const string &path) {
+        bool valid = true;
         for (size_t i = 0; i < nodes.size(); ++i)
-            node(nodes[i], scope, path + "/" + to_string(i));
+            valid &= attempt([&] { node(nodes[i], scope, path + "/" + to_string(i)); });
+        return valid;
     }
 
     void pipeline(const Node &n, const string &path) {
         const bool staged = n.kind == "staged_pipeline";
-        visit(n.endpoints, staged ? StagedEndpoint : FixedEndpoint, path + "/endpoints");
+        if (!visit(n.endpoints, staged ? StagedEndpoint : FixedEndpoint, path + "/endpoints")) {
+            if (staged) visit(n.decls, Pipeline, path + "/decls");
+            return;
+        }
         if (!syntax) {
             if (staged) visit(n.decls, Pipeline, path + "/decls");
             return;
@@ -381,8 +401,8 @@ struct Validator {
                 fail(IR_SCOPE, path, "E_INTERFACE: " + k + " not allowed in this interface or implementation");
             fail(IR_SCOPE, path, k + " not allowed in this scope");
         }
-        checkAttrs(n, *shape, path, syntax);
-        checkRecords(n, path, syntax);
+        checkAttrs(n, *shape, draft ? path + "/attrs" : path, syntax);
+        checkRecords(n, path, syntax, draft);
         checkConnections(n, path, syntax);
         checkBehavior(n, scope, path, syntax);
         if (k == "rom" && complete && !assets.contains(n.attrs.at("init")))
@@ -403,7 +423,7 @@ struct Validator {
         size_t i = 0;
         if (!nodes.empty() && nodes.front().kind == "interface") {
             if (external) fail(IR_VERSION, path + "/0", "E_INTERFACE: Component simulation must declare its interface only in interface.vul");
-            node(nodes.front(), Wrapper, path + "/0");
+            attempt([&] { node(nodes.front(), Wrapper, path + "/0"); });
             ++i;
         } else if (!external) {
             visit(nodes, Flat, path);
@@ -411,22 +431,28 @@ struct Validator {
         }
         if (i < nodes.size() && nodes[i].kind == "use_version") {
             const string use = path + "/" + to_string(i);
-            node(nodes[i], Wrapper, use);
-            const auto &selected = nodes[i].attrs.at("name");
+            const auto &selector = nodes[i];
+            bool valid = attempt([&] { node(selector, Wrapper, use); });
             set<string> versions;
             for (++i; i < nodes.size(); ++i) {
                 const auto pos = path + "/" + to_string(i);
-                if (nodes[i].kind != "version")
-                    fail(IR_VERSION, pos, "A versioned module may only contain VERSION blocks after USE_VERSION");
-                node(nodes[i], Wrapper, pos);
-                const auto &version = nodes[i].attrs.at("name");
-                if (!versions.insert(version).second)
-                    fail(IR_VERSION, pos + "/name", "Duplicate VERSION '" + version + "'");
+                valid &= attempt([&] {
+                    if (nodes[i].kind != "version")
+                        fail(IR_VERSION, pos, "A versioned module may only contain VERSION blocks after USE_VERSION");
+                    node(nodes[i], Wrapper, pos);
+                    const auto &version = nodes[i].attrs.at("name");
+                    if (!versions.insert(version).second)
+                        fail(IR_VERSION, pos + "/name", "Duplicate VERSION '" + version + "'");
+                });
             }
-            if (!versions.contains(selected))
-                fail(IR_VERSION, use + "/name", "USE_VERSION selects VERSION '" + selected + "', but no such VERSION block exists");
+            if (valid) {
+                const auto &selected = selector.attrs.at("name");
+                if (!versions.contains(selected))
+                    fail(IR_VERSION, use + "/name", "USE_VERSION selects VERSION '" + selected + "', but no such VERSION block exists");
+            }
         } else {
-            for (; i < nodes.size(); ++i) node(nodes[i], Implementation, path + "/" + to_string(i));
+            for (; i < nodes.size(); ++i)
+                attempt([&] { node(nodes[i], Implementation, path + "/" + to_string(i)); });
         }
     }
 
@@ -436,11 +462,12 @@ struct Validator {
         const bool named = k == "module" || k == "component_interface";
         check(named || k == "header" || k == "harness", path + "/kind", "unknown unit kind '" + k + "'");
         check(named ? name(u.name) : u.name.empty(), path + "/name", "invalid or unexpected unit name '" + u.name + "'");
-        check(k == "header" || u.dependencies.empty(), path + "/requires", "only headers have dependencies");
+        const auto requiresPath = path + (draft ? "/dependencies" : "/requires");
+        check(k == "header" || u.dependencies.empty(), requiresPath, "only headers have dependencies");
         check(k == "harness" || u.actuals.empty(), path + "/actuals", "unexpected harness actuals");
         check(k == "harness" || u.includes.empty(), path + "/includes", "unexpected harness includes");
         if (k == "module") {
-            if (!syntax) return visit(u.decls, Flat, path + "/decls");
+            if (!syntax) { visit(u.decls, Flat, path + "/decls"); return; }
             if (!modules.insert(u.name).second) fail(IR_ENTRY, path + "/name", "duplicate module " + u.name);
             module(u.decls, path + "/decls", external);
         } else if (k == "header") {
@@ -448,7 +475,7 @@ struct Validator {
             for (size_t i = 0; i < u.dependencies.size(); ++i) {
                 const auto &d = u.dependencies[i];
                 if (!id(d) || (syntax && (!deps.insert(d).second || d == u.id)))
-                    fail(IR_HEADER, path + "/requires/" + to_string(i), "invalid, self or duplicate header reference " + d);
+                    fail(IR_HEADER, requiresPath + "/" + to_string(i), "invalid, self or duplicate header reference " + d);
             }
             visit(u.decls, Header, path + "/decls");
         } else if (k == "component_interface") {
@@ -460,7 +487,7 @@ struct Validator {
                 check(u.includes[i].find_first_of("<>\r\n") == string::npos,
                       path + "/includes/" + to_string(i), "expected a bare system header name");
             checkBindings(u.actuals, path + "/actuals", true, syntax);
-            visit(u.decls, Harness, path + "/decls");
+            if (!visit(u.decls, Harness, path + "/decls")) return;
             if (!syntax) return;
             bool simulation = false;
             set<std::pair<string, string>> ports;
@@ -491,12 +518,24 @@ bool pointer(const string &field) {
     return true;
 }
 
-void checkOrigins(const Origins &origins, const map<string, string> &ids, bool syntax) {
+void checkOrigins(const Origins &origins, Validator &validator) {
+    const bool syntax = validator.syntax;
+    // A rejected parent can hide descendants from the validation walk.
+    // Include them when deciding whether an origin is genuinely dangling.
+    set<string> skipped;
+    if (syntax && validator.collector && !validator.collector->list.diagnostics.empty()) {
+        visitElements(validator.collector->doc,[&](const Location &loc) {
+            const auto &key = loc.node_id.empty() ? loc.unit_id : loc.node_id;
+            if (!validator.ids.contains(key)) skipped.insert(key);
+        });
+    }
     for (const auto &[key, list] : origins) {
         const auto path = "/origins/" + pointerToken(key);
-        if (!id(key) || (syntax && !ids.contains(key)) || list.empty())
-            fail(IR_ORIGIN, path, "invalid or unknown id, or empty origin list");
-        for (size_t i = 0; i < list.size(); ++i) {
+        if (!validator.attempt([&] {
+            if (!id(key) || (syntax && !validator.ids.contains(key) && !skipped.contains(key)) || list.empty())
+                fail(IR_ORIGIN, path, "invalid or unknown id, or empty origin list");
+        })) continue;
+        for (size_t i = 0; i < list.size(); ++i) validator.attempt([&] {
             const auto &[kind, uri, a, b, object, field] = list[i];
             const auto item = path + "/" + to_string(i);
             if (!text(uri)) fail(IR_ORIGIN, item + "/uri", "invalid origin URI");
@@ -516,7 +555,7 @@ void checkOrigins(const Origins &origins, const map<string, string> &ids, bool s
                 if (a.line || a.column) fail(IR_ORIGIN, item + "/start", "unexpected start position");
                 if (b.line || b.column) fail(IR_ORIGIN, item + "/end", "unexpected end position");
             } else fail(IR_ORIGIN, item + "/kind", "unknown origin kind");
-        }
+        });
     }
 }
 
@@ -584,34 +623,74 @@ void validateUnit(const Unit &unit, bool external_interface, const Origins *orig
 }
 
 namespace {
-void validateDocument(const Document &doc, Level level) {
+void validateSource(const Unit &unit, const string &sourceKey, Level level, bool external, const Origins *origins) {
+    try {
+        Validator{origins,level}.unit(unit,"",external);
+    } catch (ValidationError &error) {
+        // Resolve the path only against this unit. Even a matching unit and
+        // node ID in the caller's document belongs to a different namespace.
+        auto &status=error.detail;
+        status.sourceKey=sourceKey;
+        status.unit_id=unit.id;
+        if (level==Level::Format) status.phase=Phase::Format;
+        const auto &path=status.path;
+        size_t depth=0;
+        visitUnitNodes(unit,[&](const Location &loc) {
+            const auto &base=loc.path;
+            if (base.size()>depth && path.starts_with(base) &&
+                (path.size()==base.size() || path[base.size()]=='/')) {
+                depth=base.size();
+                status.node_id=loc.node_id;
+            }
+        });
+        status.path.erase(0,depth);
+        throw;
+    }
+}
+
+} // namespace
+
+void validateSourceUnit(const Unit &unit, const string &sourceKey, bool external, const Origins *origins) {
+    validateSource(unit,sourceKey,Level::UnitSyntax,external,origins);
+}
+
+void detail::validateSourceFormat(const Unit &unit, const string &sourceKey) {
+    validateSource(unit,sourceKey,Level::Format,false,nullptr);
+}
+
+namespace {
+void validateDocument(const Document &doc, Level level, Collector *collector = nullptr) {
     Validator validator{&doc.origins, level};
-    check(doc.format == "VULIR", "/format", "expected VULIR");
-    check(doc.version == "0.1", "/version", "unsupported VULIR version");
-    check(doc.dialect == "vulcpp-0.1", "/dialect", "unsupported VULIR dialect");
-    if (validator.syntax) check(!doc.units.empty(), "/units", "document must have at least one unit");
+    validator.collector = collector;
+    validator.attempt([&] { check(doc.format == "VULIR", "/format", "expected VULIR"); });
+    validator.attempt([&] { check(doc.version == "0.1", "/version", "unsupported VULIR version"); });
+    validator.attempt([&] { check(doc.dialect == "vulcpp-0.1", "/dialect", "unsupported VULIR dialect"); });
+    validator.attempt([&] { if (validator.syntax) check(!doc.units.empty(), "/units", "document must have at least one unit"); });
     map<string, string> slots;
     for (size_t i = 0; i < doc.imports.size(); ++i) {
-        const auto &[kind, slot] = doc.imports[i];
-        const auto path = "/imports/" + to_string(i);
-        if (kind != "asset" && kind != "component" && kind != "library")
-            fail(IR_IMPORT, path + "/kind", "unknown import kind");
-        if (!id(slot)) fail(IR_IMPORT, path + "/slot", "invalid import slot '" + slot + "'");
-        auto [previous, unique] = slots.emplace(slot, path + "/slot");
-        if (!unique) fail(IR_IMPORT, path + "/slot", "duplicate import slot '" + slot + "'", previous->second);
-        if (kind == "asset") validator.assets.insert(slot);
+        validator.attempt([&] {
+            const auto &[kind, slot] = doc.imports[i];
+            const auto path = "/imports/" + to_string(i);
+            if (kind != "asset" && kind != "component" && kind != "library")
+                fail(IR_IMPORT, path + "/kind", "unknown import kind");
+            if (!id(slot)) fail(IR_IMPORT, path + "/slot", "invalid import slot '" + slot + "'");
+            auto [previous, unique] = slots.emplace(slot, path + "/slot");
+            if (!unique) fail(IR_IMPORT, path + "/slot", "duplicate import slot '" + slot + "'", previous->second);
+            if (kind == "asset") validator.assets.insert(slot);
+        });
     }
+    bool validUnits = true;
     for (size_t i = 0; i < doc.units.size(); ++i)
-        validator.unit(doc.units[i], "/units/" + to_string(i));
-    if (validator.syntax) headerOrder(doc);
-    if (doc.entry) {
+        validUnits &= validator.attempt([&] { validator.unit(doc.units[i], "/units/" + to_string(i)); });
+    if (validator.syntax && validUnits) validator.attempt([&] { headerOrder(doc); });
+    if (doc.entry && validUnits) validator.attempt([&] {
         if (!name(doc.entry->top) || (validator.syntax && !validator.modules.contains(doc.entry->top)))
             fail(IR_ENTRY, "/entry/top", "unknown module '" + doc.entry->top + "'");
         if (doc.entry->harness && (!id(*doc.entry->harness) ||
                                   (validator.syntax && !validator.harnesses.contains(*doc.entry->harness))))
             fail(IR_ENTRY, "/entry/harness", "unknown harness '" + *doc.entry->harness + "'");
-    }
-    checkOrigins(doc.origins, validator.ids, validator.syntax);
+    });
+    checkOrigins(doc.origins,validator);
 }
 
 Diagnostic inspect(const Document &doc, Level level) noexcept {
@@ -620,7 +699,7 @@ Diagnostic inspect(const Document &doc, Level level) noexcept {
         return {};
     } catch (const std::exception &error) {
         auto result = diagnose(doc, error);
-        if (level == Level::Format) result.phase = Phase::Format;
+        if (level == Level::Format || level == Level::Draft) result.phase = Phase::Format;
         return result;
     } catch (...) {
         return failure(IR_INTERNAL, {});
@@ -645,6 +724,7 @@ Location contextLocation(const Document &doc, const VulException &error) {
 
 Diagnostic structuralDiagnostic(const Document &doc, const ValidationError &error) {
     Diagnostic result = error.detail;
+    if (!result.sourceKey.empty()) return result;
     if (result.path.empty() && result.unit_id.empty()) {
         auto location = contextLocation(doc, error);
         result.path = std::move(location.path);
@@ -691,8 +771,42 @@ Diagnostic structuralDiagnostic(const Document &doc, const ValidationError &erro
     throw ValidationError(std::move(error));
 }
 
+[[noreturn]] void rethrowWithSource(const SourceRef &source, const string &suffix) {
+    // An external unit alone is enough to rule out local ID lookup.
+    if (source.nodeId.empty() && source.sourceKey.empty()) throw;
+    try {
+        throw;
+    } catch (const LocatedError &) {
+        throw;
+    } catch (ValidationError &error) {
+        auto &d = error.detail;
+        if (!source.sourceKey.empty() && d.sourceKey.empty() && d.unit_id.empty()) {
+            d.sourceKey = source.sourceKey;
+            d.unit_id = source.unitId;
+            d.node_id = source.nodeId;
+        }
+        throw;
+    } catch (const VulException &e) {
+        throw LocatedError(e,source,suffix);
+    } catch (const std::out_of_range &e) {
+        throw LocatedError(VulException(e.what()),source,suffix);
+    }
+}
+
 Diagnostic diagnose(const Document &doc, const std::exception &error, ErrorCode fallback) noexcept {
     try {
+        if (auto located = dynamic_cast<const LocatedError *>(&error)) {
+            const auto &ref = located->source;
+            string base;
+            if (ref.sourceKey.empty()) {
+                auto owner = locate(doc,ref.nodeId);
+                if (owner.unit_id==ref.unitId) base = owner.path;
+            }
+            auto result = failure(fallback,error.what(),base+located->suffix,ref.unitId,ref.nodeId);
+            for (const auto &path : located->related) result.related.push_back(base+path);
+            result.sourceKey = ref.sourceKey;
+            return result;
+        }
         if (auto detail = dynamic_cast<const ValidationError *>(&error)) {
             auto result = structuralDiagnostic(doc, *detail);
             if (result.phase == Phase::Operation) {
@@ -711,12 +825,36 @@ Diagnostic diagnose(const Document &doc, const std::exception &error, ErrorCode 
     }
 }
 
+DiagnosticList checkAll(const Document &doc, CheckLevel level, size_t limit) {
+    if (!limit) return {{failure(IR_SCHEMA,"Diagnostic limit must be positive")}};
+    if (level!=CheckLevel::Format && level!=CheckLevel::Syntax)
+        return {{failure(IR_UNSUPPORTED,"Use analyze for semantic checks")}};
+    Collector collector{doc,limit,level==CheckLevel::Format ? Level::Format : Level::DocumentSyntax};
+    try {
+        try { validateDocument(doc,collector.level,&collector); }
+        catch (const std::exception &error) { collector.add(error); }
+    } catch (const LimitReached &) {}
+    return std::move(collector.list);
+}
+
+bool validId(const string &value) { return id(value); }
+bool validName(const string &value) { return name(value); }
+
 void validate(const Document &doc) {
     validateDocument(doc, Level::DocumentSyntax);
 }
 
 Diagnostic checkFormat(const Document &doc) noexcept {
     return inspect(doc, Level::Format);
+}
+
+Diagnostic detail::checkDraftFormat(const Document &doc) noexcept {
+    auto result = inspect(doc, Level::Draft);
+    if (!result.ok()) {
+        result.path.insert(0,"/document");
+        for (auto &path : result.related) path.insert(0,"/document");
+    }
+    return result;
 }
 
 Diagnostic checkSyntax(const Document &doc) noexcept {

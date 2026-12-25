@@ -67,6 +67,27 @@ const Kind kinds[] = {
 };
 }
 
+vector<DeclaredName> declaredNames(const Node &node) {
+    vector<DeclaredName> result;
+    auto add = [&](const char *key, bool port) {
+        auto it = node.attrs.find(key);
+        if (it!=node.attrs.end()) result.push_back({it->second,port});
+    };
+    const auto &k = node.kind;
+    if (k=="use_version" || k=="request_at") return result;
+    add("name",k=="request" || k=="service" || k=="query" || k=="async_enq" || k=="async_deq");
+    if (k=="use_child_service" || k=="use_child_query") add("alias",true);
+    if (k=="async_queue") {
+        add("enq",true);
+        add("deq",true);
+    }
+    if (k=="option_parameter")
+        for (const auto &literal : node.items) result.push_back({literal,false});
+    return result;
+}
+
+std::span<const Kind> nodeKinds() { return kinds; }
+
 const Kind &bySpelling(std::string_view spelling) {
     if (spelling == "CONNECT_CR_CS" || spelling == "CONNECT_CR_S" ||
         spelling == "CONNECT_CR_R" || spelling == "CONNECT_S_CS") return byName("connect");

@@ -27,6 +27,8 @@ struct Declaration {
     vector<Field> fields;
     std::shared_ptr<const Node> bundle; // Unexpanded type declaration, shared by resolver work items.
     optional<KeyHash> hash;
+    SourceRef source;
+    vector<string> portNames;
 };
 
 Declaration lowerBody(const Node &, const SourceInfo &);

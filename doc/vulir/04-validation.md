@@ -31,6 +31,8 @@
 
 例如，[计数器示例](06-example.md) 刚添加测试台 `bench` 时还缺少仿真块，此时写入成功，语法检查失败。补入 `bench.run` 后，语法通过。再把模块的位宽改为 13，测试台仍声明 8 位返回值，此时语法仍通过，语义检查会指出不匹配的查询。
 
+需要同时显示多个错误时，调用 `p.checkAll(CheckLevel::Syntax, 20)` 或传入 `CheckLevel::Format`。上限须为正数。结果按检查顺序列出独立诊断，仍有其他错误时 `truncated` 为真。检查器会跳过依赖无效字段的后续检查。
+
 ## 根据诊断定位对象
 
 | 字段或方法 | 读取方式 |
@@ -38,11 +40,15 @@
 | `code`、`number()`、`name()` | 同一错误的枚举、整数和名称。代码分支可直接比较 `d.code == ErrorCode::IR_SCOPE`。 |
 | `ok()`、`severity()` | 成功对应 `true` 和 `"ok"`，失败对应 `false` 和 `"error"`。 |
 | `phase` | 区分 `Operation`、`Format`、`Structure`、`Semantics`、`Synthesis`、`Generation`。同一错误码可能出现在不同阶段。 |
-| `message`、`path` | 消息供人阅读。路径为相对文档根的 JSON Pointer，数组从零起算。键中的 `~` 和 `/` 分别写成 `~0` 和 `~1`。 |
+| `message`、`path` | 消息供人阅读。主文档路径为相对文档根的 JSON Pointer，数组从零起算。键中的 `~` 和 `/` 分别写成 `~0` 和 `~1`。 |
+| `target`、`field` | 编辑处理器报告的目标和公开命令参数。缺少父级时，`CreateInstance`、`ConnectAsync` 和 `ExposeChildPort` 返回 `parentId`，直接调用 `AddNode` 返回 `parent_id`。插入时缺少锚点返回 `anchor`。批末格式错误按候选文档的 `path` 定位。 |
+| `sourceKey` | 主文档使用空字符串。外部模块的绑定与连接错误按[来源键和局部 ID](09-workspace.md) 定位，路径相对来源声明。若只能定位到外部单元，仍保留来源键和单元 ID，不能用同名 ID 查询主文档。 |
 | `unit_id`、`node_id` | 指向所属单元和节点。只有单元可定位时，节点 ID 为空。语义或后端错误缺少结构上下文时，位置可能为空。 |
-| `related` | 相关路径列表。重复 ID、导入槽或实参绑定等冲突会附上首次出现的位置。 |
+| `related` | 相关路径列表。重复 ID、导入槽或实参绑定等冲突会附上首次出现的位置。连接签名不兼容时列出两端路径。 |
 
 缺少仿真块的例子会得到 `3 / IR_SCOPE`、`path="/units/1/decls"` 和 `unit_id="bench"`。缺少的节点尚未创建，`node_id` 为空。字段路径按 VULIR 结构命名，例如 `attrs["type"]` 对应 `/type`，`Unit.dependencies` 对应 `/requires`。
+
+异步连接在生成实例名之前检查子实例、下标个数和每一维的范围。例如，长度为 2 的数组使用 `lane[2]` 或 `lane[-1]` 时，诊断指向原连接，路径以 `/left/child/indices/0` 或 `/right/child/indices/0` 结尾。
 
 [locate(document, id)](../../src/vulir/navigation.hpp) 返回当前的 `Location{path, unit_id, node_id}`，找不到时三个字符串均为空。`visitElements(document, visitor)` 依次访问单元与各层节点，先访问父对象，再按 `decls`、`endpoints`、`states` 顺序递归。失败编辑的诊断描述被拒绝的候选文档，回滚后应按 ID 核对当前位置。
 
@@ -73,8 +79,10 @@
 | 18 | `IR_IO` | 输出路径冲突、文件读写或产物收集失败 |
 | 19 | `IR_UNSUPPORTED` | 操作未注册，或请求尚未实现的检查 |
 | 20 | `IR_INTERNAL` | 操作处理器或诊断转换遇到内部错误 |
-| 21 | `IR_JSON` | 为 JSON 相关错误保留，目前没有 JSON 交换接口 |
+| 21 | `IR_JSON` | [草稿](09-workspace.md) 的 JSON 格式、版本、重复键或成员类型错误 |
 | 22 | `IR_UNREACHABLE` | 启用严格可达性检查后发现不可达的模块单元 |
+| 23 | `IR_PROVIDER` | 编辑或切换工作区时无法准备模块查找器，保留原绑定和历史 |
+| 24 | `IR_STALE` | 详细批次的修订已过期，或计划来自另一工程或旧修订 |
 
 直接处理文档时可以调用 [checkFormat(document) 和 checkSyntax(document)](../../src/vulir/validate.hpp)。底层的 `validateUnit`、`validate`、`headerOrder` 和 `elaborate` 通过异常报告错误，可用 `diagnose(document, error, fallback)` 转成诊断。`validateUnit` 只检查一个单元，跨单元引用应交给完整文档检查。
 

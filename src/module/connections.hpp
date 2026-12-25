@@ -44,6 +44,7 @@ struct VulReqServConnection {
     int64_t req_port_index = -1;
     int64_t serv_port_index = -1;
     VulDebugLoc source_loc;
+    vulir::SourceRef source;
 
     string toString() const;
 };

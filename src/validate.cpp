@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "vulir/location_error.hpp"
 #include "validate.hpp"
 #include "module/instance.hpp"
 #include "project.h"
@@ -244,49 +245,60 @@ void validateModuleConnections(const VulStaticModuleInstance &module) {
         bool wildcard_connection = conn.req_port_index >= 0 || conn.serv_port_index >= 0;
         std::string source_key;
 
-        if (conn.req_instance.empty()) {
-            src = &requirePort(module.services, conn.req_name, "source service", scope);
-            source_key = endpointKey("", {}, conn.req_name) + "[" + std::to_string(conn.req_port_index) + "]";
-            forwarded_services.insert(conn.req_name);
-        } else {
-            const std::string req_base = conn.req_instance_base.empty() ? conn.req_instance : conn.req_instance_base;
-            const auto &child = *children.at(req_base);
-            connected_requests.emplace(req_base, conn.req_name);
-            src = &requirePort(child.requests, conn.req_name, "source child request", scope);
-            source_key = endpointKey(req_base, conn.req_indices, conn.req_name) + "[" + std::to_string(conn.req_port_index) + "]";
-        }
-
-        if (conn.serv_instance.empty()) {
-            auto req_it = module.requests.find(conn.serv_name);
-            auto serv_it = module.services.find(conn.serv_name);
-            if (req_it == module.requests.end() && serv_it == module.services.end()) {
-                throw VulException(
-                    scope + ": destination self port '" + conn.serv_name +
-                    "' does not exist as either REQUEST or SERVICE"
-                );
+        vulir::withSource(conn.source,"/from/port",[&] {
+            if (conn.req_instance.empty()) {
+                src = &requirePort(module.services, conn.req_name, "source service", scope);
+                source_key = endpointKey("", {}, conn.req_name) + "[" + std::to_string(conn.req_port_index) + "]";
+                forwarded_services.insert(conn.req_name);
+            } else {
+                const std::string req_base = conn.req_instance_base.empty() ? conn.req_instance : conn.req_instance_base;
+                const auto &child = *children.at(req_base);
+                connected_requests.emplace(req_base, conn.req_name);
+                src = &requirePort(child.requests, conn.req_name, "source child request", scope);
+                source_key = endpointKey(req_base, conn.req_indices, conn.req_name) + "[" + std::to_string(conn.req_port_index) + "]";
             }
-            if (req_it != module.requests.end() && serv_it != module.services.end()) {
-                throw VulException(
-                    scope + ": destination self port '" + conn.serv_name +
-                    "' is ambiguous because both REQUEST and SERVICE exist"
-                );
-            }
-            dst = (req_it != module.requests.end()) ? &req_it->second : &serv_it->second;
-        } else {
-            const std::string serv_base = conn.serv_instance_base.empty() ? conn.serv_instance : conn.serv_instance_base;
-            const auto &child = *children.at(serv_base);
-            dst = &requirePort(child.services, conn.serv_name, "destination child service", scope);
-        }
+        });
 
-        if ((conn.req_port_index >= 0 && static_cast<uint32_t>(conn.req_port_index) >= src->array_size) ||
-            (conn.serv_port_index >= 0 && static_cast<uint32_t>(conn.serv_port_index) >= dst->array_size))
-            throw VulException("Transaction array boundary index out of range " + scope);
+        vulir::withSource(conn.source,"/to/port",[&] {
+            if (conn.serv_instance.empty()) {
+                auto req_it = module.requests.find(conn.serv_name);
+                auto serv_it = module.services.find(conn.serv_name);
+                if (req_it == module.requests.end() && serv_it == module.services.end()) {
+                    throw VulException(
+                        scope + ": destination self port '" + conn.serv_name +
+                        "' does not exist as either REQUEST or SERVICE"
+                    );
+                }
+                if (req_it != module.requests.end() && serv_it != module.services.end()) {
+                    throw VulException(
+                        scope + ": destination self port '" + conn.serv_name +
+                        "' is ambiguous because both REQUEST and SERVICE exist"
+                    );
+                }
+                dst = (req_it != module.requests.end()) ? &req_it->second : &serv_it->second;
+            } else {
+                const std::string serv_base = conn.serv_instance_base.empty() ? conn.serv_instance : conn.serv_instance_base;
+                const auto &child = *children.at(serv_base);
+                dst = &requirePort(child.services, conn.serv_name, "destination child service", scope);
+            }
+        });
+
+        if (conn.req_port_index >= 0 && static_cast<uint32_t>(conn.req_port_index) >= src->array_size)
+            vulir::withSource(conn.source,"/from/port",[&] {
+                throw VulException("Transaction array boundary index out of range " + scope);
+            });
+        if (conn.serv_port_index >= 0 && static_cast<uint32_t>(conn.serv_port_index) >= dst->array_size)
+            vulir::withSource(conn.source,"/to/port",[&] {
+                throw VulException("Transaction array boundary index out of range " + scope);
+            });
         if (!compatibleConnection(*src, *dst, wildcard_connection)) {
-            throw VulException(
-                scope + ": transaction port signature mismatch between " +
-                endpointText(conn.req_instance, conn.req_name) + " and " +
-                endpointText(conn.serv_instance, conn.serv_name)
-            );
+            vulir::withEndpoints(conn.source,[&] {
+                throw VulException(
+                    scope + ": transaction port signature mismatch between " +
+                    endpointText(conn.req_instance, conn.req_name) + " and " +
+                    endpointText(conn.serv_instance, conn.serv_name)
+                );
+            });
         }
 
         source_connection_counts[source_key] += 1;

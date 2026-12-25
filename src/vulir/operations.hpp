@@ -1,6 +1,6 @@
 #pragma once
 
-#include "commands.hpp"
+#include "edit_plan.hpp"
 #include "validate.hpp"
 #include <limits>
 #include <memory>
@@ -9,6 +9,10 @@
 #include <variant>
 
 namespace vulir {
+namespace editing { struct QueryCache; }
+struct EditorStats {
+    uint64_t positionBuilds = 0, graphBuilds = 0, workingCopies = 0;
+};
 
 struct AddUnit final : VulOperation {
     Unit unit;
@@ -67,9 +71,24 @@ struct OperationResult {
     template<class T> T get() && { return std::get<T>(std::move(value)); }
 };
 
+struct BatchResult {
+    Diagnostic status;
+    uint64_t baseRevision = 0, revision = 0;
+    FailureStage stage = FailureStage::None;
+    optional<size_t> opIndex;
+    string target, field;
+    vector<OperationResult> results;
+    ChangeSet changes;
+    bool ok() const { return status.ok(); }
+};
+
 // A handler plans a reversible change against a const view. Planning cannot
 // mutate a project. Queries return a value without installing a change.
 class VulOperationHandler {
+    friend class Project;
+    editing::QueryCache *queries_ = nullptr;
+protected:
+    editing::QueryCache *queries() const { return queries_; }
 public:
     virtual ~VulOperationHandler() = default;
     virtual OperationResult prepare(const Design &, const VulOperation &) = 0;
@@ -114,7 +133,7 @@ template<class Op, class Handler> struct RegisterOperation {
     }
 };
 
-enum class CheckLevel { Format, Syntax, Semantics, Synthesizability };
+
 // Editable is the invariant maintained by execute/undo/redo. Stronger
 // guarantees belong to a particular evaluation, never to the document.
 enum class ProjectState { Editable, Valid, Buildable };
@@ -140,11 +159,20 @@ public:
 
     const Document &document() const { return design_.document; }
     const Design &design() const { return design_; }
+    ReadResult<vector<Node>> readNodes(const vector<string> &ids) const;
+    ReadResult<StrictRows> projectFieldsStrict(const vector<string> &ids, const vector<string> &keys) const;
     OperationResult execute(const VulOperation &);
     Diagnostic applyBatch(uint64_t baseRevision, const vector<const VulOperation *> &);
     Diagnostic applyBatch(uint64_t baseRevision, const vector<const VulOperation *> &,
                           vector<OperationResult> &results);
+    BatchResult applyBatchDetailed(uint64_t base, const vector<const VulOperation *> &);
+    EditPlan planLoadUnits(const vector<string> &names) const;
+    EditPlan planRename(const string &id, const string &newName) const;
+    BatchResult commit(const EditPlan &, Coverage = Coverage::Complete);
+    BatchResult undoDetailed();
+    BatchResult redoDetailed();
     uint64_t revision() const { return revision_; }
+    EditorStats editorStats() const { return stats_; }
     uint64_t formatChecks() const { return checks_; }
     Revision readRevision() const { return {revision_, generation_, design_, freshLookup()}; }
     Diagnostic undo();
@@ -157,14 +185,12 @@ public:
     void setLookup(UnitLookup lookup) {
         setProvider(lookup ? LookupFactory([lookup = std::move(lookup)] { return lookup; }) : LookupFactory{});
     }
-    void setProvider(LookupFactory provider) {
-        provider_ = std::move(provider);
-        refresh();
-        ++revision_;
-        redo_.clear();
-    }
+    void setProvider(LookupFactory provider);
+    Diagnostic trySetProvider(const LookupFactory &provider);
+    Diagnostic trySetProvider(LookupFactory &&provider);
     const UnitLookup &lookup() const { return lookup_; }
 
+    DiagnosticList checkAll(CheckLevel level, size_t limit) const { return vulir::checkAll(document(),level,limit); }
     Diagnostic checkFormat() const { return vulir::checkFormat(document()); }
     Diagnostic checkSyntax() const { return vulir::checkSyntax(document()); }
     Diagnostic check(CheckLevel level = CheckLevel::Syntax) const;
@@ -178,17 +204,27 @@ public:
     GeneratedFiles rtlgen() const;
     GeneratedFiles rtlgen(const BuildOptions &) const;
 private:
+    mutable EditorStats stats_;
+    mutable std::shared_ptr<editing::QueryCache> queries_;
+    editing::QueryCache &queryCache() const;
     Design design_;
     UnitLookup lookup_;
     LookupFactory provider_;
     UnitLookup freshLookup() const { return provider_ ? provider_() : UnitLookup{}; }
-    void refresh() { lookup_ = freshLookup(); ++generation_; }
+    void installProvider(LookupFactory &, UnitLookup &) noexcept;
+    std::shared_ptr<const int> identity_ = std::make_shared<const int>(0);
+    Diagnostic moveHistory(bool undo, ChangeSet *changes = nullptr);
+    BatchResult historyDetailed(bool undo);
     uint64_t revision_ = 0, generation_ = 0, checks_ = 0;
     struct Edit {
         vector<std::unique_ptr<VulOperationHandler>> handlers;
-        LookupFactory before, after;
+        // Only a whole-design replacement crosses a provider boundary.
+        bool replacesDesign = false;
+        LookupFactory otherProvider;
+        ChangeSet changes;
     };
-    OperationResult change(const vector<const VulOperation *> &, bool batch, vector<OperationResult> *results = nullptr);
+    OperationResult change(const vector<const VulOperation *> &, bool batch, vector<OperationResult> *results = nullptr,
+                           BatchResult *detail = nullptr);
     using History = vector<Edit>;
     History undo_, redo_;
 };

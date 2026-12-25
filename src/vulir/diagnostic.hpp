@@ -30,7 +30,9 @@ namespace vulir {
     X(IR_UNSUPPORTED, 19) \
     X(IR_INTERNAL, 20) \
     X(IR_JSON, 21) \
-    X(IR_UNREACHABLE, 22)
+    X(IR_UNREACHABLE, 22) \
+    X(IR_PROVIDER, 23) \
+    X(IR_STALE, 24)
 
 enum class ErrorCode : int {
 #define VULIR_ENUM(name, value) name = value,
@@ -57,7 +59,10 @@ struct Diagnostic {
     string unit_id;
     string node_id;
     Phase phase = Phase::Operation;
-    vector<string> related; // JSON Pointers to earlier conflicting declarations
+    vector<string> related; // JSON Pointers to conflicts or related endpoints
+
+    string sourceKey; // Empty for the local document.
+    string target, field; // Command target and argument, independent of document paths.
 
     bool ok() const noexcept { return code == ErrorCode::OK; }
     std::string_view severity() const noexcept { return ok() ? "ok" : "error"; }

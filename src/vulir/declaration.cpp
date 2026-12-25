@@ -27,12 +27,14 @@ Declaration lowerBody(const Node &node, const SourceInfo &source) {
 namespace {
 struct Lowering {
     const SourceInfo &source;
+    SourceRef owner;
     std::size_t next = 0;
 
     Declaration lower(const Node &node) {
         const auto &kind = byName(node.kind);
         auto result = lowerBody(node, source);
         result.order = next++;
+        result.source = {owner.sourceKey,owner.unitId,node.id};
         if (node.kind == "connect") {
             result.name += '_';
             for (unsigned char c : node.attrs.at("mode")) result.name += std::toupper(c);
@@ -51,6 +53,8 @@ struct Lowering {
             args.insert(args.end(), node.items.begin(), node.items.end());
         }
         lowerFields(node, result);
+        for (auto &symbol : declaredNames(node))
+            if (symbol.port) result.portNames.push_back(std::move(symbol.name));
         for (auto &item : node.endpoints) result.endpoints.push_back(lower(item));
         for (auto &item : node.states) result.states.push_back(lower(item));
         for (auto &item : node.decls) result.nested.push_back(lower(item));
@@ -60,7 +64,7 @@ struct Lowering {
 } // namespace
 
 vector<Declaration> lowerDeclarations(UnitView input, std::span<const Node> nodes) {
-    Lowering lowering{input.source()};
+    Lowering lowering{input.source(),{input.sourceKey,input.unit.id,{}}};
     vector<Declaration> result;
     result.reserve(nodes.size());
     for (auto &node : nodes) result.push_back(lowering.lower(node));

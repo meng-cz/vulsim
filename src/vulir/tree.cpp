@@ -1,19 +1,35 @@
 #include "editor_internal.hpp"
 
 namespace vulir::editing {
+std::set<string> occupiedIds(const Document &doc) {
+    std::set<string> taken;
+    for (const auto &u : doc.units) {
+        taken.insert(u.id);
+        for (const auto &n : u.decls) subtreeIds(n,[&](const string &id){ taken.insert(id); });
+    }
+    for (const auto &[id,_] : doc.origins) taken.insert(id);
+    return taken;
+}
+string freshId(std::set<string> &taken, const string &base) {
+    for (size_t n=1;;++n) {
+        string suffix = ".copy" + std::to_string(n);
+        auto id = base.substr(0,128-suffix.size()) + suffix;
+        if (taken.insert(id).second) return id;
+    }
+}
 namespace {
-template<class T> size_t position(const vector<T> &items, const Placement &p, const string &moving = {}) {
-    const size_t size = items.size() - !moving.empty();
+template<class T> size_t position(const vector<T> &items, const Placement &p, const string &target, bool moving=false) {
+    const size_t size = items.size() - moving;
     if (!p.anchor.empty()) {
         size_t i = 0;
         for (const auto &item : items) {
-            if (item.id==moving) continue;
+            if (moving && item.id==target) continue;
             if (item.id==p.anchor) return i + p.after;
             ++i;
         }
-        raiseDiagnostic(failure(IR_NOT_FOUND,"Destination sibling not found: " + p.anchor));
+        raiseDiagnostic(operationFailure(IR_NOT_FOUND,"Destination sibling not found: " + p.anchor,target,"where.anchor"));
     }
-    require(p.index==append || p.index<=size,IR_INDEX,"Destination out of range");
+    require(p.index==append || p.index<=size,IR_INDEX,"Destination out of range",target,"where.index");
     return p.index==append ? size : p.index;
 }
 struct Parent {
@@ -43,23 +59,11 @@ template<class T> void reorder(vector<T> &items, size_t from, size_t to) {
 struct Ids {
     std::set<string> taken;
     IdMap map;
-    explicit Ids(const Document &doc) {
-        for (const auto &u : doc.units) {
-            taken.insert(u.id);
-            for (const auto &n : u.decls) subtreeIds(n,[&](const string &id){ taken.insert(id); });
-        }
-        for (const auto &[id,_] : doc.origins) taken.insert(id);
-    }
-    string fresh(const string &base) {
-        for (size_t n=1;;++n) {
-            string suffix = ".copy" + std::to_string(n);
-            auto id = base.substr(0,128-suffix.size()) + suffix;
-            if (taken.insert(id).second) return id;
-        }
-    }
+    explicit Ids(const Document &doc) : taken(occupiedIds(doc)) {}
+    string fresh(const string &base) { return freshId(taken, base); }
     template<class T> void assign(T &item, string requested = {}) {
         if (requested.empty()) requested = fresh(item.id);
-        else require(taken.insert(requested).second,IR_ID,"ID already used: " + requested);
+        else require(taken.insert(requested).second,IR_ID,"ID already used: " + requested,item.id,"newId");
         map.emplace(item.id,requested);
         item.id = std::move(requested);
         for (auto &child : item.decls) assign(child);
@@ -87,11 +91,11 @@ OperationResult clone(Editor &editor, const Design &d, const CloneNode &op, cons
     const auto &doc = d.document;
     auto from = nodeSite(doc,op.id);
     auto parent = parentOf(doc,from);
-    auto dest = object(doc,op.parentId.empty() ? parent.id : op.parentId);
+    auto dest = object(doc,op.parentId.empty() ? parent.id : op.parentId,nullptr,"parentId",op.id);
     auto list = op.list.value_or(op.parentId.empty() ? parent.list : ChildList::Decls);
     require(list==ChildList::Decls || (!dest.steps.empty() && (list==ChildList::Endpoints || list==ChildList::States)),
-            IR_SCOPE,"Invalid clone destination");
-    auto index = position(dest.children(doc,list),op.where);
+            IR_SCOPE,"Invalid clone destination",op.id,"list");
+    auto index = position(dest.children(doc,list),op.where,op.id);
     auto item = from.node(doc);
     if (!version.empty()) item.attrs["name"] = version;
     Ids ids(doc);
@@ -119,15 +123,15 @@ OperationResult clone(Editor &editor, const Design &d, const CloneNode &op, cons
 OperationResult run(Editor &e, const Design &d, const MoveNode &op) {
     const auto &doc = d.document;
     auto site = nodeSite(doc,op.id);
-    auto dest = object(doc,op.parentId);
+    auto dest = object(doc,op.parentId,nullptr,"parentId",op.id);
     require(op.list==ChildList::Decls || (!dest.steps.empty() &&
-            (op.list==ChildList::Endpoints || op.list==ChildList::States)),IR_SCOPE,"Invalid destination list");
+            (op.list==ChildList::Endpoints || op.list==ChildList::States)),IR_SCOPE,"Invalid destination list",op.id,"list");
     subtreeIds(site.node(doc),[&](const string &id) {
-        require(id!=op.parentId,IR_SCOPE,"Cannot move a node into its own subtree");
+        require(id!=op.parentId,IR_SCOPE,"Cannot move a node into its own subtree",op.id,"parentId");
     });
     auto old = parentOf(doc,site);
     const bool same = old.id==op.parentId && old.list==op.list;
-    Parent next{op.parentId,op.list,position(dest.children(doc,op.list),op.where,same ? op.id : "")};
+    Parent next{op.parentId,op.list,position(dest.children(doc,op.list),op.where,op.id,same)};
     // Origins are keyed by ID. Compiler offsets are relative to their source unit.
     auto metadata = std::make_shared<Metadata>(doc.units[site.unit].id);
     if (site.unit!=dest.unit)
@@ -138,7 +142,7 @@ OperationResult run(Editor &e, const Design &d, const MoveNode &op) {
 }
 OperationResult run(Editor &e, const Design &d, const MoveUnit &op) {
     auto old = unitIndex(d.document,op.id);
-    auto next = position(d.document.units,op.where,op.id);
+    auto next = position(d.document.units,op.where,op.id,true);
     e.reversible([old,next](Design &live) mutable {
         reorder(live.document.units,old,next);
         std::swap(old,next);
@@ -148,9 +152,9 @@ OperationResult run(Editor &e, const Design &d, const MoveUnit &op) {
 OperationResult run(Editor &e, const Design &d, const CloneNode &op) { return clone(e,d,op); }
 OperationResult run(Editor &e, const Design &d, const DuplicateVersion &op) {
     const auto site = nodeSite(d.document,op.id);
-    require(site.node(d.document).kind=="version" && site.steps.size()==1 && !op.name.empty(),IR_VERSION,"Expected a named version");
+    require(site.node(d.document).kind=="version" && site.steps.size()==1 && !op.name.empty(),IR_VERSION,"Expected a named version",op.id,op.name.empty() ? "name" : "id");
     for (const auto &n : d.document.units[site.unit].decls)
-        require(n.kind!="version" || nameOf(n)!=op.name,IR_VERSION,"Version already exists: " + op.name);
+        require(n.kind!="version" || nameOf(n)!=op.name,IR_VERSION,"Version already exists: " + op.name,op.id,"name");
     return clone(e,d,CloneNode{op.id,op.newId,{},After(op.id)},op.name);
 }
 OperationResult run(Editor &e, const Design &d, const CloneUnit &op) {
@@ -170,9 +174,9 @@ OperationResult run(Editor &e, const Design &d, const CloneUnit &op) {
             size_t i = 1;
             do name = item.name + "_copy" + std::to_string(i++); while (used(name));
         }
-        require(!used(name),IR_ID,"Duplicate module name: " + name);
+        require(!used(name),IR_ID,"Duplicate module name: " + name,op.id,"name");
         item.name = std::move(name);
-    } else require(op.name.empty(),IR_SCOPE,"Unnamed unit cannot receive a module name");
+    } else require(op.name.empty(),IR_SCOPE,"Unnamed unit cannot receive a module name",op.id,"name");
     for (auto &dep : item.dependencies) if (ids.map.contains(dep)) dep = ids.map.at(dep);
     Environment saved;
     if (auto it=d.environment.sources.find(op.id); it!=d.environment.sources.end()) {
@@ -192,7 +196,7 @@ OperationResult run(Editor &e, const Design &d, const CloneUnit &op) {
     return {{},std::move(ids.map)};
 }
 template<class T> OperationResult insert(Editor &e, const Design &d, const T &op, bool after) {
-    auto parent = parentOf(d.document,nodeSite(d.document,op.anchor));
+    auto parent = parentOf(d.document,nodeSite(d.document,op.anchor,nullptr,"anchor"));
     e.delegate(d,AddNode{parent.id,op.node,parent.list,parent.index+after});
     return {};
 }
@@ -242,18 +246,18 @@ OperationResult wrap(Editor &e, const Design &d, Site parent, size_t index, size
 }
 } // namespace
 OperationResult run(Editor &e, const Design &d, const WrapNodes &op) {
-    require(!op.ids.empty() && group(op.wrapper.kind) && op.wrapper.decls.empty(),IR_SCOPE,"Expected nodes and an empty container");
+    require(!op.ids.empty() && group(op.wrapper.kind) && op.wrapper.decls.empty(),IR_SCOPE,"Expected nodes and an empty container",op.wrapper.id,op.ids.empty() ? "ids" : "wrapper");
     auto parent = nodeSite(d.document,op.ids.front());
     const auto step = parent.steps.back();
     parent.steps.pop_back();
-    require(step.list==ChildList::Decls,IR_SCOPE,"Wrap requires a declaration list");
+    require(step.list==ChildList::Decls,IR_SCOPE,"Wrap requires a declaration list",op.ids.front(),"ids");
     const auto &items = parent.children(d.document,step.list);
     std::set<string> selection(op.ids.begin(),op.ids.end());
     auto start = std::ranges::find_if(items,[&](const Node &n){ return selection.contains(n.id); });
     const size_t index = start-items.begin();
-    require(selection.size()==op.ids.size() && items.size()-index>=selection.size(),IR_SCOPE,"Expected distinct siblings");
+    require(selection.size()==op.ids.size() && items.size()-index>=selection.size(),IR_SCOPE,"Expected distinct siblings",op.ids.front(),"ids");
     for (size_t i=0;i<op.ids.size();++i)
-        require(selection.contains(items[index+i].id),IR_SCOPE,"Expected contiguous siblings");
+        require(selection.contains(items[index+i].id),IR_SCOPE,"Expected contiguous siblings",op.ids.front(),"ids");
     auto shell = op.wrapper;
     if (shell.id.empty()) shell.id = Ids(d.document).fresh(shell.kind);
     auto result = wrap(e,d,parent,index,op.ids.size(),shell);
@@ -264,7 +268,7 @@ OperationResult run(Editor &e, const Design &d, const UnwrapNode &op) {
     auto site = nodeSite(d.document,op.value);
     auto &n = site.node(d.document);
     require(group(n.kind) && n.endpoints.empty() && n.states.empty() && site.steps.back().list==ChildList::Decls,
-            IR_SCOPE,"Only declaration containers without endpoints or states can be unwrapped");
+            IR_SCOPE,"Only declaration containers without endpoints or states can be unwrapped",op.value,"id");
     size_t index = site.steps.back().index;
     site.steps.pop_back();
     return wrap(e,d,site,index,n.decls.size(),{});

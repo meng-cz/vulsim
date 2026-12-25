@@ -328,6 +328,7 @@ public:
     virtual void run(VCPPModuleContext &context, const Declaration &entry) {
         const auto &attrs = entry.attrs;
         VulTempInstance inst;
+        inst.source = entry.source;
         if (entry.dims) inst.array_dims = *entry.dims;
         inst.name = attrs.at("name");
         inst.module_name = attrs.at("module");
@@ -384,7 +385,7 @@ static VCPPModuleAutoRegisterHandler<VCPPModuleUSE_CHILD_QUERY> _auto_register_U
 
 class ConnectionHandler : public VCPPModuleHandler {
     void run(VCPPModuleContext &context, const Declaration &entry) override {
-        context.temp.req_connections.push_back({entry.from.value(), entry.to.value(), context.toDebugLoc(entry.pos)});
+        context.temp.req_connections.push_back({entry.from.value(), entry.to.value(), context.toDebugLoc(entry.pos), entry.source});
     }
 };
 

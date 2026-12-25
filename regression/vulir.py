@@ -18,6 +18,28 @@ def run(tool, *args):
         result.check_returncode()
 
 
+def renamed_journals(work):
+    circt = os.getenv("VUL_REGRESSION_CIRCT", "1") != "0"
+    run("vulir_rename", work, "1" if circt else "0")
+    clean = {k: v for k, v in os.environ.items() if k not in ("VUL_RECORD", "VUL_CHECK", "VUL_REPLAY")}
+    for name, commits in (("prodcon", 20), ("array", 14)):
+        events = work / name / "events.tsv"
+        for route in ["before", "sim", "rtl"] + (["circt"] if circt else []):
+            env = dict(clean)
+            env["VUL_RECORD" if route == "before" else "VUL_CHECK"] = str(events)
+            proc = subprocess.run([work / name / route / "run.sh"], cwd=ROOT, env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if proc.returncode:
+                raise AssertionError(f"{name} {route} failed\n{proc.stdout[-4000:]}")
+            lines = proc.stdout.splitlines()
+            if name == "prodcon":
+                assert [s for s in lines if "Output:" in s] == [f"{2*i}: Output: {i*(i-1)}" for i in range(10)]
+            else:
+                assert "renamed array PASS" in lines
+            assert sum("commit" in line for line in events.read_text().splitlines()) == commits
+            print("X01", name, route, commits, "commits PASS", flush=True)
+
+
 def simulate(work, name, *flags):
     out = work / name
     run("vulsimgen", "--journal", "-m", ROOT / "example" / name / "Main.utb", "-o", out, *flags)
@@ -71,6 +93,7 @@ QUERY(readValue, Int<WIDTH>) {return value.get();}
 WHEN(false) { CHILD_INSTANCE(Missing, child); }
 """, encoding="utf-8")
     run("vulir_editor")
+    renamed_journals(work / "rename")
     run("vulir_reader", symbolic)
     component_library(work / "library")
     run("vulir_tests", work)

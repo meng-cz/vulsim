@@ -53,7 +53,29 @@ struct EffectiveActual {
 };
 using EffectiveActuals = std::map<string, EffectiveActual>;
 
+enum class NavigationKind { Instance, Port, Connection, AsyncConnection };
+struct NavigationRecord {
+    NavigationKind kind;
+    vector<string> path;
+    vector<vector<int64_t>> coordinates;
+    string name;
+    SourceRef declaration, definition;
+    bool top = false, synthetic = false;
+    string from, to;
+    int64_t fromIndex = -1, toIndex = -1;
+};
+struct Navigation {
+    optional<uint64_t> revision;
+    uint64_t requestId;
+    string snapshotId;
+    vector<NavigationRecord> records;
+    vector<size_t> find(const SourceRef &source) const;
+    const NavigationRecord &at(size_t index) const { return records.at(index); }
+};
+
 struct Analysis : ProjectStatus {
+    uint64_t revision = 0;
+    Navigation navigation() const;
     VulStaticProject project;
     EffectiveActuals actuals;
     DesignView view() const;

@@ -2,6 +2,7 @@
 
 #include "model.hpp"
 #include <string_view>
+#include <span>
 
 namespace vulir {
 namespace scope {
@@ -22,6 +23,15 @@ struct Kind {
     vector<string> prefix = required;
 };
 
+// Names introduced by a declaration, including explicit aliases and literals.
+// The enclosing node supplies the identity for every returned name.
+struct DeclaredName {
+    string name;
+    bool port;
+};
+vector<DeclaredName> declaredNames(const Node &);
+
+std::span<const Kind> nodeKinds();
 const Kind *findKind(std::string_view);
 const Kind &bySpelling(std::string_view);
 const Kind &byName(std::string_view);

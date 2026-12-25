@@ -36,3 +36,57 @@ DesignView Analysis::view() const {
     return DesignView(result.dump());
 }
 }
+
+namespace vulir {
+vector<size_t> Navigation::find(const SourceRef &source) const {
+    vector<size_t> result;
+    if (source.unitId.empty()) return result;
+    for (size_t i=0;i<records.size();++i) {
+        const auto &item = records[i];
+        if (item.declaration==source || item.definition==source) result.push_back(i);
+    }
+    return result;
+}
+
+Navigation Analysis::navigation() const {
+    if (!ok()) raiseDiagnostic(status);
+    Navigation nav{revision,requestId};
+    vector<vector<int64_t>> coordinates;
+    auto endpoint = [](const string &instance,const string &port) {
+        return instance.empty() ? port : instance+"."+port;
+    };
+    auto visit = [&](auto &&self,const VulStaticModuleInstance &m) -> void {
+        const bool top = &m==project.top_module_instance.get();
+        const bool synthetic = m.definitionSource.unitId.empty();
+        coordinates.emplace_back(m.instance_array_indices.begin(),m.instance_array_indices.end());
+        nav.records.push_back({NavigationKind::Instance,m.instance_path,coordinates,m.module_name,
+                               m.declarationSource,m.definitionSource,top,synthetic});
+        auto ports = [&](const auto &items) {
+            for (const auto &[name,_] : items) {
+                auto it = m.portSources.find(name);
+                nav.records.push_back({NavigationKind::Port,m.instance_path,coordinates,name,
+                    it==m.portSources.end() ? SourceRef{} : it->second,{},false,it==m.portSources.end()});
+            }
+        };
+        ports(m.services);
+        ports(m.requests);
+        ports(m.queries);
+        ports(m.async_ports);
+        for (const auto &c : m.concrete_connections)
+            nav.records.push_back({NavigationKind::Connection,m.instance_path,coordinates,c.toString(),
+                c.source,{},false,c.source.nodeId.empty(),endpoint(c.req_instance,c.req_name),
+                endpoint(c.serv_instance,c.serv_name),c.req_port_index,c.serv_port_index});
+        for (const auto &r : m.async_routes) {
+            auto from = endpoint(r.child,r.port);
+            auto to = r.target+(r.queue ? (r.enq ? ".enq" : ".deq") : "");
+            if (!r.childOnLeft) std::swap(from,to);
+            nav.records.push_back({NavigationKind::AsyncConnection,m.instance_path,coordinates,from+" -> "+to,
+                                   r.source,{},false,r.source.nodeId.empty(),from,to});
+        }
+        for (const auto &child : m.children) self(self,*child);
+        coordinates.pop_back();
+    };
+    visit(visit,project.sim_top ? *project.sim_top : *project.top_module_instance);
+    return nav;
+}
+} // namespace vulir

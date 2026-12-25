@@ -16,7 +16,6 @@ class Graph {
     vector<Declaration> declarations;
     std::map<string,vector<const Unit *>> modules;
     std::map<string,const Unit *> units;
-    std::map<string,const Declaration *> nodes;
     std::map<std::pair<string,string>,vector<const Declaration *>> symbols;
     std::set<string> assets;
     std::map<string,vector<const Declaration *>> headerTypes;
@@ -162,25 +161,6 @@ class Graph {
             endpoint(item,"child",n.child,n.attrs.at("port"),n.kind=="use_child_query" ? "query" : "service");
         } else issue(n.id,"child","missing child");
     }
-    static void add(References &result, std::set<string> &seen, const Reference &edge, bool incoming) {
-        const auto &id = incoming ? edge.source : edge.target;
-        if (seen.insert(id).second) result.ids.push_back(id);
-        result.edges.push_back(edge);
-        if (edge.uncertain) result.complete = false;
-    }
-    std::set<string> scope(const string &id) const {
-        std::set<string> ids;
-        auto collect = [&](const string &key) { ids.insert(key); };
-        if (auto it=units.find(id); it!=units.end()) {
-            ids.insert(id);
-            for (const auto &n : it->second->decls) subtreeIds(n,collect);
-        } else if (!id.empty()) {
-            require(nodes.contains(id),IR_NOT_FOUND,"Unknown scope " + id);
-            subtreeIds(*nodes.at(id)->node,collect);
-        }
-        return ids;
-    }
-
 public:
     explicit Graph(const Document &doc) {
         for (const auto &i : doc.imports) if (i.kind=="asset") assets.insert(i.slot);
@@ -190,7 +170,6 @@ public:
             index(u,u.decls,{},{});
         }
         for (const auto &item : declarations) {
-            nodes.emplace(item.node->id,&item);
             auto name = nameOf(*item.node);
             if (!name.empty()) symbols[{item.unit->id,name}].push_back(&item);
             const auto &kind = item.node->kind;
@@ -219,18 +198,59 @@ public:
             }
         }
     }
+    // The temporary resolver owns all pointer-based symbol tables.
+    // Only value records cross the revision boundary into the query cache.
+    friend struct vulir::editing::RelationIndex;
+};
+} // namespace
+
+struct RelationIndex {
+    vector<Reference> edges;
+    vector<ReferenceIssue> issues;
+    std::set<string> assets;
+    std::map<string,string> kinds;
+    std::map<string,vector<size_t>> incomingById, outgoingById;
+    explicit RelationIndex(const Document &doc) {
+        Graph resolved(doc);
+        edges=std::move(resolved.edges);
+        issues=std::move(resolved.issues);
+        assets=std::move(resolved.assets);
+        for (const auto &[id,u] : resolved.units) kinds.emplace(id,u->kind);
+        for (const auto &item : resolved.declarations) kinds.emplace(item.node->id,item.node->kind);
+        for (size_t i=0;i<edges.size();++i) {
+            incomingById[edges[i].target].push_back(i);
+            outgoingById[edges[i].source].push_back(i);
+        }
+    }
+    static void add(References &result, std::set<string> &seen, const Reference &edge, bool incoming) {
+        const auto &id = incoming ? edge.source : edge.target;
+        if (seen.insert(id).second) result.ids.push_back(id);
+        result.edges.push_back(edge);
+        if (edge.uncertain) result.complete = false;
+    }
     enum class Query { Out, In, Instances, Related, Ports, Graph, Assets };
-    References select(Query how, const string &id) const {
+    References select(const Document &doc, Query how, const string &id, const QueryCache *cache) const {
         const bool scoped = how==Query::Graph || how==Query::Assets;
         const bool incoming = how==Query::In || how==Query::Related || how==Query::Instances;
-        const bool slot = assets.contains(id) && !nodes.contains(id) && !units.contains(id);
-        if (!scoped) require(nodes.contains(id) || units.contains(id) || slot, IR_NOT_FOUND,"Unknown object " + id);
+        const bool slot = assets.contains(id) && !kinds.contains(id);
+        if (!scoped) require(kinds.contains(id) || slot, IR_NOT_FOUND,"Unknown object " + id,id,"id");
         if (how==Query::Instances)
-            require(units.contains(id) && (units.at(id)->kind=="module" || units.at(id)->kind=="component_interface"),
+            require(!slot && (kinds.at(id)=="module" || kinds.at(id)=="component_interface"),
                     IR_SCOPE,"Expected a module");
-        auto selected = scoped ? scope(id) : std::set<string>{};
+        std::set<string> selected;
+        if (scoped && !id.empty()) {
+            auto site = object(doc,id,cache);
+            auto collect = [&](const string &key){ selected.insert(key); };
+            selected.insert(id);
+            if (site.steps.empty()) {
+                for (const auto &n : doc.units[site.unit].decls) subtreeIds(n,collect);
+            } else subtreeIds(site.node(doc),collect);
+        }
         auto inScope = [&](const string &source) { return id.empty() || selected.contains(source); };
-        auto isConnection = [&](const string &source) { return nodes.contains(source) && wire(*nodes.at(source)->node); };
+        auto isConnection = [&](const string &source) {
+            auto it=kinds.find(source);
+            return it!=kinds.end() && (it->second=="connect" || it->second=="connect_async");
+        };
         References result;
         std::set<string> seen;
         // Incoming searches cannot prove absence when a source was unresolved.
@@ -245,62 +265,82 @@ public:
                 opposite.emplace(edge.source,side=="from" ? "to" : side=="to" ? "from" : side=="left" ? "right" : "left");
             }
         }
-        for (const auto &edge : edges) {
+        auto consider = [&](const Reference &edge) {
             if (scoped) {
-                if (!inScope(edge.source) || (how==Query::Assets && edge.relation!="asset")) continue;
+                if (!inScope(edge.source) || (how==Query::Assets && edge.relation!="asset")) return;
             } else if (how==Query::Ports) {
-                if (!opposite.contains({edge.source,edge.side}) || edge.relation=="instance") continue;
+                if (!opposite.contains({edge.source,edge.side}) || edge.relation=="instance") return;
             } else if (incoming) {
-                if (edge.target!=id || (edge.relation=="asset")!=slot) continue;
-                if (how==Query::Instances && (edge.relation!="module" || nodes.at(edge.source)->node->kind!="instance")) continue;
-                if (how==Query::Related && !isConnection(edge.source)) continue;
-            } else if (edge.source!=id) continue;
+                if (edge.target!=id || (edge.relation=="asset")!=slot) return;
+                if (how==Query::Instances && (edge.relation!="module" || kinds.at(edge.source)!="instance")) return;
+                if (how==Query::Related && !isConnection(edge.source)) return;
+            } else if (edge.source!=id) return;
             add(result,seen,edge,incoming);
+        };
+        if (scoped || how==Query::Ports) {
+            for (const auto &edge : edges) consider(edge);
+        } else {
+            const auto &table=incoming ? incomingById : outgoingById;
+            if (auto it=table.find(id);it!=table.end())
+                for (auto i : it->second) consider(edges[i]);
         }
         return result;
     }
 };
-} // namespace
+using Query = RelationIndex::Query;
+static References select(Editor &e, const Document &doc, Query how, const string &id) {
+    auto cache=e.queries();
+    if (!cache) return RelationIndex(doc).select(doc,how,id,nullptr);
+    if (!cache->relations) {
+        cache->relations=std::make_shared<RelationIndex>(doc);
+        ++cache->stats->graphBuilds;
+    }
+    return cache->relations->select(doc,how,id,cache);
+}
 
-OperationResult run(Editor &, const Design &d, const FindReferences &q) {
-    return {{},Graph(d.document).select(Graph::Query::In,q.value)};
+References structuralGraph(const Document &doc) {
+    return RelationIndex(doc).select(doc,Query::Graph,{},nullptr);
 }
-OperationResult run(Editor &, const Design &d, const GetDependents &q) {
-    return {{},Graph(d.document).select(Graph::Query::In,q.value)};
+
+OperationResult run(Editor &e, const Design &d, const FindReferences &q) {
+    return {{},select(e,d.document,Query::In,q.value)};
 }
-OperationResult run(Editor &, const Design &d, const GetDependencies &q) {
-    return {{},Graph(d.document).select(Graph::Query::Out,q.value)};
+OperationResult run(Editor &e, const Design &d, const GetDependents &q) {
+    return {{},select(e,d.document,Query::In,q.value)};
 }
-OperationResult run(Editor &, const Design &d, const GetModuleInstances &q) {
-    return {{},Graph(d.document).select(Graph::Query::Instances,q.value)};
+OperationResult run(Editor &e, const Design &d, const GetDependencies &q) {
+    return {{},select(e,d.document,Query::Out,q.value)};
 }
-OperationResult run(Editor &, const Design &d, const GetDependencyGraph &q) {
-    return {{},Graph(d.document).select(Graph::Query::Graph,q.scope)};
+OperationResult run(Editor &e, const Design &d, const GetModuleInstances &q) {
+    return {{},select(e,d.document,Query::Instances,q.value)};
 }
-OperationResult run(Editor &, const Design &d, const GetReferencedAssets &q) {
-    return {{},Graph(d.document).select(Graph::Query::Assets,q.scope)};
+OperationResult run(Editor &e, const Design &d, const GetDependencyGraph &q) {
+    return {{},select(e,d.document,Query::Graph,q.scope)};
 }
-OperationResult run(Editor &, const Design &d, const GetConnectionEndpoints &q) {
-    const auto &n = node(d,q.value);
+OperationResult run(Editor &e, const Design &d, const GetReferencedAssets &q) {
+    return {{},select(e,d.document,Query::Assets,q.scope)};
+}
+OperationResult run(Editor &e, const Design &d, const GetConnectionEndpoints &q) {
+    const auto &n = nodeSite(d.document,q.value,e.queries()).node(d.document);
     require(wire(n),IR_CONNECT,"Expected a connection");
-    auto refs = Graph(d.document).select(Graph::Query::Out,q.value);
+    auto refs = select(e,d.document,Query::Out,q.value);
     refs.from = n.from;
     refs.to = n.to;
     refs.left = n.left;
     refs.right = n.right;
     return {{},std::move(refs)};
 }
-OperationResult run(Editor &, const Design &d, const GetConnectedPorts &q) {
-    return {{},Graph(d.document).select(Graph::Query::Ports,q.value)};
+OperationResult run(Editor &e, const Design &d, const GetConnectedPorts &q) {
+    return {{},select(e,d.document,Query::Ports,q.value)};
 }
-OperationResult run(Editor &, const Design &d, const GetRelatedConnections &q) {
-    return {{},Graph(d.document).select(Graph::Query::Related,q.value)};
+OperationResult run(Editor &e, const Design &d, const GetRelatedConnections &q) {
+    return {{},select(e,d.document,Query::Related,q.value)};
 }
 OperationResult run(Editor &e, const Design &d, const DisconnectAll &op) {
-    auto refs = Graph(d.document).select(Graph::Query::Related,op.value);
-    require(!refs.ids.empty(),IR_NOT_FOUND,"No matching connections");
+    auto refs = select(e,d.document,Query::Related,op.value);
+    require(!refs.ids.empty(),IR_NOT_FOUND,"No matching connections",op.value,"id");
     for (const auto &edge : refs.edges)
-        require(!edge.uncertain,IR_CONNECT,"Ambiguous connection " + edge.source);
+        require(!edge.uncertain,IR_CONNECT,"Ambiguous connection " + edge.source,op.value,"id");
     for (auto it=refs.ids.rbegin(); it!=refs.ids.rend(); ++it) e.delegate(d,RemoveNode{*it});
     return {};
 }

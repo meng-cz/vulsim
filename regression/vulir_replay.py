@@ -157,6 +157,11 @@ def run(root, name, backend):
             assert (output / "components/StepCounter/sim/table.hex").read_bytes() == b"11\n"
             assert (output / "components/StepCounter/sim/private/table.hex").read_bytes() == b"22\n"
     if name == "prodcon" and backend == "sim":
+        # Even two emissions in the same second must catch a wall-clock prelude.
+        header = Path("sim/top.impl.hpp")
+        replayed = (output / header).read_bytes()
+        assert b"// Generated on:" not in replayed.split(b"#pragma once", 1)[0]
+        assert replayed == (result / "reference" / header).read_bytes()
         subprocess.run(["c++", "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "Main"], cwd=output, check=True)
         events = output / "events.tsv"
         lines = subprocess.check_output([output / "Main"], cwd=output, text=True,

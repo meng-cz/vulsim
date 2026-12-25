@@ -84,7 +84,7 @@ DesignView replay(const std::filesystem::path &path, std::ostream &log) {
 - `revision()` 在当前工程内递增。`readRevision()` 复制声明和环境，取得本次查找器。后台任务只使用这份值。文件提供者按次创建惰性缓存，自定义宿主可用 `BuildOptions::providerVersion` 报告输入代次。已导入的头、顶层和测试台以编辑副本为准，重新导入可读取它们的磁盘修改。
 - `snapshot.id()` 来自规范化清单和内容摘要。没有编辑时修改 ROM 也会产生新 ID。`snapshot.request()` 返回只读请求。可将预期请求的地址作为 `analyzeSnapshot` 第二个参数，错配会失败。变更入口、参数、后端、路线、发布模式或其他影响生成的选项后应重新捕获。
 - `Analysis::requestId` 和 `FrozenBuild::requestId()` 标识进程内的分析调用。流、临时目录、查找器、授权和缓存位置由本次调用提供。重放可设置 `ReplayHost::events`、`explain` 和 `temporaryDirectory`。分析结束后不会保留这些流的指针。
-- `FrozenBuild` 持有临时物化文件和本次分析。重复调用 `emitSim` 或 `emitRtl` 时分别复制可变实例树。内存接收器返回字节和执行位，`DirectorySink(path)` 逐文件处理并整体发布到新目录或空目录。持有 `DesignView` 即可独立查询，不需要保留原始工程和物化目录。
+- `FrozenBuild` 持有临时物化文件和本次分析。重复调用 `emitSim` 或 `emitRtl` 时分别复制可变实例树。生成的 C++ 头文件不写入当前时间，跨秒重放也能逐字节核对。内存接收器返回字节和执行位，`DirectorySink(path)` 逐文件处理并整体发布到新目录或空目录。持有 `DesignView` 即可独立查询，不需要保留原始工程和物化目录。
 - 捕获、存取和重放错误抛出 `std::exception` 派生异常。生成接口返回 `ProjectStatus`，检查 `ok()` 和 `status.message`。只有成功执行后端才到达 `Buildable`。
 
 ## 内容、完整性与边界

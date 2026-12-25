@@ -1,3 +1,4 @@
+#include "vulir/location_error.hpp"
 #include "instance_graph.h"
 #include "elaboration/definition.hpp"
 #include "configexpr.hpp"
@@ -119,9 +120,9 @@ void materializeLocalConnections(VulStaticModuleInstance &module) {
     for (const auto &rule : module.req_connections) {
         const auto &req_base = rule.req_instance_base.empty() ? rule.req_instance : rule.req_instance_base;
         const auto &serv_base = rule.serv_instance_base.empty() ? rule.serv_instance : rule.serv_instance_base;
-        const auto sources = matchChildren(module, children, req_base, rule.req_indices, {}, true);
+        const auto sources = vulir::withSource(rule.source,"/from/child/indices",[&] { return matchChildren(module, children, req_base, rule.req_indices, {}, true); });
         for (const auto &source : sources) {
-            const auto destinations = matchChildren(module, children, serv_base, rule.serv_indices, source.loops, false);
+            const auto destinations = vulir::withSource(rule.source,"/to/child/indices",[&] { return matchChildren(module, children, serv_base, rule.serv_indices, source.loops, false); });
             for (const auto &destination : destinations) {
                 auto conn = rule;
                 conn.req_instance = source.node ? source.node->instance_path.back() : "";
@@ -133,12 +134,21 @@ void materializeLocalConnections(VulStaticModuleInstance &module) {
                 const bool inward = !source.node && !destination.wildcard_dims.empty();
                 const bool outward = !destination.node && !source.wildcard_dims.empty();
                 if (inward || outward) {
-                    const auto &child_port = inward ? destination.node->services.at(rule.serv_name) : source.node->requests.at(rule.req_name);
-                    const auto &parent_port = inward ? module.services.at(rule.req_name)
-                        : (module.requests.contains(rule.serv_name) ? module.requests.at(rule.serv_name) : module.services.at(rule.serv_name));
+                    const auto &child_port = vulir::withSource(rule.source,inward ? "/to/port" : "/from/port",
+                        [&]() -> const auto & {
+                            return inward ? destination.node->services.at(rule.serv_name) : source.node->requests.at(rule.req_name);
+                        });
+                    const auto &parent_port = vulir::withSource(rule.source,inward ? "/from/port" : "/to/port",
+                        [&]() -> const auto & {
+                            return inward ? module.services.at(rule.req_name) :
+                                (module.requests.contains(rule.serv_name) ? module.requests.at(rule.serv_name) : module.services.at(rule.serv_name));
+                        });
                     auto shape = inward ? destination.wildcard_dims : source.wildcard_dims;
                     shape.insert(shape.end(), child_port.port_dims.begin(), child_port.port_dims.end());
-                    if (shape != parent_port.port_dims) throw VulException("Transaction boundary shape mismatch at " + module.concatInstancePath("::", true));
+                    if (shape != parent_port.port_dims)
+                        vulir::withEndpoints(rule.source,[&] {
+                            throw VulException("Transaction boundary shape mismatch at " + module.concatInstancePath("::", true));
+                        });
                     uint32_t base = (inward ? destination.wildcard : source.wildcard) * child_port.array_size;
                     for (uint32_t p = 0; p < child_port.array_size; ++p) {
                         auto slot = conn;

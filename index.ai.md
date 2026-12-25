@@ -538,7 +538,7 @@
 |---|---|
 | [project.cpp](src/simgen/project.cpp) | `Project::simgen` 选择仿真后端，生成包含测试台的工程。 |
 | [emit.cpp](src/simgen/emit.cpp) | `emitSim` 合并追踪和断点规则，按实例生成仿真模块、测试台和构建脚本，复制运行库。 |
-| `common.cpp` | `genCurrentTimeString` 与内部 `genHeaderPrelude` 生成文件头。 |
+| `common.cpp` | `genHeaderPrelude` 生成不依赖系统时间的 C++ 文件头。 |
 | `async.cpp` | `emitAsync` 生成队列对象、别名、端点传递和初始化绑定。 |
 | `clocks.cpp` | `emitClockSchedule` 按时钟分组直接调用顶层及独立调度的子实例。计算和提交共用边沿快照，按两侧有效沿的并集统一提交队列，最后推进相位。 |
 | `array.cpp` | `ChildLayout` 按具体类分组，记录每个物理实例在组内的下标。`emitChildStorage` 生成连续对象数组、初始化、复位和提交循环。`emitSchedule` 按已分析的顺序合并连续调度。本地顺序仅包含继承时钟的子实例。所有子实例保留初始化和复位。`indexExpression` 选择常量、等差下标或静态表。 |
@@ -632,27 +632,33 @@
 | --- | --- |
 | [model.hpp](src/vulir/model.hpp)、[kinds.cpp](src/vulir/kinds.cpp) | VULIR 0.1 的文档、入口、导入槽、来源、四种单元和 57 种声明。节点表定义类别、上下文和标量字段。 |
 | [input.hpp](src/vulir/input.hpp) | `Design` 分离文档和外部环境。`UnitView` 只读借用单元和环境。`UnitLookup` 按逻辑模块名提供单元，下次调用前复制为拥有存储的 `UnitBundle`。 |
-| [operations.hpp](src/vulir/operations.hpp)、[operations.cpp](src/vulir/operations.cpp) | `Project::execute` 按命令类型创建注册的处理器，查询返回副本。`readRevision` 取得独立设计和本次解析器。`applyBatch` 在工作副本上按序执行，末尾检查一次格式，成功产生一个撤销单元。`undo` 和 `redo` 复用处理器恢复设计与关联信息。 |
-| [commands.hpp](src/vulir/commands.hpp)、[editor_internal.hpp](src/vulir/editor_internal.hpp) | 编辑器命令、返回值、树内位置和来源管理。[queries.cpp](src/vulir/queries.cpp) 按作用域、字段和深度投影，[patch.cpp](src/vulir/patch.cpp) 交换局部字段，[tree.cpp](src/vulir/tree.cpp) 移动、复制、包装与提升节点。 |
+| [schema.hpp](src/vulir/schema.hpp)、[schema.cpp](src/vulir/schema.cpp) | 字段、命令、链接能力、严格投影与批内 ID 预留。 |
+| [edit_plan.hpp](src/vulir/edit_plan.hpp)、[edit_plan.cpp](src/vulir/edit_plan.cpp) | [编辑器工作区](doc/vulir/09-workspace.md)的结构改名计划、覆盖检查及正反向变更清单。 |
+| [draft.hpp](src/vulir/draft.hpp)、[draft.cpp](src/vulir/draft.cpp)、[document_json.hpp](src/vulir/document_json.hpp) | MODEL 内存草稿的严格读写。与快照共用文档成员表，仅持久化 Document。 |
+| [load_units.cpp](src/vulir/load_units.cpp)、[load_units.hpp](src/vulir/load_units.hpp) | 独立查找并复制选定模块，计划中记录声明 ID 和资源槽的冲突重映射。 |
+| [operations.hpp](src/vulir/operations.hpp)、[operations.cpp](src/vulir/operations.cpp) | `Project::execute` 按命令类型创建注册的处理器，查询返回副本。`readRevision` 取得独立设计和本次解析器。`applyBatch` 在工作副本上按序执行，末尾检查一次格式，成功产生一个撤销单元。`trySetProvider`、写入和历史操作在提交前准备模块查找器。普通撤销和重做沿用当前工厂，跨越 `ReplaceDesign` 时交换工厂。失败重试见[模型测试](regression/vulir_editor.cpp)。 |
+| [commands.hpp](src/vulir/commands.hpp)、[editor_internal.hpp](src/vulir/editor_internal.hpp) | 编辑器命令、返回值、树内位置和来源管理。按修订复用位置与关系索引，批内只查询工作副本。[queries.cpp](src/vulir/queries.cpp) 按作用域、字段和深度投影，[patch.cpp](src/vulir/patch.cpp) 交换局部字段，[tree.cpp](src/vulir/tree.cpp) 移动、复制、包装与提升节点。 |
 | [references.cpp](src/vulir/references.cpp)、[hardware.cpp](src/vulir/hardware.cpp) | 已加载声明的结构引用及覆盖范围，普通和异步连接、实例、绑定、版本和端口编辑。见[编辑器命令](doc/vulir/08-editor.md)和[模型测试](regression/vulir_editor.cpp)。 |
-| [diagnostic.hpp](src/vulir/diagnostic.hpp)、[navigation.cpp](src/vulir/navigation.cpp) | `ErrorCode` 统一整数和错误名。`Diagnostic` 携带消息、JSON Pointer、单元及节点 ID。`locate` 和 `visitElements` 遍历文档定位元素。 |
-| [validate.cpp](src/vulir/validate.cpp) | `checkFormat` 接受未完成的树。`checkSyntax` 对所有分支检查版本、作用域、端点、入口、依赖和来源。`validate` 与 `validateUnit` 提供抛异常接口。`headerOrder` 在依赖相同的情况下按原始单元顺序处理。 |
+| [diagnostic.hpp](src/vulir/diagnostic.hpp)、[navigation.cpp](src/vulir/navigation.cpp) | `ErrorCode` 统一整数和错误名。`Diagnostic` 携带消息、JSON Pointer、单元及节点 ID。[绑定](src/vulir/bind.cpp)和[特化](src/types/specialize.cpp)通过 [SourceRef](src/vulir/source_ref.hpp) 和 [LocatedError](src/vulir/location_error.hpp) 保留最内层来源。[异步连接](src/module/async.cpp)在生成实例名前检查维数和下标。`locate` 和 `visitElements` 遍历文档定位元素。 |
+| [validate.cpp](src/vulir/validate.cpp) | `checkFormat` 接受未完成的树。`checkSyntax` 对所有分支检查版本、作用域、端点、入口、依赖和来源。`validate` 与 `validateUnit` 提供抛异常接口。`checkAll` 有序收集独立错误并报告截断。`headerOrder` 在依赖相同的情况下按原始单元顺序处理。 |
 | [declaration.cpp](src/vulir/declaration.cpp)、[fields.cpp](src/vulir/fields.cpp) | 为每次特化生成独立可变的 `Declaration`。普通和异步端点、队列端、子实例选择器及维度直接传到模块静态化。声明序号与源码坐标分开，嵌套作用域、字段、绑定、哈希和复位代码已结构化。 |
 | [headers.cpp](src/vulir/headers.cpp)、[bind.cpp](src/vulir/bind.cpp) | 按依赖顺序从头文件节点直接绑定全局常量、类型及辅助代码。对模块和组件接口进行特化，生成 `VulBoundModule`。 |
 | [harness.cpp](src/vulir/harness.cpp) | 展开前分别求请求和测试台顶层实参并合并，展开后从节点读取测试台，匹配 REQUEST、SERVICE 及 QUERY 的静态签名。 |
 | [project.hpp](src/vulir/project.hpp)、[project.cpp](src/vulir/project.cpp) | `Project::assess` 按本次上下文报告 `Editable`、`Valid` 或 `Buildable`，后者调用真实后端。`check` 分级检查，独立可综合性检查预留。`analyze` 通过 `elaborate` 展开，按实际实例树返回文档中可达、不可达的模块单元 ID。`BuildOptions` 可临时覆盖入口、配置组件和目标。 |
 | [snapshot.hpp](src/vulir/snapshot.hpp)、[snapshot.cpp](src/vulir/snapshot.cpp)、[archive.hpp](src/vulir/archive.hpp) | 封存文档、规范化请求、组件选择、已读单元和二进制依赖。通过 [BuildSession](src/elaboration/session.cpp) 记录和离线重放，重放禁止执行生成器。 |
-| [view.cpp](src/vulir/view.cpp) | `Analysis::view`、`FrozenBuild::view` 返回独立的只读 JSON 视图，可查询实例、绑定、连接、端口、调度和资源摘要。 |
+| [view.cpp](src/vulir/view.cpp) | `Analysis::view`、`FrozenBuild::view` 返回独立的只读 JSON 视图，可查询实例、绑定、连接、端口、调度和资源摘要。`navigation()` 按声明、层级和坐标定位实例、端口及连接，区分实时修订和快照。 |
 | [emission.hpp](src/vulir/emission.hpp)、[generation.cpp](src/vulir/generation.cpp) | `EmitOptions`、`emitSim`、`emitRtl` 为命令行与内存接口共用。快照通过 `MemorySink` 或 `DirectorySink` 交付。库在独立临时目录中串行生成，`GeneratedFiles` 返回相对路径、文件字节和可执行文件名集合。 |
 
 [设计组件表](doc/vulir/02-components.md)按种类列出声明字段和允许位置。[工程操作表](doc/vulir/03-operations.md)列出内置命令和自注册方式。[计数器示例](doc/vulir/06-example.md)演示编辑、检查和生成。修改声明时同时核对字段表、文本读取、结构检查、特化和 [VULIR 回归](regression/vulir.py)。
+
+[改名回归](regression/vulir_rename.cpp) 对同一工程运行三路生成，与原始 C++ 事务核对。[模型基准](regression/vulir_bench.cpp) 测量热查询与单改、批改开销。
 
 ## src/vulcpp/
 
 - [project_parser.cpp](src/vulcpp/project_parser.cpp) 的 `readProject` 通过 `module_parser.cpp` 和 `test_parser.cpp` 扫描 TOP 和 PROJECT，确定顶层和工程目录。头文件查找优先级依次为命令行、Main PROJECT、Top PROJECT、Top 所在目录。头文件之间的 include 转成 ID 依赖。`Loader` 先构造完整临时 `Design`，再用一次 `ReplaceDesign` 装入 `vulir::Project`，装入完成后清空历史。
 - `projectSources` 按需遍历工程，跳过预制件目录和缓存，按模块名建立索引。顶层、测试台和头文件直接进入初始文档，其他模块经查找器按需返回并缓存。未引用的重名工程文件保留到引用时诊断。组件重名在导入时检查。见 [路径回归](regression/smoke_paths.py)。
 - [source_files.hpp](src/vulcpp/source_files.hpp) 校验各文件角色及扩展名，`common.cpp` 读取路径和覆盖参数。[declaration_args.cpp](src/vulcpp/declaration_args.cpp) 规范化位置参数、命名参数和缺省值，拒绝重复绑定与已弃用的拼写。
-- [reader.cpp](src/vulcpp/reader.cpp) 的 `readUnit` 递归读取 INTERFACE、VERSION、WHEN 等全部结构块。测试台实参与系统头单独保存。ROM 初始化路径留在环境中，节点仅保存槽名。
+- [reader.cpp](src/vulcpp/reader.cpp) 的 `readUnit` 递归读取 INTERFACE、VERSION、WHEN 等全部结构块。测试台实参与系统头单独保存。ROM 初始化路径留在环境中，节点仅保存槽名。`matchReload` 按图形来源或父级及名称匹配两次读入的声明。
 - [ir_fields.cpp](src/vulcpp/ir_fields.cpp) 读取成员、枚举、参数、哈希、交错 ARG/RESP、子实例选择器和异步端点。[pipeline_reader.cpp](src/vulcpp/pipeline_reader.cpp) 读取两种流水线的端点、固定请求级数与 STAGE 起始处的 STATE。
 
 ## src/elaboration/ 中的声明处理

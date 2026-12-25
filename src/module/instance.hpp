@@ -32,6 +32,7 @@ struct Definition;
 }
 
 struct VulStaticInstanceDecl {
+    vulir::SourceRef source;
     VulArguments arguments;
     std::shared_ptr<const VulElementBinding> element_binding;
     uint32_t clock_phase = 0;
@@ -64,6 +65,8 @@ struct VulStaticChildQueryUse {
 string concreteInstanceName(const string &name, const vector<ConfigRealValue> &indices);
 
 struct VulStaticModuleInstance {
+    vulir::SourceRef declarationSource, definitionSource;
+    std::map<string,vulir::SourceRef> portSources;
     VulBindings bindings;
     uint32_t clock_phase = 0;
     string clock_domain;

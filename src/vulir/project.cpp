@@ -54,10 +54,14 @@ VulStaticProject elaborate(const Design &design, const vulcomponent::Imports &im
                       fallback ? fallback(name) : std::nullopt;
         if (!result) return {};
         if (it == modules.end()) {
-            if (result->unit.kind != "module" || result->unit.name != name)
-                raiseDiagnostic(failure(ErrorCode::IR_IMPORT, "expected module " + name));
-            validateUnit(result->unit);
-            const auto &bundle = owned.emplace(name, UnitBundle::own("project/" + name, *result)).first->second;
+            auto key = projectSourceKey(name);
+            if (result->unit.kind != "module" || result->unit.name != name) {
+                auto error = failure(ErrorCode::IR_IMPORT, "expected module " + name, {}, result->unit.id);
+                error.sourceKey = key;
+                raiseDiagnostic(std::move(error));
+            }
+            validateSourceUnit(result->unit,key);
+            const auto &bundle = owned.emplace(name, UnitBundle::own(key, *result)).first->second;
             result.emplace(bundle.view());
         }
         paths.emplace(name, result->source().file);
@@ -231,6 +235,7 @@ Analysis Project::analyze(const BuildOptions &options) const {
     const auto backend = options.backendFor(doc);
     static std::atomic<uint64_t> nextRequest{1};
     Analysis result;
+    result.revision = revision();
     result.requestId = nextRequest.fetch_add(1, std::memory_order_relaxed);
     result.entry = doc.entry;
     try {

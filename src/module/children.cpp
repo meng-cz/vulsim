@@ -24,6 +24,7 @@ void staticalizeChildren(InstantiationContext &ctx) {
     for (const auto &inst : temp.instances) {
         VulErrorContextGuard _err{"Processing instance '" + inst.name + "'"};
         VulStaticInstanceDecl static_inst;
+        static_inst.source = inst.source;
         static_inst.name = inst.name;
         static_inst.module_name = inst.module_name;
         static_inst.clock_domain = inst.clock_domain;

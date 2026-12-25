@@ -49,15 +49,18 @@ realpath "$(verilator --getenv VERILATOR_ROOT)/include/verilated_types.h"
 
 | 测试程序 | 检查内容 |
 | --- | --- |
-| [vulir_editor](vulir_editor.cpp) | 仅链接模型，检查投影与深度、补丁的缺省和空值、结构顺序、复制映射及来源、条件歧义、连接与实例编辑、版本切换和批次回滚。可在 MODEL 配置运行 `cmake --build build-model --target vulir_editor --parallel 2 && build-model/vulir_editor`。真实 prodcon 的惰性和已装入引用查询在 `vulir_tests` 中覆盖。 |
+| [vulir_editor](vulir_editor.cpp) | 仅链接模型，检查投影与深度、补丁的缺省和空值、结构顺序、复制映射及来源、条件歧义、连接与实例编辑、版本切换和批次回滚。可在 MODEL 配置运行 `cmake --build build-model --target vulir_editor --parallel 2 && build-model/vulir_editor`。另覆盖工厂异常重试、字段定义、详细批次、结构改名、诊断、草稿、显式装入及索引失效。另检查 ROM 资源槽与代码写入、入口捕获、命令参数定位、草稿字节与诊断路径。真实 prodcon 的惰性和已装入引用查询在 `vulir_tests` 中覆盖。 |
+| [vulir_rename](vulir_rename.cpp) | 在同一个 Project 改名，原 C++ 记录事务，改名后 C++、原生 RTL、CIRCT 逐一核对。prodcon 核对 20 次提交和 10 行输出，[阵列短序列](array/Rename.utb) 核对 14 次提交和逐格结果。`--no-circt` 跳过 CIRCT。 |
 | [vulir_reader](vulir_reader.cpp) | 只链接文本前端和模型，检查符号表达式、未选分支和 UTF-16 坐标。 |
 | [vulir_native](vulir_native.cpp) | 直接链接 RTL 后端，手工构造没有源文件的设计并生成 RTL，检查头文件常量、类型、辅助代码位置和跨文件重名。[校验用例](vulir_validation.cpp) 核对格式与语法的边界、错误码、嵌套节点路径、ID 和异常接口。[特化用例](vulir_specialize.cpp) 核对绑定、局部类型、数组坐标、条件选择和 Tick 顺序与位置。 |
-| [vulir_tests](vulir_tests.cpp) | 检查测试台端口的语义错误定位以及示例、组件和回归工程的节点覆盖，对每个节点执行删除、查询、撤销、重做和来源恢复检查。移除源码信息后验证版本选择、接口预览、组件实现、跨时钟连接、[结构字段](vulir_fields.cpp)和[两类流水线](vulir_pipelines.cpp)。 |
+| [vulir_tests](vulir_tests.cpp) | 检查改名撤销、重解析匹配、原型复用、数组坐标、队列别名、外部来源键与本地 ID 冲突、连接下标、签名及测试台端口的语义错误定位以及示例、组件和回归工程的节点覆盖，对每个节点执行删除、查询、撤销、重做和来源恢复检查。移除源码信息后验证版本选择、接口预览、组件实现、跨时钟连接、[结构字段](vulir_fields.cpp)和[两类流水线](vulir_pipelines.cpp)。 |
 | [vulir_project](vulir_project.cpp) | 直接链接两个后端，核对 `Editable`、`Valid`、`Buildable` 在草稿重载、切换入口、可达性约束、切换后端、配置失败、撤销和重做时的判定。[操作用例](vulir_operations.cpp) 验证自定义命令、独立工程、子树编辑、来源恢复、失败回滚与撤销重做。[生成用例](vulir_generation.cpp) 仅凭返回的字节与可执行文件名重建两份工程，并检查后端出错时不会返回部分文件。 |
 
 脚本运行重建的 C++ 工程和 Verilator 工程，检查 8 位计数器均读出 `254 255 0 1`。它还比较文本与手工设计生成的计数器 RTL，比较前仅统一逻辑文件在临时目录中的路径。最后运行 prodcon 和混合 ARG/RESP 示例，逐拍检查握手、提交和响应结果。
 
 ### VULIR 跨进程重放与独立链接
+
+[编辑器基准](vulir_bench.cpp) 单独运行。用 `cmake --build build --parallel 4 --target vulir_bench` 构建，然后分别执行 `build/vulir_bench 1000` 和 `build/vulir_bench 10000`。每项预热一次后取 21 次中位数，峰值内存以 KiB 计。详见[工作区手册](../doc/vulir/09-workspace.md)。
 
 [重放回归](vulir_replay.py) 也由 lite 和 full 自动收集。默认使用 FULL 目录中的消费者。以下命令在[三个构建目录](../doc/vulir/07-snapshot.md)就绪后执行。
 

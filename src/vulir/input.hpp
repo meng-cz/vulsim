@@ -1,5 +1,6 @@
 #pragma once
 
+#include "source_ref.hpp"
 #include "model.hpp"
 
 #include <functional>
@@ -14,6 +15,7 @@ struct SourceInfo {
     std::map<string, Position> declarations;
     std::map<string, vector<Position>> code;
     vector<Position> actuals;
+    bool operator==(const SourceInfo &) const = default;
 };
 
 struct Environment {
@@ -22,6 +24,7 @@ struct Environment {
     std::map<string, vector<string>> simulation_headers; // package C++ dependencies by unit
     string project_dir;
     std::map<string, string> discover; // Only bare filenames imported by VulCPP.
+    bool operator==(const Environment &) const = default;
 };
 
 struct Design {
@@ -33,12 +36,16 @@ struct UnitView {
     const Unit &unit;
     const Environment &environment;
     const Document *document = nullptr;
+    string sourceKey;
     const SourceInfo &source() const {
         static const SourceInfo empty;
         auto found = environment.sources.find(unit.id);
         return found == environment.sources.end() ? empty : found->second;
     }
 };
+
+// Live analysis, explicit loading and offline replay share this identity.
+inline string projectSourceKey(const string &module) { return "project/" + module; }
 
 // Copy borrowed provider results before another call can invalidate them.
 struct UnitBundle {
@@ -60,7 +67,7 @@ struct UnitBundle {
         throw std::invalid_argument("Missing provider unit " + view.unit.id);
     }
     UnitView view() const {
-        return {design.document.units.at(selected), design.environment, &design.document};
+        return {design.document.units.at(selected), design.environment, &design.document, provider};
     }
 };
 

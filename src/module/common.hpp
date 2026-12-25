@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "vulir/source_ref.hpp"
 #include <cstdint>
 #include <string>
 #include <vector>

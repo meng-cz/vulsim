@@ -51,6 +51,7 @@ struct VulTempWire {
 };
 
 struct VulTempInstance {
+    vulir::SourceRef source;
     VulArguments arguments;
     std::shared_ptr<const VulElementBinding> element_binding;
     string clock_phase;
@@ -150,7 +151,10 @@ struct VulBoundModule {
     VulStaticConfigLib bound_constants;
     vector<VulTempAsyncPort> async_ports;
     vector<VulTempAsyncQueue> async_queues;
-    vector<pair<vulir::AsyncRef, vulir::AsyncRef>> async_connections;
+    struct AsyncConnection { vulir::AsyncRef left, right; vulir::SourceRef source; };
+    vector<AsyncConnection> async_connections;
+    vulir::SourceRef definitionSource;
+    std::map<string,vulir::SourceRef> portSources;
     vector<string> simulation_headers;
     bool interface_only = false;
     string name;
@@ -175,6 +179,7 @@ struct VulBoundModule {
     struct Connection {
         vulir::Endpoint from, to;
         VulDebugLoc source_loc;
+        vulir::SourceRef source;
     };
     vector<Connection> req_connections;
     vector<VulTempChildServiceUse> child_service_uses;

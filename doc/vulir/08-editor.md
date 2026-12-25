@@ -51,7 +51,7 @@ UnsetAttribute inferred{"cpu.port", "dims"};
 | 命令 | 效果 |
 | --- | --- |
 | `PatchNode{id,set,unset}` | 只修改指定字段。具名属性写作 `attrs.key`，其他字段直接用模型成员名。可修改 `fields`、`members`、`bindings`、端点和代码等有类型的值。 |
-| `PatchUnit{id,set,unset}` | 支持 `name`、`dependencies`、`actuals`、`includes`。更改名称后，调用方负责更新相应逻辑名称引用。 |
+| `PatchUnit{id,set,unset}` | 支持 `name`、`dependencies`、`actuals`、`includes`。直接修改名称后，调用方负责更新相应引用。需要预览和同步结构引用时，使用 [planRename](09-workspace.md)。 |
 | `SetAttribute{id,key,value}`、`UnsetAttribute{id,key}` | 操作单个字符串属性、`handshake`、`debug` 或 `dims`。表达式零写为字符串 `"0"`。 |
 | `SetCode{id,field,text,lang}` | `field` 取 `body`、`reset` 或 `init`。语言默认 `vulcpp`。传空文本保留空代码块，删除代码块用 `PatchNode{id,{},{"body"}}`。 |
 | `SetDimensions{id,dims}` | 传 `vector<string>{}` 表示显式标量，传 `std::nullopt` 删除字段。 |

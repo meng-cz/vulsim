@@ -1,0 +1,33 @@
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("./Top.vul");
+PROJECT(".");
+REQUEST(left, dims=[SIZE], ARG(Operand) value);
+REQUEST(up, dims=[SIZE], ARG(Operand) value);
+REQUEST(clear);
+QUERY(snapshot, MatrixState);
+
+SIMULATION() {
+    sim_reset();
+    left<0>(Operand{2, true});
+    up<0>(Operand{3, true});
+    sim_nextcycle();
+    for (int t = 0; t < 12; ++t) {
+        sim_nextcycle();
+        auto state = snapshot();
+        for (int i = 0; i < SIZE; ++i)
+            for (int j = 0; j < SIZE; ++j) {
+                auto count = (i == 0 && j == 0) ? 1u : 0u;
+                if (state[i][j].products != count || state[i][j].sum != 6 * count) std::abort();
+            }
+    }
+    clear();
+    sim_nextcycle();
+    if (snapshot()[0][0].sum != 0) std::abort();
+    std::printf("renamed array PASS\n");
+}

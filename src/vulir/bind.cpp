@@ -1,5 +1,6 @@
 #include "bind.hpp"
 #include "diagnostic.hpp"
+#include "location_error.hpp"
 #include "declaration.hpp"
 #include "types/specialize.hpp"
 #include "elaboration/module_handlers.hpp"
@@ -35,7 +36,7 @@ vector<string> unconditionalChildren(const Unit &unit) {
 }
 
 VulBoundModule bindModule(UnitView input, const std::unordered_map<string, string> &global_names,
-                         const VulBindingContext &binding, bool preview, optional<UnitView> external) {
+                         const VulBindingContext &binding, bool preview, optional<UnitView> external) try {
     if (input.unit.kind != "module" && input.unit.kind != "component_interface")
         raiseDiagnostic(failure(ErrorCode::IR_SCOPE, "Expected module or component interface"));
     const bool is_component_interface = preview || input.unit.kind == "component_interface";
@@ -43,6 +44,7 @@ VulBoundModule bindModule(UnitView input, const std::unordered_map<string, strin
     VCPPModuleContext context;
     context.binding = &binding;
     context.temp.name = input.unit.name;
+    context.temp.definitionSource = {input.sourceKey,input.unit.id,{}};
     context.temp.filepath = input.source().file;
     const auto &headers = input.environment.simulation_headers;
     if (auto found = headers.find(input.unit.id); found != headers.end())
@@ -52,7 +54,11 @@ VulBoundModule bindModule(UnitView input, const std::unordered_map<string, strin
     auto apply = [&](const vector<Declaration> &entries) {
         for (const auto &entry : entries) {
             VulErrorContextGuard guard("VULIR " + entry.id);
-            VCPPModuleHandlerRegistry::instance().run(context, entry);
+            withSource(entry.source,{},[&] {
+                VCPPModuleHandlerRegistry::instance().run(context, entry);
+            });
+            for (const auto &port : entry.portNames)
+                context.temp.portSources.try_emplace(port,entry.source);
         }
     };
     const auto &nodes = input.unit.decls;
@@ -63,9 +69,11 @@ VulBoundModule bindModule(UnitView input, const std::unordered_map<string, strin
         auto source = external.value_or(input);
         context.temp.filepath = source.source().file;
         VulErrorContextGuard guard{"binding interface " + source.unit.id};
-        auto entries = embedded ? lowerDeclarations(input, nodes.front().decls) : lowerDeclarations(source);
-        vulgeneric::specialize(entries, context, vulgeneric::Scope::Interface);
-        apply(entries);
+        withSource({source.sourceKey,source.unit.id,{}},{},[&] {
+            auto entries = embedded ? lowerDeclarations(input, nodes.front().decls) : lowerDeclarations(source);
+            vulgeneric::specialize(entries, context, vulgeneric::Scope::Interface);
+            apply(entries);
+        });
         context.temp.filepath = input.source().file;
     }
     context.temp.interface_only = is_component_interface;
@@ -94,5 +102,7 @@ VulBoundModule bindModule(UnitView input, const std::unordered_map<string, strin
     }
     vulgeneric::canonicalizePorts(context.temp, binding.global_bundles);
     return std::move(context.temp);
+} catch (...) {
+    rethrowWithSource({input.sourceKey,input.unit.id,{}});
 }
 } // namespace vulir
