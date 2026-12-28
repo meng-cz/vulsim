@@ -1,10 +1,10 @@
 #include "session.hpp"
+#include "vulir/static/capture_bridge.hpp"
 #include "project.h"
 #include "component/package.hpp"
 #include "elaboration/definition.hpp"
 #include "type.h"
 #include "component/generator_detail.hpp"
-#include "instance_graph.h"
 #include "cppparse/source.hpp"
 #include <regex>
 
@@ -173,24 +173,54 @@ void checkExternalNames(const VulStaticProject &project) {
         }
     }
     if (!project.top_module_instance) return;
-    auto definitions = groupModuleDefinitions(project.top_module_instance);
-    for (const auto &group : definitions) {
-        const auto &m = *group.instances.front();
-        if (!m.definition->external()) continue;
-        const auto &impl = m.component->implementation;
-        auto file = m.component->package->root / impl.source;
-        if (!names.contains(impl.rtl_module) && !m.component->package->legacy)
+    // Register all legacy entry names before comparing generated names.
+    const auto nodes = vulir::statics::preorder(project);
+    for (const auto &node : nodes) {
+        if (!node->definition->external()) continue;
+        const auto &impl = node->component->implementation;
+        auto file = node->component->package->root / impl.source;
+        if (!names.contains(impl.rtl_module) && !node->component->package->legacy)
             throw VulException("E_INTERFACE: missing SV module " + impl.rtl_module + " in " + file.string());
         declare(impl.rtl_module,file);
     }
-    // Legacy entry names can differ from the source's first declaration.
-    // Register all of them before checking names generated for ancestors.
-    for (const auto &group : definitions) {
-        const auto &m = *group.instances.front();
-        if (m.definition->external()) continue;
-        if (auto conflict = names.find(m.rtlConcreteClassName()); conflict != names.end())
+    if (names.empty()) return;
+    auto check = [&](const Instance &m, const string &name) {
+        if (auto conflict = names.find(name); conflict != names.end())
             throw VulException("E_SYMBOL: Generated RTL name conflicts with component module at " +
                                m.concatInstancePath("::") + " in " + conflict->second.string());
+    };
+
+    // The first member of each canonical path always gets the unsuffixed
+    // spelling. Only a possible suffix collision requires the static planner.
+    bool possible = false;
+    std::set<vector<string>> seen;
+    for (const auto &node : nodes) {
+        const bool first = seen.emplace(node->normalizedInstancePath()).second;
+        if (node->definition->external()) continue;
+        const auto base = node->simClassName();
+        if (first) check(*node, base);
+        else {
+            const auto prefix = base + "__v";
+            auto it = names.lower_bound(prefix);
+            possible |= it != names.end() && it->first.starts_with(prefix);
+        }
+    }
+    if (!possible) return;
+
+    // File IDs are one-to-one with logical output paths. No staging, file reads
+    // or separate variant-equivalence rules are needed during analysis.
+    Json doc{{"target",{{"route","rtl"}}},{"instances",Json(nodes.size(),Json::object())}};
+    auto &rows = doc.at("instances");
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        auto &assets = rows[i]["assets"] = Json::object();
+        for (const auto &rom : nodes[i]->roms) assets[rom.slot] = rom.resource->output;
+    }
+    vulir::statics::captureDefinitions(doc, project, nodes);
+    vulir::statics::captureTree(doc, project, nodes);
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        const auto variant = rows[i].at("variant").get<uint32_t>();
+        if (variant && !nodes[i]->definition->external())
+            check(*nodes[i], nodes[i]->simClassName() + "__v" + std::to_string(variant));
     }
 }
 } // namespace vulcomponent

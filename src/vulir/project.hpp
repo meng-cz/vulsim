@@ -24,6 +24,8 @@ struct BuildOptions : EmitOptions {
     vulcomponent::Imports imports;
     vulcomponent::PackageReader packages;
     std::filesystem::path config_dir = "config";
+    std::map<string, std::filesystem::path> driver_headers; // Logical driver include -> source file.
+    std::filesystem::path driver_header_root; // Draft's local include directory, when available.
     std::ostream *explain = nullptr;
     bool require_reachable = false;
     // Optional generation token for host-managed providers (e.g. an editor buffer store).
@@ -35,18 +37,6 @@ struct BuildOptions : EmitOptions {
         return backend.value_or(selected && selected->harness ?
             VulComponentBackend::Simulation : VulComponentBackend::RTL);
     }
-};
-
-// A snapshot of the highest state reached for this request. A failed
-// generation may have passed all semantic checks. No result is reused
-// across edits, undo/redo, different options or changes to dependencies.
-struct ProjectStatus {
-    ProjectState state = ProjectState::Editable;
-    Diagnostic status;
-    optional<Entry> entry;
-    optional<vulcomponent::BuildTarget> target;
-    uint64_t requestId = 0; // Process-local, never part of a snapshot or cache key.
-    bool ok() const noexcept { return status.ok(); }
 };
 
 struct EffectiveActual {
@@ -83,11 +73,6 @@ struct Analysis : ProjectStatus {
     EffectiveActuals actuals;
     DesignView view() const;
     vector<string> reachable, unreachable; // module unit IDs in document order
-};
-
-struct GeneratedFiles : ProjectStatus {
-    std::map<string, string> files; // normalized relative path -> binary-safe contents
-    std::set<string> executables;
 };
 
 // The combined dispatcher is only linked by clients that need both backends.

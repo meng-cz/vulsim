@@ -4,7 +4,7 @@
 #include "vcpp.hpp"
 #include "vulcpp/convert.hpp"
 #include "vulir/draft.hpp"
-#include "vulir/snapshot.hpp"
+#include "vulir/static_capture.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -95,6 +95,8 @@ Session::Session(const Input &input) : imports_(input.components, input.librarie
     auto design = load(input, imports_);
     check(vulir::checkSyntax(design.document));
     if (!design.document.entry) throw std::invalid_argument("Missing project entry");
+    if (!input.ir.empty()) header_root_ = fs::absolute(input.ir).parent_path();
+    for (const auto &[name, path] : input.headers) headers_.emplace(name, fs::absolute(path));
     resources_ = bindAssets(design, input);
     check(project_.execute(vulir::ReplaceDesign{std::move(design)}).status);
     project_.clearHistory();
@@ -108,6 +110,8 @@ vulir::BuildOptions Session::options(const string &backend, const fs::path &out)
     opts.library = (bin_ / "vullib").string();
     opts.config_dir = bin_ / "config";
     opts.imports = imports_;
+    opts.driver_header_root = header_root_;
+    opts.driver_headers = headers_;
     opts.packages = vulcpp::readPackage;
     opts.backend = backend == "sim" ? VulComponentBackend::Simulation : VulComponentBackend::RTL;
     opts.circt = backend == "circt";
@@ -141,6 +145,19 @@ string Session::exportSnapshot(const string &backend, const fs::path &out) const
     auto snapshot = vulir::captureSnapshot(project_.readRevision(), options(backend, dest));
     vulir::saveSnapshot(snapshot, dest);
     return snapshot.id();
+}
+
+string Session::exportStatic(const string &backend, const fs::path &out) const {
+    const auto dest = outputDirectory(out);
+    auto snapshot = vulir::freezeStatic(project_.readRevision(), options(backend, dest));
+    vulir::saveStatic(snapshot, dest);
+    return snapshot.id();
+}
+
+void buildStatic(const fs::path &snapshot, const fs::path &out) {
+    vulir::DirectorySink sink(outputDirectory(out));
+    auto saved = vulir::loadStatic(snapshot);
+    check(vulir::emitStatic(saved, sink).status);
 }
 
 void replay(const fs::path &snapshot, const fs::path &out) {

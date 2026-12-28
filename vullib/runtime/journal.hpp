@@ -105,7 +105,7 @@ public:
         if (!(replay && drive)) for (unsigned i = 0; i < Width; ++i) {
             bool bit;
             if constexpr (native) bit = (Raw(value) >> i) & 1U;
-            else bit = value.get_bit(i);
+            else bit = value.pick(i);
             if (bit) bits[Width - 1 - i] = '1';
         }
         if (key.compare(0, 6, "query.") == 0) {
@@ -121,7 +121,7 @@ public:
                     for (char bit : saved) raw = (raw << 1) | (bit == '1');
                     value = static_cast<T>(raw);
                 } else {
-                    for (unsigned i = 0; i < Width; ++i) value.set_bit(i, saved[Width-1-i] == '1');
+                    for (unsigned i = 0; i < Width; ++i) value.pick(i) = saved[Width-1-i] == '1';
                 }
             }
         }

@@ -16,7 +16,7 @@
 
 #include "errormsg.hpp"
 #include "module/instance.hpp"
-#include "project.h"
+#include "emission_project.hpp"
 #include "trace.hpp"
 
 #include <cctype>
@@ -180,7 +180,7 @@ struct BreakTarget {
 };
 using BreakTargets = std::map<std::string, BreakTarget>;
 
-inline BreakTargets collectBreakTargets(const VulStaticProject &project, const VulTraceTable &table) {
+inline BreakTargets collectBreakTargets(const VulConcreteProject &project, const VulTraceTable &table) {
     BreakTargets targets;
     std::deque<shared_ptr<VulStaticModuleInstance>> todo{project.top_module_instance};
     while (!todo.empty()) {

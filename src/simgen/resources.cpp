@@ -13,7 +13,6 @@
 // limitations under the License.
 
 #include "detail.hpp"
-#include "component/package.hpp"
 #include "debugmap.hpp"
 
 namespace simgen {

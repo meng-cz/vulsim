@@ -14,23 +14,14 @@
 
 #pragma once
 
-#include "module/common.hpp"
+#include "vulir/static/ports.hpp"
 
 namespace rtlgen::detail {
-
-struct AsyncPin {
-    string name;
-    uint32_t width;
-    bool input;
-    string type;
-};
-
-string asyncPortBase(const string &name);
-vector<AsyncPin> asyncPins(bool enq, uint32_t lanes, uint32_t bits);
-
-string reqservVldPort(const string &reqserv_name);
-string reqservRdyPort(const string &reqserv_name);
-string reqservArgPort(const string &reqserv_name, const string &arg_name);
-string queryPort(const string &query_name);
-
+using vulir::statics::AsyncPin;
+using vulir::statics::asyncPortBase;
+using vulir::statics::asyncPins;
+using vulir::statics::reqservVldPort;
+using vulir::statics::reqservRdyPort;
+using vulir::statics::reqservArgPort;
+using vulir::statics::queryPort;
 } // namespace rtlgen::detail

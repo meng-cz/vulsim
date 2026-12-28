@@ -108,9 +108,11 @@ struct VulStaticModuleInstance {
     VulStaticConfigLib local_consts;
     VulStaticBundleLib local_bundles;
 
-    unordered_map<ReqServName, VulStaticReqServ>      requests;
-    unordered_map<ReqServName, VulStaticReqServ>      services;
-    unordered_map<ReqServName, VulStaticQuery>        queries;
+    // Generators enumerate ports by name. Logic and child declarations below
+    // are lookup-only during emission. Their actual order comes from the plans.
+    std::map<ReqServName, VulStaticReqServ>      requests;
+    std::map<ReqServName, VulStaticReqServ>      services;
+    std::map<ReqServName, VulStaticQuery>        queries;
 
     vector<VulStaticRegister> registers;
     vector<VulStaticPipeline> pipelines;
@@ -145,6 +147,13 @@ struct VulStaticModuleInstance {
     InstanceName instance_decl_name; // empty for top / synthetic instances
     vector<ConfigRealValue> instance_array_indices; // empty for scalar instance or top
 
+    // Static snapshots retain the lowered ticks, without the original STAGE declarations.
+    bool hasStagedPipeline() const {
+        if (!staged_pipelines.empty()) return true;
+        for (const auto &tick : tick_blocks)
+            if (!tick.staged_pipeline.empty()) return true;
+        return false;
+    }
     bool clockBoundary() const;
     int requestPipelineLastStage(const VulStaticPipeline &pipe) const;
     int maxRequestPipelineLatency() const;

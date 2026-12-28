@@ -239,7 +239,7 @@ const BuildSession::Draft &BuildSession::parse(const Source &src, const VulArgum
         if (archive) archive->interfaces.emplace(draft.public_file, logical);
         const auto path = fs::path("interfaces") / src.name / (request.at("semantic_key").get<string>() + ".vul");
         if (binding.trace) trace_files[draft.public_file.string()] = path.generic_string();
-        if (lookup && !target.release) project.component_debug_sources[draft.public_file.string()] = path;
+        if (lookup && !target.release) project.component_debug_paths[draft.public_file.string()] = path;
         if (describeParameters(publicUnit(*src.package, draft.public_file)) != request.at("schema"))
             throw VulException("E_GENERATOR: describe must preserve the declared parameter schema");
         draft.module = read(draft.public_file);
@@ -556,7 +556,7 @@ void BuildSession::collect() {
         const bool debug = lookup && !target.release;
         const bool archive = pkg->origin.extension() == ".vulcomp" && pkg->artifact_key.empty();
         auto preserve = [&](const fs::path &file) {
-            project.component_debug_sources[(pkg->root / file).string()] = pkg->outputPath() / file;
+            project.component_debug_paths[(pkg->root / file).string()] = pkg->outputPath() / file;
         };
         if (debug && archive) {
             for (const auto &file : pkg->interface_headers) preserve(file);

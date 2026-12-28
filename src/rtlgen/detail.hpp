@@ -129,6 +129,6 @@ void _procQueues(RTLGenContext &ctx);
 void emitAsyncQueues(RTLGenContext &ctx);
 void bindAsyncChild(RTLGenContext &ctx, const VulStaticModuleInstance &child,
                     const vector<const VulAsyncRoute *> &routes, vector<string> &bindings);
-void _procBRAMAndROM(RTLGenContext &ctx, const string &project_dir);
+void _procBRAMAndROM(RTLGenContext &ctx);
 
 } // namespace rtlgen::detail

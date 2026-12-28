@@ -1,24 +1,8 @@
 #include "vulir/location_error.hpp"
 #include "instance_graph.h"
-#include "elaboration/definition.hpp"
 #include "configexpr.hpp"
 #include "module/instance.hpp"
 #include <array>
-
-ConcreteChildIndex::ConcreteChildIndex(const VulStaticModuleInstance &parent) {
-    nodes.reserve(parent.children.size());
-    for (const auto &child : parent.children) {
-        const auto &name = child->instance_path.back();
-        if (!nodes.emplace(name, child).second)
-            throw VulException("Duplicate concrete child instance: " + name);
-    }
-}
-
-const shared_ptr<VulStaticModuleInstance> &ConcreteChildIndex::at(const string &name) const {
-    auto found = nodes.find(name);
-    if (found == nodes.end()) throw VulException("Concrete child instance not found: " + name);
-    return found->second;
-}
 
 namespace {
 using Coordinates = std::array<ConfigRealValue, 2>;
@@ -160,43 +144,4 @@ void materializeLocalConnections(VulStaticModuleInstance &module) {
             }
         }
     }
-}
-
-vector<ModuleDefinition> groupModuleDefinitions(const shared_ptr<VulStaticModuleInstance> &root) {
-    vector<ModuleDefinition> definitions;
-    struct Variants {
-        // Private children from different implementations may share both path and parameters.
-        std::map<std::tuple<vulcomponent::DefinitionId, string>, size_t> by_parameters;
-        size_t next_suffix = 0;
-    };
-    std::map<vector<string>, Variants> by_path;
-    size_t next_index = 0;
-    // Equal implementations and parameters at one declaration give identical subtrees. Preorder keeps
-    // relative child offsets constant even when other variants have different sizes.
-    auto visit = [&](auto &self, const shared_ptr<VulStaticModuleInstance> &node) -> void {
-        node->preorder_index = next_index++;
-        auto &variants = by_path[node->normalizedInstancePath()];
-        // The parent can specialize an inferred ASYNC port or a clock ratio
-        // even when two instances have identical local parameters.
-        string binding = std::to_string(node->clock_id) + (node->clockBoundary() ? "b" : "");
-        for (const auto &[name, port] : node->async_ports)
-            binding += "|" + name + ":" + port.type.toString() + ":" + std::to_string(port.width);
-        auto [entry, inserted] = variants.by_parameters.emplace(
-            std::make_tuple(node->definition->id, binding), definitions.size());
-        if (inserted) {
-            // A sibling can legally be named e.g. "lane__v1". Leave its name
-            // and RTL output path available when assigning variant suffixes.
-            do {
-                node->definition_variant = variants.next_suffix++;
-            } while (node->definition_variant &&
-                     node->requireParent()->instances.contains(node->instance_decl_name + node->definitionSuffix()));
-            definitions.emplace_back();
-        } else {
-            node->definition_variant = definitions[entry->second].instances.front()->definition_variant;
-        }
-        definitions[entry->second].instances.push_back(node);
-        for (const auto &child : node->children) self(self, child);
-    };
-    visit(visit, root);
-    return definitions;
 }

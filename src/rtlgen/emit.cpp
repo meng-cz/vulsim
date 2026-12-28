@@ -12,18 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "vulir/emission.hpp"
+#include "vulir/emission_inputs.hpp"
 
-#include "component/package.hpp"
 #include "component_debug.hpp"
 #include "debugmap.hpp"
-#include "elaboration/definition.hpp"
+#include "module/definition.hpp"
 #include "instance_graph.h"
 #include "module/instance.hpp"
-#include "project.h"
+#include "emission_project.hpp"
 #include "resource_utils.hpp"
 #include "rtlgen.h"
-#include "simgen/headers.hpp"
+#include "emission/headers.hpp"
 #include "vullib.hpp"
 
 #include <cerrno>
@@ -404,7 +403,7 @@ int emitModule(rtlgen::RTLGenResult &codes, const VulStaticModuleInstance &modul
     return 0;
 }
 
-void writeVerilatorScript(const std::filesystem::path &script_path, const std::string &top_module_name) {
+void writeVerilatorScript(const std::filesystem::path &script_path, const std::string &top_module_name, bool driver_files) {
     std::ofstream script(script_path);
     if (!script.is_open()) {
         throw VulException("Failed to create Verilator run script.");
@@ -439,7 +438,7 @@ void writeVerilatorScript(const std::filesystem::path &script_path, const std::s
               "if [[ \"${VULCOMP_DRIVER_MODE:-}\" != run ]]; then\n"
               "echo \"Building Verilator simulation; log: $BUILD_LOG\"\n"
               "if verilator --cc --exe --build --top-module " << top_module_name
-           << " --Mdir obj_dir -CFLAGS '-std=c++20' \"${COMPONENT_ARGS[@]}\" \"${RTL_FILES[@]}\" \"$DRIVER_SOURCE\" >\"$BUILD_LOG\" 2>&1; then\n"
+           << " --Mdir obj_dir -CFLAGS '-std=c++20" << (driver_files ? " -I.." : "") << "' \"${COMPONENT_ARGS[@]}\" \"${RTL_FILES[@]}\" \"$DRIVER_SOURCE\" >\"$BUILD_LOG\" 2>&1; then\n"
               "  :\n"
               "else\n"
               "  status=$?\n"
@@ -490,7 +489,7 @@ void writeVerilatorScript(const std::filesystem::path &script_path, const std::s
 
 namespace vulir {
 
-void validateRtlDriver(const VulStaticProject &project, const EmitOptions &options) {
+void validateRtlDriver(const VulConcreteProject &project, const EmitOptions &options) {
     if (!project.top_module_instance)
         raiseDiagnostic(failure(ErrorCode::IR_ENTRY, "RTL generation requires a top module", "/entry/top"));
     if (options.test_driver && !project.sim_top)
@@ -507,10 +506,10 @@ void validateRtlDriver(const VulStaticProject &project, const EmitOptions &optio
     }
 }
 
-void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
+void emitRtl(const VulEmissionProject &project, const std::filesystem::path &out_path,
              const EmitOptions &options, const PipelineTimingConfig &timing) try {
     validateRtlDriver(project, options);
-    const auto &proj_dir = project.project_dir_path;
+    if (!project.emission_inputs) throw VulException("Missing RTL emission inputs");
     auto *events = options.events;
     const bool release = options.release;
     const bool test_driver = options.test_driver;
@@ -528,18 +527,14 @@ void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
     const ComponentDebugSources debug_sources(project, out_path);
     if (!project.component_lock.empty() && !release)
         writeLinesToFile({project.component_lock}, (out_path / "components.lock.json").string());
-    if (!project.used_components.empty()) {
+    {
         VulErrorContextGuard guard("writing component RTL file list");
         vector<string> file_list;
-        for (const auto &[name, files] : project.used_components) {
-            const auto &package = project.components.at(name);
-            package->copyFiles(files, out_path);
-            if (files.sources.empty()) continue;
-            file_list.push_back("+incdir+" + package->outputPath().generic_string());
-            for (const auto &file : files.sources)
-                file_list.push_back("\"" + (package->outputPath() / file).generic_string() + "\"");
+        for (const auto &unit : copyCompilationInputs(project, out_path)) {
+            for (const auto &dir : unit.include_dirs) file_list.push_back("+incdir+" + dir);
+            for (const auto &file : unit.sources) file_list.push_back("\"" + file + "\"");
         }
-        if (release && events) {
+        if (release && events && !file_list.empty()) {
             *events << "[vulrtlgen] Component compilation order and include paths relative to the output directory:\n";
             for (const auto &line : file_list) *events << line << '\n';
         }
@@ -561,7 +556,7 @@ void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
             project.global_configlib,
             project.global_bundlelib,
             project.global_helper_codes,
-            release, mod_instance->component ? mod_instance->component->package->root.string() : proj_dir,
+            release,
             project.global_helper_debug
         );
         if (!project.component_debug_sources.empty()) {
@@ -626,7 +621,8 @@ void emitRtl(VulStaticProject &project, const std::filesystem::path &out_path,
 
     if (test_driver) {
         VulErrorContextGuard _err("generating Verilator run script");
-        writeVerilatorScript(out_path / "run.sh", project.top_module_instance->simClassName());
+        writeVerilatorScript(out_path / "run.sh", project.top_module_instance->simClassName(),
+                             project.emission_inputs->driver_files);
     }
 
     const std::filesystem::path absolute_out_path =

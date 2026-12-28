@@ -1,5 +1,6 @@
 #pragma once
 
+#include "artifacts.hpp"
 #include "edit_plan.hpp"
 #include "validate.hpp"
 #include <limits>
@@ -134,12 +135,7 @@ template<class Op, class Handler> struct RegisterOperation {
 };
 
 
-// Editable is the invariant maintained by execute/undo/redo. Stronger
-// guarantees belong to a particular evaluation, never to the document.
-enum class ProjectState { Editable, Valid, Buildable };
-struct ProjectStatus;
 struct BuildOptions;
-struct GeneratedFiles;
 struct Analysis;
 
 struct Revision {

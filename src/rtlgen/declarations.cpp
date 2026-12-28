@@ -14,7 +14,7 @@
 
 #include "detail.hpp"
 #include "common.hpp"
-#include "simgen/headers.hpp"
+#include "emission/headers.hpp"
 #include "debugmap.hpp"
 #include <filesystem>
 #include <limits>

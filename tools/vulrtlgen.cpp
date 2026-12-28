@@ -19,7 +19,7 @@
 #include "config_dir.hpp"
 #include "pipeline_config.hpp"
 #include "output_dir.hpp"
-#include "vulir/emission.hpp"
+#include "vulir/generation.hpp"
 
 #include <charconv>
 #include <filesystem>
@@ -86,7 +86,7 @@ static int runVulRTLGen(int argc, char * argv[]) {
     }
 
     auto imports = componentImports(parser);
-    vulir::EmitOptions options;
+    vulir::BuildOptions options;
     options.events = &std::cout;
     options.release = parser.get<bool>("--release") || imports.target.release;
     options.circt = parser.get<bool>("--circt");
@@ -103,13 +103,16 @@ static int runVulRTLGen(int argc, char * argv[]) {
     bool force = parser.get<bool>("--force");
     options.processes = positiveCount(parser.get<std::string>("-j"), "-j");
     const auto config_dir = configDirectory(parser, argv[0], out_dir);
-    const auto timing = loadPipelineConfig(config_dir / "pipeline-delays.json");
+    options.config_dir = config_dir;
+    // Reject an invalid profile before --force can modify an existing output.
+    loadPipelineConfig(config_dir / "pipeline-delays.json");
 
     if (top_file.empty() && main_file.empty()) {
         std::cerr << "Error: Specify -t/--top, -m/--main, or a TestMain with TOP(...)." << std::endl;
         return 1;
     }
     VulErrorContextGuard _err{"generating project from " + (!proj_dir.empty() ? proj_dir : (main_file.empty() ? top_file : main_file))};
+    imports.target.backend = "rtl";
     imports.target.route = options.circt ? "circt" : "native";
     imports.target.release = options.release;
     VulStaticProject project = parseVcppStaticProject(proj_dir, top_file, main_file, imports, VulComponentBackend::RTL, options.library,
@@ -124,12 +127,17 @@ static int runVulRTLGen(int argc, char * argv[]) {
 
     std::filesystem::path out_path(out_dir);
     imports.validateOutputPath(out_path);
+    auto input = vulir::detail::prepare(project, options, imports.target);
+    // CLI diagnostics identify the deployed profile. Replays use its logical path.
+    input.timingSource = config_dir / "pipeline-delays.json";
     if (!prepareOutputDirectory(out_path, out_dir, force)) {
         return 1;
     }
 
     writeComponentReport(imports,project.component_report);
-    vulir::emitRtl(project, out_path, options, timing);
+    const auto root = std::filesystem::canonical(out_path);
+    vulir::statics::generateRtl(input, root);
+    vulir::statics::finishRtl(input, root);
     return 0;
 }
 

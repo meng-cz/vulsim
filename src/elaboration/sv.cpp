@@ -1,7 +1,7 @@
 #include "session.hpp"
 #include "component/package.hpp"
 #include "component/generator_detail.hpp"
-#include "rtl_ports.hpp"
+#include "vulir/static/pins.hpp"
 
 #include <libxml/parser.h>
 #include <fstream>
@@ -12,44 +12,7 @@
 namespace vulcomponent {
 
 Json svPins(const Json &spec) {
-    using namespace rtlgen::detail;
-    Json pins = Json::array();
-    std::set<string> seen;
-    auto add = [&](const string &name, uint32_t width, bool input, uint32_t count = 0) {
-        if (!seen.insert(name).second) throw VulException("E_INTERFACE: duplicate ABI pin " + name);
-        pins.push_back({{"name",name}, {"input",input}, {"width",width}, {"count",count}});
-    };
-    add("clk", 1, true);
-    add("rstn", 1, true);
-    for (bool service : {false,true}) {
-        for (const auto &transaction : spec.at(service ? "services" : "requests")) {
-            const auto name = transaction.at("name").get<string>();
-            const auto &shape = transaction.at("dimensions");
-            uint32_t count = shape.empty() ? 0 : 1;
-            for (auto &d : shape) {
-                const auto dim = d.get<uint64_t>();
-                if (!dim || dim > UINT32_MAX / count)
-                    throw VulException("E_INTERFACE: invalid dimensions of " + name);
-                count *= dim;
-            }
-            add(reqservVldPort(name), 1, service, count);
-            if (transaction.at("handshake").get<bool>()) add(reqservRdyPort(name), 1, !service, count);
-            for (const auto &arg : transaction.at("arguments"))
-                add(reqservArgPort(name, arg.at("name").get<string>()), arg.at("width").get<uint32_t>(),
-                    service == (arg.at("direction") == "ARG"), count);
-        }
-    }
-    for (const auto &query : spec.at("queries"))
-        add(queryPort(query.at("name").get<string>()), query.at("width").get<uint32_t>(), false);
-    for (const auto &port : spec.at("async_ports")) {
-        auto name = port.at("name").get<string>();
-        if (!port.contains("element_width") || !port.at("width").get<uint32_t>())
-            throw VulException("E_BIND: unresolved ASYNC pin " + name);
-        for (const auto &pin : asyncPins(port.at("direction") == "enq", port.at("width").get<uint32_t>(),
-                                         port.at("element_width").get<uint32_t>()))
-            add(asyncPortBase(name) + pin.name, pin.width, pin.input);
-    }
-    return pins;
+    return vulir::statics::svPins(spec);
 }
 
 // Resolve shape mappings once per specialization. Use the frozen ABI, not a
@@ -95,64 +58,6 @@ void bindSVShapes(Definition &def, const Implementation &impl, const Json &reque
 }
 
 namespace {
-bool tie(const string &value) {
-    return value == "1'b0" || value == "1'b1";
-}
-
-string mapped(const Definition &def, const string &pin) {
-    const auto found = def.pins.find(pin);
-    if (found == def.pins.end()) return pin;
-    if (tie(found->second)) throw VulException("E_INTERFACE: constant overrides public pin " + pin);
-    return found->second;
-}
-} // namespace
-
-vector<string> svInstance(const Definition &def, const string &instance, vector<string> bindings) {
-    // Rename all pins simultaneously, including permutations such as a <-> b.
-    std::set<string> used, actual;
-    for (auto &binding : bindings) {
-        const auto formal = binding.substr(1, binding.find('(') - 1);
-        const auto name = mapped(def, formal);
-        used.insert(formal);
-        if (!actual.insert(name).second)
-            throw VulException("E_INTERFACE: duplicate SV binding of " + name);
-        binding.replace(1, formal.size(), name);
-    }
-    for (const auto &[pin, value] : def.pins) {
-        if (tie(value)) {
-            if (!actual.insert(pin).second)
-                throw VulException("E_INTERFACE: duplicate tie on mapped SV pin " + pin);
-            bindings.push_back("." + pin + "(" + value + ")");
-        } else if (!used.contains(pin)) {
-            throw VulException("E_INTERFACE: unknown VUL pin " + pin);
-        }
-    }
-    for (const auto &[pin,shape] : def.inactive_pins) {
-        if (!actual.insert(pin).second)
-            throw VulException("E_INTERFACE: duplicate inactive pin " + pin);
-        string value;
-        if (shape.input) value = shape.array ? "'{default:'0}" : "'0";
-        bindings.push_back("." + pin + "(" + value + ")");
-    }
-    string parameters;
-    for (const auto &[parameter, value] : def.rtl_parameters) {
-        if (!parameters.empty()) parameters += ", ";
-        auto literal = std::to_string(value);
-        if (value < std::numeric_limits<int32_t>::min()) literal.insert(1, "64'sd");
-        else if (value > std::numeric_limits<int32_t>::max()) literal.insert(0, "64'sd");
-        parameters += "." + parameter + "(" + literal + ")";
-    }
-    vector<string> lines;
-    lines.reserve(bindings.size() + 2);
-    lines.push_back(def.rtl_module + (parameters.empty() ? "" : " #(" + parameters + ")") +
-                    " " + instance + " (\n");
-    for (size_t i = 0; i < bindings.size(); ++i)
-        lines.push_back("  " + bindings[i] + (i + 1 == bindings.size() ? "\n" : ",\n"));
-    lines.push_back(");\n");
-    return lines;
-}
-
-namespace {
 using PinShapes = std::map<string,string>;
 
 PinShapes writeWrapper(const Definition &def, const Json &spec,
@@ -163,7 +68,7 @@ PinShapes writeWrapper(const Definition &def, const Json &spec,
     PinShapes expected;
     for (const auto &pin : svPins(spec)) {
         const auto name = pin.at("name").get<string>();
-        const auto port = mapped(def, name);
+        const auto port = mappedSvPin(def, name);
         const auto signal = "p" + std::to_string(bindings.size());
         const auto count = pin.at("count").get<uint32_t>();
         const auto width = pin.at("width").get<uint32_t>();
@@ -177,7 +82,7 @@ PinShapes writeWrapper(const Definition &def, const Json &spec,
         bindings.push_back("." + name + "(" + signal + ")");
     }
     for (const auto &[name, value] : def.pins)
-        if (tie(value)) expected[name] = "input";
+        if (isSvTie(value)) expected[name] = "input";
     for (const auto &[name, shape] : def.inactive_pins) {
         expected[name] = shape.input ? "input" : "output";
         if (shape.array) expected[name] += "[0:0]";

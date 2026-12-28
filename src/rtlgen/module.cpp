@@ -112,7 +112,6 @@ RTLGenResult genModuleRTL(
     const VulStaticBundleLib &bundlelib,
     const vector<string> &global_helper_codes,
     bool release,
-    const string &project_dir,
     const VulDebugLocs &global_helper_debug
 ) {
     VulStaticConfigLib local_configlib = configlib;
@@ -143,7 +142,7 @@ RTLGenResult genModuleRTL(
     RTLGenResult result;
     _procConstAndBundle(ctx, result.config_header);
     _procWires(ctx);
-    if (!module.staged_pipelines.empty()) {
+    if (module.hasStagedPipeline()) {
         // Direct sources are always present, including before the first edge.
         // Suppress their combinational request valid pins during reset.
         ctx.hls_arguments.push_back("const bool __vul_sp_rstn");
@@ -158,7 +157,7 @@ RTLGenResult genModuleRTL(
     _procLinkedLists(ctx);
     _procMaps(ctx);
     _procQueues(ctx);
-    _procBRAMAndROM(ctx, project_dir);
+    _procBRAMAndROM(ctx);
     vector<string> usage_lines = ctx.hls_blocks;
     usage_lines.insert(usage_lines.end(), ctx.hls_body.begin(), ctx.hls_body.end());
     usage_lines.insert(usage_lines.end(), ctx.hls_final.begin(), ctx.hls_final.end());
@@ -171,7 +170,7 @@ RTLGenResult genModuleRTL(
     // A stateless source without a payload, result or request can have only
     // control inputs (including rstn). There is no combinational output to
     // synthesize and the CIRCT bridge requires at least one output port.
-    if (!module.staged_pipelines.empty())
+    if (module.hasStagedPipeline())
         result.has_logic_submodule = std::any_of(ctx.hls_arguments.begin(), ctx.hls_arguments.end(),
             [](const auto &arg) { return globalizeHLSArgument(arg).direction == "output_port"; });
     for (const auto &connection : ctx.rtl_logicports) {

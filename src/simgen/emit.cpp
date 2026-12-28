@@ -14,13 +14,12 @@
 
 #include "vulir/emission.hpp"
 
-#include "breakpoint.hpp"
-#include "component/package.hpp"
+#include "vulir/emission_inputs.hpp"
 #include "component_debug.hpp"
 #include "debugmap.hpp"
 #include "instance_graph.h"
 #include "module/instance.hpp"
-#include "project.h"
+#include "emission_project.hpp"
 #include "resource_utils.hpp"
 #include "simgen.h"
 #include "stringop.hpp"
@@ -168,15 +167,12 @@ fi
 
 } // namespace
 
-void emitSim(VulStaticProject &project, const std::filesystem::path &out_path,
+void emitSim(const VulEmissionProject &project, const std::filesystem::path &out_path,
              const EmitOptions &options) try {
     if (!project.top_module_instance || !project.sim_top)
         throw VulException("Simulation requires a top module and a test harness");
+    if (!project.emission_inputs) throw VulException("Missing simulation emission inputs");
     outputPath(out_path, options.program); // Also constrain the executable created by build.sh.
-    const auto &trace_file = options.trace_file;
-    const auto &trace_line = options.trace_line;
-    const auto &break_file = options.break_file;
-    const auto &break_line = options.break_line;
     const ComponentDebugSources debug_sources(project, out_path);
     const bool uses_test_api = simgen::usesTestApi(project.test_harness);
     {
@@ -188,67 +184,7 @@ void emitSim(VulStaticProject &project, const std::filesystem::path &out_path,
         writeLinesToFile(header, outputPath(out_path, "header.hpp"));
     }
 
-    vector<VulTraceMatcher> trace_matchers;
-    if (!trace_file.empty()) {
-        VulErrorContextGuard _err("parsing trace matcher file: " + trace_file);
-
-        std::filesystem::path trace_path(trace_file);
-        if (!std::filesystem::exists(trace_path) || !std::filesystem::is_regular_file(trace_path)) {
-            throw VulException("Trace matcher file does not exist: " + trace_file);
-        }
-        // parse trace matcher file
-        // each line is a matcher string
-        std::ifstream trace_file_stream(trace_path.string());
-        if (!trace_file_stream.is_open()) {
-            throw VulException("Failed to open trace matcher file: " + trace_file);
-        }
-        string line;
-        while (std::getline(trace_file_stream, line)) {
-            // skip empty lines and lines starting with # or //
-            uint64_t commentpos = 0;
-            if ((commentpos = line.find('#')) != string::npos) {
-                line = line.substr(0, commentpos);
-            }
-            if ((commentpos = line.find("//")) != string::npos) {
-                line = line.substr(0, commentpos);
-            }
-            line = stringop::trim(line);
-            if (line.empty()) {
-                continue;
-            }
-            trace_matchers.push_back(parseTraceMatcher(line));
-        }
-    }
-    if (!trace_line.empty()) {
-        // parse trace matcher line
-        // each matcher string is separated by a comma
-        VulErrorContextGuard _err("parsing trace matcher");
-
-        std::stringstream ss(trace_line);
-        string matcher_str;
-        while (std::getline(ss, matcher_str, ',')) {
-            matcher_str = stringop::trim(matcher_str);
-            if (matcher_str.empty()) {
-                continue;
-            }
-            trace_matchers.push_back(parseTraceMatcher(matcher_str));
-        }
-    }
-
-    auto trace_table = parseTraceOptions(project, trace_matchers);
-
-    if ((!break_file.empty() || !break_line.empty()) && trace_matchers.empty()) {
-        throw VulException("Breakpoints require tracing to be enabled with --trace or --tracefile");
-    }
-
-    std::vector<VulBreakPointSpec> break_specs;
-    if (!break_file.empty() || !break_line.empty()) {
-        VulErrorContextGuard _err("parsing breakpoint descriptions");
-        break_specs = parseBreakSpecs(break_file, break_line, collectBreakTargets(project, trace_table));
-        if (options.break_cycles == 0) {
-            throw VulException("Breakpoint history cycles must be greater than 0");
-        }
-    }
+    const auto &plan = project.emission_inputs->observation;
 
     // gen module
     std::map<std::string, simgen::StaticModuleCodeHpp> grouped_codes;
@@ -259,7 +195,7 @@ void emitSim(VulStaticProject &project, const std::filesystem::path &out_path,
         const std::string decl_path = mod_instance->simDeclPath();
         VulErrorContextGuard _err("generating code for module instance: " + mod_instance->simConcreteClassName());
 
-        auto codes = simgen::genStaticModuleCodeHpp(definition, trace_table);
+        auto codes = simgen::genStaticModuleCodeHpp(definition, plan.table);
         debug_sources.remap(codes.decl_debug);
         debug_sources.remap(codes.impl_debug);
         auto &group = grouped_codes[decl_path];
@@ -288,9 +224,7 @@ void emitSim(VulStaticProject &project, const std::filesystem::path &out_path,
 
         auto testharness_code = simgen::genStaticTestHarnessCodeHpp(
             project.test_harness, *project.top_module_instance,
-            /*enable_tracing=*/!trace_matchers.empty(),
-            break_specs,
-            options.break_cycles, options.journal ? &project.global_bundlelib : nullptr
+            plan.enabled, plan.breaks, plan.history, options.journal ? &project.global_bundlelib : nullptr
         );
         const auto harness_path = project.sim_top->simDeclPath();
         writeLinesToFile(testharness_code.codes, outputPath(out_path, harness_path));
@@ -318,12 +252,9 @@ void emitSim(VulStaticProject &project, const std::filesystem::path &out_path,
     if (!project.component_lock.empty())
         writeLinesToFile({project.component_lock}, outputPath(out_path, "components.lock.json"));
     string source_args = "main.cpp";
-    for (const auto &[name, files] : project.used_components) {
-        const auto &package = project.components.at(name);
-        package->copyFiles(files, out_path);
-        for (const auto &file : files.sources)
-            source_args += " " + shellSingleQuote((package->outputPath() / file).generic_string());
-    }
+    for (const auto &unit : copyCompilationInputs(project, out_path))
+        for (const auto &file : unit.sources)
+            source_args += " " + shellSingleQuote(file);
 
     const auto &projname = options.program;
     // Release tests use the optimized model but keep TestMain assertions live.

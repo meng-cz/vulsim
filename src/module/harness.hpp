@@ -16,7 +16,7 @@
 
 #include "schedule.hpp"
 #include "transactions.hpp"
-#include <unordered_map>
+#include <map>
 
 struct VulTestService : VulStaticReqServ {
     string cond;
@@ -25,11 +25,11 @@ struct VulTestService : VulStaticReqServ {
 };
 
 struct VulStaticTestHarnessModule {
-    unordered_map<ReqServName, VulStaticReqServ> requests;
-    unordered_map<ReqServName, VulTestService>   services;
+    std::map<ReqServName, VulStaticReqServ> requests;
+    std::map<ReqServName, VulTestService>   services;
     vector<ServiceCallback>                     callback_order; // resolved TestMain callbacks, including array indices
     vector<ReqServName>                         service_order; // deterministic TestMain callback order
-    unordered_map<ReqServName, VulStaticQuery>  queries;
+    std::map<ReqServName, VulStaticQuery>  queries;
 
     vector<CCodeLine> test_codelines;
     VulDebugLocs test_codelines_debug;

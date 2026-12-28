@@ -24,7 +24,7 @@
 #include "configlib.h"
 
 struct VulStaticModuleInstance;
-struct VulStaticProject;
+struct VulEmissionProject;
 
 struct PipelineTimingConfig;
 
@@ -89,7 +89,6 @@ RTLGenResult genModuleRTL(
     const VulStaticBundleLib &bundlelib,
     const vector<string> &global_helper_codes,
     bool release = false,
-    const string &project_dir = ".",
     const VulDebugLocs &global_helper_debug = {}
 );
 
@@ -106,7 +105,7 @@ LogicRTLResult appendLogicRTL(
 );
 
 vector<string> genVerilatorTestMainCpp(
-    const VulStaticProject &project,
+    const VulEmissionProject &project,
     const string &top_verilator_class_name = "",
     VulDebugLines *source_map = nullptr,
     bool journal = false

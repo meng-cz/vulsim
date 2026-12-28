@@ -13,7 +13,6 @@
 // limitations under the License.
 
 #include "detail.hpp"
-#include "component/package.hpp"
 #include "common.hpp"
 #include "apiinline/utils.hpp"
 #include "cppparse/source.hpp"
@@ -65,7 +64,7 @@ static void emitROMData(vector<string> &rtl, const VulStaticDigitalROM &rom, con
     rtl.push_back("    default: '0};\n");
 }
 
-void _procBRAMAndROM(RTLGenContext &ctx, const string &project_dir) {
+void _procBRAMAndROM(RTLGenContext &ctx) {
     auto escape_verilog_string = [](const string &s) -> string {
         string out;
         out.reserve(s.size());

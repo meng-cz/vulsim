@@ -38,7 +38,7 @@ struct StagedContext {
     const VulStaticConfigLib &local_config_lib;
     VulStaticBundleLib bundle_scope;
     const vector<string> &global_helpers;
-    unordered_map<string, VulStaticReqServ> ports;
+    std::map<string, VulStaticReqServ> ports;
     string library;
 };
 inline string stagedPrefix(const VulStagedPipeline &pipe) {

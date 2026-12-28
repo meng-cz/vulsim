@@ -3,11 +3,10 @@
 #pragma once
 
 #include "schedule.hpp"
+#include "vulir/static/markers.hpp"
 
 namespace vulmodule {
-// The same marker is used by lowering, the optional simulator instrumenter
-// and --explain. Keep extra observability out of the synthesized datapath.
-inline constexpr std::string_view stageStop = "{ __vul_sp_stop = true; return; }";
+using vulir::statics::stageStop;
 
 inline VulDebugLocs stageStopSites(const VulTickBlock &tick, vector<string> *instrumented = nullptr) {
     VulDebugLocs sites;

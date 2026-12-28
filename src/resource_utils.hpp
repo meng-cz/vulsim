@@ -5,7 +5,7 @@
 #include <string>
 #include <system_error>
 
-#include "project.h"
+#include "errormsg.hpp"
 #include "module/resources.hpp"
 #include "vulir/emission.hpp"
 #include <fstream>
@@ -75,9 +75,9 @@ inline std::filesystem::path findShallowestProjectResource(
     return *best;
 }
 
-inline void write(const VulResource &data, const std::filesystem::path &root) {
+inline void write(const VulResource &data, const std::filesystem::path &root, const string &suffix = {}) {
     namespace fs = std::filesystem;
-    const auto destination = vulir::outputPath(root, data.output);
+    const auto destination = vulir::outputPath(root, data.output + suffix);
     fs::create_directories(destination.parent_path());
     if (fs::exists(destination)) throw VulException("Conflicting output " + data.output);
     std::ofstream output;

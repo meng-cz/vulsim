@@ -1,5 +1,9 @@
 #include "frozen.hpp"
 #include "archive.hpp"
+#include "capture_checks.hpp"
+#include "static/driver_headers.hpp"
+#include "static/markers.hpp"
+#include "static/runtime.hpp"
 #include "component/generator_detail.hpp"
 #include "module/resources.hpp"
 #include <llvm/Config/llvm-config.h>
@@ -67,13 +71,7 @@ void require(bool condition, const string &key) {
 bool matchesString(const Json &value, const string &expected) {
     return value.is_string() && value.get_ref<const string &>() == expected;
 }
-string read(const fs::path &path) {
-    require(fs::is_regular_file(fs::symlink_status(path)), "missing file " + path.string());
-    std::ifstream in(path, std::ios::binary);
-    string bytes(fs::file_size(path), '\0');
-    require(bool(in.read(bytes.data(),bytes.size())), "cannot read " + path.string());
-    return bytes;
-}
+string read(const fs::path &path) { return detail::CaptureChecks::read(path); }
 void write(const fs::path &path, const string &bytes) {
     fs::create_directories(path.parent_path());
     std::ofstream out;
@@ -105,18 +103,6 @@ void logicalSources(Design &design, const string &scope) {
     for (auto &[id,origins] : design.document.origins)
         for (auto &origin : origins) if (origin.kind == "text") origin.uri = scope + "/" + id;
 }
-using FileIndex = std::map<string,fs::file_time_type>;
-FileIndex indexFiles(const fs::path &root, const vulcomponent::Imports &imports) {
-    FileIndex result;
-    if (root.empty()) return result;
-    for (auto it = fs::recursive_directory_iterator(fs::canonical(root)); it != fs::recursive_directory_iterator(); ++it) {
-        if (it->is_directory()) {
-            if (imports.directories.contains(it->path()) || it->path() == imports.options.cache)
-                it.disable_recursion_pending();
-        } else if (it->is_regular_file()) result.emplace(it->path().string(),it->last_write_time());
-    }
-    return result;
-}
 void checkPackage(const vulcomponent::Package &p, const string &key) {
     require(p.outputPath() == fs::path("components") / key && relative(key).filename() == key,
             "package identity " + key);
@@ -135,34 +121,11 @@ BuildSnapshot captureSnapshot(Revision input, BuildOptions options) {
     auto &manifest = data->manifest;
     auto &design = input.design;
     const auto &imports = options.imports;
-    const auto generation = options.providerVersion ? options.providerVersion() : input.generation;
-    const auto index = indexFiles(design.environment.project_dir, imports);
-    const auto libraryDigest = vulcomponent::detail::treeDigest(options.library);
-    std::map<fs::path,string> checks;
-    auto remember = [&](const fs::path &path) {
-        if (!path.empty()) checks.emplace(path,digest(read(path)));
-    };
-    if (options.backendFor(design.document) == VulComponentBackend::RTL)
-        remember(options.config_dir/"pipeline-delays.json");
-    remember(options.trace_file);
-    remember(options.break_file);
+    detail::CaptureChecks checks(input,options);
     detail::Archive archive;
     options.archive = &archive;
     std::map<string,UnitBundle> children;
-    Project project;
-    auto replaced = project.execute(ReplaceDesign{design});
-    if (!replaced.ok()) raiseDiagnostic(replaced.status);
-    project.setLookup([&](const string &name) -> optional<UnitView> {
-        if (!input.lookup) return {};
-        auto child = input.lookup(name);
-        if (!child) return {};
-        if (!design.environment.project_dir.empty() && !child->source().file.empty() &&
-            fs::is_regular_file(child->source().file)) remember(child->source().file);
-        auto bundle = UnitBundle::own(projectSourceKey(name), *child);
-        return children.emplace(name, std::move(bundle)).first->second.view();
-    });
-    const auto analysis = project.analyze(options);
-    if (!analysis.ok()) raiseDiagnostic(analysis.status);
+    const auto analysis = checks.analyze(children);
     const auto &built = analysis.project;
     const auto &target = *analysis.target;
     data->request = {*analysis.entry, options.topActuals, target, options.program, options.trace_line,
@@ -174,6 +137,17 @@ BuildSnapshot captureSnapshot(Revision input, BuildOptions options) {
                 {"test_component",imports.test_component},{"test_instance",imports.test_instance},
                 {"bindings",imports.bindings},{"generated",archive.generated},{"packages",Json::object()},
                 {"modules",Json::object()},{"resources",Json::object()}};
+    // Legacy snapshots replay the original analysis. Keep any private driver
+    // headers under their logical include names in the existing input table.
+    if ((data->request.test_driver || target.backend == "sim") && !built.test_harness.includedHeaders.empty()) {
+        auto stage = vulcomponent::detail::temporaryDirectory(fs::temp_directory_path());
+        const bool sim = target.backend == "sim";
+        const auto runtime = statics::runtimeFiles(sim, options.journal, statics::harnessUsesTestApi(built.test_harness));
+        for (const auto &name : statics::captureDriverHeaders(built, options, *stage, sim, runtime))
+            addFile(*data, "driver-headers/" + name, *stage / name);
+    } else if (!options.driver_headers.empty()) {
+        raiseDiagnostic(failure(ErrorCode::IR_HEADER, "Header binding requires a driver include", "/driver/headers"));
+    }
     logicalSources(design, "design");
     manifest["design"] = design;
     for (auto &[name,bundle] : children) {
@@ -194,7 +168,7 @@ BuildSnapshot captureSnapshot(Revision input, BuildOptions options) {
                     addFile(*data,(p.outputPath()/file).generic_string(),p.root/file);
     }
     for (const auto &[key,path] : archive.sources) addFile(*data,key,path);
-    for (const auto &[file,logical] : built.component_debug_sources)
+    for (const auto &[file,logical] : built.component_debug_paths)
         if (!logical.generic_string().starts_with("interfaces/")) addFile(*data,logical.generic_string(),file);
     for (const auto &[key,resource] : built.resources) {
         const auto logical = resource->provider.starts_with("project/") ? "assets/" + key : key;
@@ -208,17 +182,7 @@ BuildSnapshot captureSnapshot(Revision input, BuildOptions options) {
     if (!options.break_file.empty()) addFile(*data,"config/break",options.break_file);
     for (const auto &name : vulcomponent::detail::treeFiles(options.library,{},false))
         addFile(*data,"vullib/" + name,fs::path(options.library)/name);
-    require(libraryDigest == vulcomponent::detail::treeDigest(options.library), "runtime changed during capture");
-    for (const auto &[key,pkg] : built.components) {
-        if (!pkg->artifact_key.empty()) continue;
-        auto path = pkg->single_file ? pkg->origin : pkg->root;
-        require(vulcomponent::detail::treeDigest(path,imports.options.cache,true) == pkg->digest,
-                "changed component " + key);
-    }
-    for (const auto &[file,hash] : checks)
-        require(digest(read(file)) == hash, "changed input " + file.string());
-    require(index == indexFiles(design.environment.project_dir, imports), "project files changed during capture");
-    require(!options.providerVersion || options.providerVersion() == generation, "provider changed during capture");
+    checks.verify(built);
     auto encoded = manifest;
     visitDocuments(encoded, [](Json &doc, const string &path) { writeDocumentCodes(doc,path); });
     encoded["unitDigests"]["design"] = digest(encoded.at("design").dump());
@@ -341,6 +305,7 @@ FrozenBuild::FrozenBuild(const BuildSnapshot &snapshot, const ReplayHost &host) 
     options.program = r.program;
     options.library = (root/"vullib").string();
     options.config_dir = root/"config";
+    options.driver_header_root = root/"driver-headers";
     options.trace_line = r.trace_line;
     options.break_line = r.break_line;
     options.break_cycles = r.break_cycles;

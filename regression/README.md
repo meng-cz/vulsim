@@ -90,6 +90,40 @@ python3 regression/tools/design_routes.py --case example/prodcon/Main.utb --case
 
 默认额外检查 prodcon 的服务错误恢复、输出目录保护和三路运行的 10 行预期输出。`--compile` 对每例从 VULIR 快照重放的各后端结果分别编译、链接一次。`--run` 包含编译，直接执行生成程序，单次限时 90 秒，比较标准输出并报告首个差异行。每例输出一行 JSON，按步骤标明 `PASS`、`FAIL` 或前置失败造成的 `BLOCKED`。运行记录包含退出码、统一输出目录路径后的字节数及 SHA-256。任一步未通过时脚本返回非零。`--report` 可另存以工程路径为键的 JSON 报告。`--jobs` 默认沿用 `VUL_REGRESSION_JOBS`，未设置时为 4。
 
+### VULIR-Static 独立生成
+
+[静态快照专项](vulir_static.py)使用 FULL 构建，随 `lite` 和 `full` 自动运行。单独运行默认检查全部工程和扩展用例。建议在仓库根目录执行以下命令。
+
+```bash
+python3 regression/vulir_static.py --report build/vulir-static.json
+python3 regression/vulir_static.py --case example/component_variants/Main.utb --run
+python3 regression/vulir_static.py --checks-only
+VUL_REGRESSION_LEVEL=lite python3 regression/vulir_static.py
+```
+
+矩阵递归收集 `example` 和 `regression` 下所有 `*.utb`。同一份工程 VULIR 先直接生成，再按路线执行 `vulbuild --emit-static`。脚本删除含草稿、包、ROM、配置和运行库的临时工程。新进程在空工作目录加载快照，移除快照副本后才调用后端。逐文件检查输出路径、执行位和内容，沿用多路线回归对源码位置和临时路径的归一化规则，排除可选的 `component-debug/` 源码副本。锁文件、组件编译顺序、时序和 ROM 参与比较。
+
+默认编译运行 prodcon、array1d、typed_fifo、component_variants、cdc 和 pipeline_requests，核对三路标准输出及 prodcon 的十行预期结果。`--run` 扩大到每个选中工程。`--matrix-only` 只跑矩阵，重复 `--case` 可筛选矩阵。`--checks-only` 单跑扩展用例。`lite` 缩到 prodcon、apiinline_proxy、typed_fifo 的矩阵，编译运行 prodcon，另检查规范样本、最小集合、私有 ROM、驱动头、反例、编解码和仿真观测。`--jobs` 默认沿用 `VUL_REGRESSION_JOBS`，未指定时为 4。设置 `VUL_REGRESSION_CIRCT=0` 时跳过 CIRCT。
+
+报告按后端汇总 `PASS`、`FAIL`、`N/A`、`SKIP`。每行记录快照 ID、禁用入口计数、执行过的运行结果或异常。`component_sim_only` 主矩阵与多路线回归一样显式绑定单文件实现，原包结果另列在 `simulation_package`，两种 RTL 路线须在直接构建和冻结时均拒绝并报告 `E_PROVIDER`，才记为不适用。失败时可查看 `build/regression/{lite,full}/vulir_static.py.log`，用 `--case` 或 `--checks-only` 复测。
+
+| 验收 | 检查内容 |
+| --- | --- |
+| S01–S04 | [规范样本](vulir_static/sample.py)和[原生内存工程](vulir_static/producer.cpp)的 Counter、未选分支、数组状态、特化、组件文件、端口、流水线动作、回调和异步时钟。具体断言见[清单检查](vulir_static/static_checks.py)。 |
+| S05–S06 | [独立消费者](vulir_static/consumer.cpp)以相同内存快照重复生成，核对两种 sink、输出保护和临时目录。[扩展用例](vulir_static/static_fixtures.py)检查 release、驱动开关、私有资源、生成器授权、冷热缓存与跨目录 ID。[驱动头用例](vulir_static/driver_headers.py)对照源码、Draft 同目录查找、显式 `--header` 和离线输出，验证条件、宏和嵌套包含，移走原文件后编译运行。 |
+| S06–S08 | [损坏与编解码](vulir_static/negative.py)检查重算 ID 后的结构错误和诊断位置。[观测用例](vulir_static/observations.py)对照普通构建和独立消费的事务记录、波形、断点及复位。 |
+| S09–S10 | 检查 CLI 参数互斥。组合消费者只链接 `vulstatic`，核对链接命令中的 VUL 库集合，用 `nm -C` 排除包装符号后检查前端、分析和捕获入口。[链接器包装](vulir_static/call_guards.py)覆盖 22 个跨目标文件调用点，任一命中即失败。Linux 构建此目标需要 `nm`、`c++filt` 和支持 `--wrap` 的链接器。 |
+
+**独立构建检查** 可在 FULL 构建后单独运行。此项需要从源码构建三次，未纳入日常矩阵。
+
+```bash
+VUL_REGRESSION_JOBS=4 python3 regression/vulir_static/profiles.py
+```
+
+[profiles.py](vulir_static/profiles.py) 用 `vulcpp2ir` 和 `vulbuild` 生成 prodcon 参考工程和快照。在三个源码副本中移除前端、展开、组件、工程、旧快照、捕获和未选后端，用外部 CMake 工程分别只链接 `vulstatic_reader`、`vulstatic_sim` 和 `vulstatic_rtl`。读包配置还移除工具与 RTLzz，禁用 LLVM 和 Clang 包查找，检查 `ldd` 依赖。脚本逐路线读回、另存、对照生成文件，检查另一后端拒绝该目标。优先使用 Ninja，缺少时用 Unix Makefiles。构建日志和产物保存在 `build/regression/static-profiles/run-*/`，可用 `--work DIR` 改变父目录。设置 `VUL_REGRESSION_CIRCT=0` 时跳过 CIRCT。
+
+旧格式、服务和裁剪构建仍由 [前端回归](vulcpp2ir.py)、[多路线回归](tools/design_routes.py)、[重放回归](vulir_replay.py)和[独立构建检查](vulcore_consumer/profiles.py)覆盖，按回归约定依次执行。
+
 ### VULIR 跨进程重放与独立链接
 
 [编辑器基准](vulir_bench.cpp) 单独运行。用 `cmake --build build --parallel 4 --target vulir_bench` 构建，然后分别执行 `build/vulir_bench 1000` 和 `build/vulir_bench 10000`。每项预热一次后取 21 次中位数，峰值内存以 KiB 计。详见[工作区手册](../doc/vulir/09-workspace.md)。

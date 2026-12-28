@@ -1,10 +1,15 @@
 #pragma once
 
 #include "snapshot.hpp"
+#include "static/emission.hpp"
+
+namespace vulir::statics {
+void finishRtl(const Emission &, const std::filesystem::path &);
+}
 
 namespace vulir::detail {
-using Emitter = void (*)(VulStaticProject &, const std::filesystem::path &, const BuildOptions &);
-ProjectStatus deliver(Analysis &, const BuildOptions &, Emitter, ArtifactSink &, const Document & = {});
-ProjectStatus reuse(const Analysis &, const BuildOptions &, VulComponentBackend, Emitter, ArtifactSink &);
-GeneratedFiles generate(const Project &, BuildOptions, VulComponentBackend, Emitter);
+statics::Emission prepare(const VulStaticProject &, const BuildOptions &, const vulcomponent::BuildTarget &);
+statics::Emission prepareDirect(const VulStaticProject &, const EmitOptions &, const PipelineTimingConfig *hostTiming);
+ProjectStatus reuse(const Analysis &, const BuildOptions &, VulComponentBackend, statics::Emitter, ArtifactSink &);
+GeneratedFiles generate(const Project &, BuildOptions, VulComponentBackend, statics::Emitter);
 } // namespace vulir::detail

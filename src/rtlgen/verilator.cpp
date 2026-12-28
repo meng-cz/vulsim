@@ -15,10 +15,10 @@
 #include "rtlgen.h"
 #include "transaction_journal.hpp"
 #include "module/instance.hpp"
-#include "project.h"
+#include "emission_project.hpp"
 #include "debugmap.hpp"
 #include "common.hpp"
-#include "simgen/headers.hpp"
+#include "emission/headers.hpp"
 #include "port_shape.h"
 #include "apiinline/utils.hpp"
 #include <algorithm>
@@ -94,7 +94,7 @@ static void emitVerilatorPack(
 } // namespace
 
 vector<string> genVerilatorTestMainCpp(
-    const VulStaticProject &project,
+    const VulEmissionProject &project,
     const string &top_verilator_class_name,
     VulDebugLines *source_map,
     bool journal

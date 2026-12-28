@@ -4,9 +4,11 @@
 namespace {
 using std::string;
 constexpr auto usage =
-    "Usage: vulbuild --ir FILE --backend sim|rtl|circt -o OUT [-c FILE] [-C DIR] [--asset SLOT=PATH]\n"
+    "Usage: vulbuild --ir FILE --backend sim|rtl|circt [--emit-static] -o OUT [-c FILE] [-C DIR] [--asset SLOT=PATH] [--header NAME=FILE]\n"
     "       vulbuild --snapshot DIR -o OUT\n"
-    "Component imports and asset bindings may be repeated. OUT must be new or empty.\n";
+    "       vulbuild --static DIR -o OUT\n"
+    "Use --emit-static to freeze the selected target and --static to generate from it.\n"
+    "Imports, asset and private driver header bindings may be repeated. OUT must be new or empty.\n";
 }
 
 int main(int argc, char **argv) try {
@@ -15,7 +17,8 @@ int main(int argc, char **argv) try {
         return 0;
     }
     vulhost::Input input;
-    string snapshot, backend, out;
+    string snapshot, staticInput, backend, out;
+    bool emitStatic = false;
     for (int i = 1; i < argc; ++i) {
         const string arg = argv[i];
         auto value = [&]() -> string {
@@ -29,28 +32,42 @@ int main(int argc, char **argv) try {
         };
         if (arg == "--ir") assign(input.ir);
         else if (arg == "--snapshot") assign(snapshot);
+        else if (arg == "--static") assign(staticInput);
+        else if (arg == "--emit-static") {
+            if (emitStatic) throw std::invalid_argument("Duplicate option " + arg);
+            emitStatic = true;
+        }
         else if (arg == "--backend") assign(backend);
         else if (arg == "-o" || arg == "--out") assign(out);
         else if (arg == "-c" || arg == "--component") input.components.push_back(value());
         else if (arg == "-C" || arg == "--component-lib") input.libraries.push_back(value());
-        else if (arg == "--asset") {
+        else if (arg == "--asset" || arg == "--header") {
             const auto binding = value();
             const auto pos = binding.find('=');
+            const bool asset = arg == "--asset";
             if (!pos || pos == string::npos || pos + 1 == binding.size())
-                throw std::invalid_argument("Expected --asset SLOT=PATH");
-            if (!input.assets.emplace(binding.substr(0, pos), binding.substr(pos + 1)).second)
-                throw std::invalid_argument("Duplicate asset slot " + binding.substr(0, pos));
+                throw std::invalid_argument(asset ? "Expected --asset SLOT=PATH" : "Expected --header NAME=FILE");
+            auto &bindings = asset ? input.assets : input.headers;
+            const auto name = binding.substr(0, pos);
+            if (!bindings.emplace(name, binding.substr(pos + 1)).second)
+                throw std::invalid_argument((asset ? "Duplicate asset slot " : "Duplicate header name ") + name);
         } else throw std::invalid_argument("Unknown option " + arg);
     }
     if (out.empty()) throw std::invalid_argument("Missing -o/--out");
-    if (!snapshot.empty()) {
-        if (!input.ir.empty() || !backend.empty() || !input.components.empty() ||
-            !input.libraries.empty() || !input.assets.empty())
-            throw std::invalid_argument("--snapshot only accepts -o/--out");
-        vulhost::replay(snapshot, out);
+    if (!snapshot.empty() || !staticInput.empty()) {
+        if (!snapshot.empty() && !staticInput.empty())
+            throw std::invalid_argument("--static and --snapshot are mutually exclusive");
+        if (emitStatic || !input.ir.empty() || !backend.empty() || !input.components.empty() ||
+            !input.libraries.empty() || !input.assets.empty() || !input.headers.empty())
+            throw std::invalid_argument((snapshot.empty() ? string("--static") : string("--snapshot")) +
+                                        " only accepts -o/--out");
+        if (!staticInput.empty()) vulhost::buildStatic(staticInput, out);
+        else vulhost::replay(snapshot, out);
     } else {
         if (input.ir.empty() || backend.empty()) throw std::invalid_argument("Expected --ir and --backend");
-        vulhost::Session(input).generate(backend, out);
+        vulhost::Session session(input);
+        if (emitStatic) session.exportStatic(backend, out);
+        else session.generate(backend, out);
     }
     return 0;
 } catch (const std::invalid_argument &error) {

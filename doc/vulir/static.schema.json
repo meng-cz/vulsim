@@ -1,0 +1,3027 @@
+{
+  "$defs": {
+    "Action": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "$ref": "#/$defs/U"
+        },
+        "instance": {
+          "$ref": "#/$defs/I"
+        },
+        "kind": {
+          "$ref": "#/$defs/ActionKind"
+        }
+      },
+      "required": [
+        "instance",
+        "kind",
+        "index"
+      ],
+      "type": "object"
+    },
+    "ActionKind": {
+      "enum": [
+        "tick",
+        "fixedPipeline"
+      ],
+      "type": "string"
+    },
+    "Alias": {
+      "additionalProperties": false,
+      "properties": {
+        "dims": {
+          "items": {
+            "$ref": "#/$defs/P"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/$defs/AliasKind"
+        },
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/Endpoint"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "dims",
+        "targets"
+      ],
+      "type": "object"
+    },
+    "AliasKind": {
+      "enum": [
+        "service",
+        "query"
+      ],
+      "type": "string"
+    },
+    "AsyncPort": {
+      "additionalProperties": false,
+      "properties": {
+        "callerClock": {
+          "$ref": "#/$defs/C"
+        },
+        "forwarded": {
+          "$ref": "#/$defs/Bool"
+        },
+        "port": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "required": [
+        "port",
+        "forwarded",
+        "callerClock"
+      ],
+      "type": "object"
+    },
+    "AsyncRoute": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Endpoint"
+        },
+        "to": {
+          "$ref": "#/$defs/AsyncTarget"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "AsyncTarget": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "port"
+            },
+            "port": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "port"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "queue"
+            },
+            "queue": {
+              "$ref": "#/$defs/Name"
+            },
+            "side": {
+              "$ref": "#/$defs/Side"
+            }
+          },
+          "required": [
+            "kind",
+            "queue",
+            "side"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Binding": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "role": {
+          "$ref": "#/$defs/BindingRole"
+        },
+        "value": {
+          "$ref": "#/$defs/Value"
+        }
+      },
+      "required": [
+        "name",
+        "role",
+        "value"
+      ],
+      "type": "object"
+    },
+    "BindingRole": {
+      "enum": [
+        "parameter",
+        "derived",
+        "export"
+      ],
+      "type": "string"
+    },
+    "Block": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/Code"
+        },
+        "ends": {
+          "items": {
+            "$ref": "#/$defs/U"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "ends"
+      ],
+      "type": "object"
+    },
+    "Bool": {
+      "type": "boolean"
+    },
+    "BramMode": {
+      "enum": [
+        "generic",
+        "1rw"
+      ],
+      "type": "string"
+    },
+    "Break": {
+      "additionalProperties": false,
+      "properties": {
+        "conditions": {
+          "items": {
+            "$ref": "#/$defs/Condition"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "display": {
+          "$ref": "#/$defs/Str"
+        }
+      },
+      "required": [
+        "display",
+        "conditions"
+      ],
+      "type": "object"
+    },
+    "C": {
+      "pattern": "^C(?:0|(?:[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]{1}|429496729[0-4]|4294967295))(?![\\s\\S])",
+      "type": "string"
+    },
+    "Call": {
+      "additionalProperties": false,
+      "properties": {
+        "argsBegin": {
+          "$ref": "#/$defs/U"
+        },
+        "begin": {
+          "$ref": "#/$defs/U"
+        },
+        "coordinates": {
+          "$ref": "#/$defs/Code"
+        },
+        "end": {
+          "$ref": "#/$defs/U"
+        },
+        "port": {
+          "$ref": "#/$defs/Name"
+        },
+        "slots": {
+          "items": {
+            "$ref": "#/$defs/U"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "port",
+        "slots",
+        "begin",
+        "argsBegin",
+        "end"
+      ],
+      "type": "object"
+    },
+    "Callback": {
+      "additionalProperties": false,
+      "properties": {
+        "coord": {
+          "items": {
+            "$ref": "#/$defs/U"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase"
+        },
+        "port": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "required": [
+        "port",
+        "coord",
+        "phase"
+      ],
+      "type": "object"
+    },
+    "Child": {
+      "additionalProperties": false,
+      "properties": {
+        "coord": {
+          "items": {
+            "$ref": "#/$defs/U"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "instance": {
+          "$ref": "#/$defs/I"
+        },
+        "slot": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "required": [
+        "slot",
+        "coord",
+        "instance"
+      ],
+      "type": "object"
+    },
+    "ChildSlot": {
+      "additionalProperties": false,
+      "properties": {
+        "dims": {
+          "items": {
+            "$ref": "#/$defs/P"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "module": {
+          "$ref": "#/$defs/Name"
+        },
+        "name": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "required": [
+        "name",
+        "module",
+        "dims"
+      ],
+      "type": "object"
+    },
+    "Clock": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "divisor": {
+              "$ref": "#/$defs/P"
+            },
+            "kind": {
+              "const": "divider"
+            },
+            "parent": {
+              "$ref": "#/$defs/C"
+            },
+            "phase": {
+              "$ref": "#/$defs/U"
+            }
+          },
+          "required": [
+            "kind",
+            "parent",
+            "divisor",
+            "phase"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "inputBit": {
+              "$ref": "#/$defs/U"
+            },
+            "kind": {
+              "const": "source"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "inputBit"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ClockWire": {
+      "additionalProperties": false,
+      "properties": {
+        "clock": {
+          "$ref": "#/$defs/C"
+        },
+        "kind": {
+          "$ref": "#/$defs/WireKind"
+        }
+      },
+      "required": [
+        "kind",
+        "clock"
+      ],
+      "type": "object"
+    },
+    "Code": {
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "lang": {
+            "const": "vulcppb64"
+          }
+        }
+      },
+      "properties": {
+        "lang": {
+          "$ref": "#/$defs/Language"
+        },
+        "text": {
+          "$ref": "#/$defs/Str"
+        }
+      },
+      "required": [
+        "lang",
+        "text"
+      ],
+      "then": {
+        "properties": {
+          "text": {
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==)?(?![\\s\\S])",
+            "type": "string"
+          }
+        }
+      },
+      "type": "object"
+    },
+    "Comparison": {
+      "enum": [
+        "==",
+        "!=",
+        "<",
+        "<=",
+        ">",
+        ">="
+      ],
+      "type": "string"
+    },
+    "Condition": {
+      "additionalProperties": false,
+      "properties": {
+        "comparison": {
+          "$ref": "#/$defs/Comparison"
+        },
+        "expectedBits": {
+          "$ref": "#/$defs/Str"
+        },
+        "expectedDisplay": {
+          "$ref": "#/$defs/Str"
+        },
+        "requireSample": {
+          "$ref": "#/$defs/Bool"
+        },
+        "runtimeName": {
+          "$ref": "#/$defs/Str"
+        },
+        "signal": {
+          "$ref": "#/$defs/U"
+        },
+        "signed": {
+          "$ref": "#/$defs/Bool"
+        },
+        "userRef": {
+          "$ref": "#/$defs/Str"
+        }
+      },
+      "required": [
+        "signal",
+        "userRef",
+        "runtimeName",
+        "comparison",
+        "expectedBits",
+        "expectedDisplay",
+        "signed",
+        "requireSample"
+      ],
+      "type": "object"
+    },
+    "Connection": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Endpoint"
+        },
+        "to": {
+          "$ref": "#/$defs/Endpoint"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "D": {
+      "pattern": "^D(?:0|(?:[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]{1}|429496729[0-4]|4294967295))(?![\\s\\S])",
+      "type": "string"
+    },
+    "Definition": {
+      "additionalProperties": false,
+      "properties": {
+        "bindings": {
+          "items": {
+            "$ref": "#/$defs/Binding"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "childSlots": {
+          "items": {
+            "$ref": "#/$defs/ChildSlot"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "connectionConfig": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Int64"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Name"
+          },
+          "type": "object"
+        },
+        "implementation": {
+          "$ref": "#/$defs/Implementation"
+        },
+        "module": {
+          "$ref": "#/$defs/Name"
+        },
+        "ports": {
+          "items": {
+            "$ref": "#/$defs/Port"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        }
+      },
+      "required": [
+        "module",
+        "bindings",
+        "scope",
+        "connectionConfig",
+        "ports",
+        "childSlots",
+        "implementation"
+      ],
+      "type": "object"
+    },
+    "Dependencies": {
+      "additionalProperties": false,
+      "properties": {
+        "calls": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Name"
+            },
+            "maxItems": 4294967295,
+            "type": "array"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Name"
+          },
+          "type": "object"
+        },
+        "combinational": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Name"
+            },
+            "maxItems": 4294967295,
+            "type": "array"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Name"
+          },
+          "type": "object"
+        },
+        "state": {
+          "$ref": "#/$defs/State"
+        }
+      },
+      "required": [
+        "calls",
+        "combinational"
+      ],
+      "type": "object"
+    },
+    "Dialect": {
+      "enum": [
+        "vulcpp-0.1"
+      ],
+      "type": "string"
+    },
+    "Digest": {
+      "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+      "type": "string"
+    },
+    "Direction": {
+      "enum": [
+        "arg",
+        "resp"
+      ],
+      "type": "string"
+    },
+    "Domain": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "actions": {
+              "items": {
+                "$ref": "#/$defs/Action"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "clock": {
+              "$ref": "#/$defs/C"
+            },
+            "mode": {
+              "const": "flat"
+            },
+            "root": {
+              "$ref": "#/$defs/I"
+            }
+          },
+          "required": [
+            "mode",
+            "clock",
+            "root",
+            "actions"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "clock": {
+              "$ref": "#/$defs/C"
+            },
+            "mode": {
+              "const": "hardware"
+            },
+            "root": {
+              "$ref": "#/$defs/I"
+            }
+          },
+          "required": [
+            "mode",
+            "clock",
+            "root"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "clock": {
+              "$ref": "#/$defs/C"
+            },
+            "mode": {
+              "const": "hierarchical"
+            },
+            "root": {
+              "$ref": "#/$defs/I"
+            },
+            "updates": {
+              "items": {
+                "$ref": "#/$defs/Update"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            }
+          },
+          "required": [
+            "mode",
+            "clock",
+            "root",
+            "updates"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Driver": {
+      "additionalProperties": false,
+      "properties": {
+        "bindings": {
+          "items": {
+            "$ref": "#/$defs/DriverBinding"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "callbacks": {
+          "items": {
+            "$ref": "#/$defs/Callback"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "globals": {
+          "$ref": "#/$defs/Block"
+        },
+        "headers": {
+          "items": {
+            "$ref": "#/$defs/Include"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "ports": {
+          "items": {
+            "$ref": "#/$defs/Port"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "services": {
+          "items": {
+            "$ref": "#/$defs/DriverService"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "simulation": {
+          "$ref": "#/$defs/Block"
+        }
+      },
+      "required": [
+        "ports",
+        "bindings",
+        "headers",
+        "globals",
+        "simulation",
+        "services",
+        "callbacks"
+      ],
+      "type": "object"
+    },
+    "DriverBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "coord": {
+          "items": {
+            "$ref": "#/$defs/U"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "dut": {
+          "$ref": "#/$defs/Endpoint"
+        },
+        "port": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "required": [
+        "port",
+        "coord",
+        "dut"
+      ],
+      "type": "object"
+    },
+    "DriverService": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/Block"
+        },
+        "port": {
+          "$ref": "#/$defs/Name"
+        },
+        "ready": {
+          "$ref": "#/$defs/Code"
+        }
+      },
+      "required": [
+        "port",
+        "body"
+      ],
+      "type": "object"
+    },
+    "Endpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "coord": {
+          "items": {
+            "$ref": "#/$defs/U"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "instance": {
+          "$ref": "#/$defs/I"
+        },
+        "port": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "required": [
+        "instance",
+        "port",
+        "coord"
+      ],
+      "type": "object"
+    },
+    "EnumItem": {
+      "additionalProperties": false,
+      "properties": {
+        "explicit": {
+          "$ref": "#/$defs/Bool"
+        },
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "value": {
+          "$ref": "#/$defs/Int64"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "explicit"
+      ],
+      "type": "object"
+    },
+    "Execution": {
+      "additionalProperties": false,
+      "properties": {
+        "domains": {
+          "items": {
+            "$ref": "#/$defs/Domain"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "logicOrder": {
+          "items": {
+            "$ref": "#/$defs/LogicOrder"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "domains",
+        "logicOrder"
+      ],
+      "type": "object"
+    },
+    "F": {
+      "pattern": "^F(?:0|(?:[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]{1}|429496729[0-4]|4294967295))(?![\\s\\S])",
+      "type": "string"
+    },
+    "File": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "$ref": "#/$defs/Digest"
+        },
+        "executable": {
+          "$ref": "#/$defs/Bool"
+        },
+        "path": {
+          "$ref": "#/$defs/Path"
+        },
+        "role": {
+          "$ref": "#/$defs/FileRole"
+        },
+        "size": {
+          "$ref": "#/$defs/UInt64"
+        }
+      },
+      "required": [
+        "path",
+        "role",
+        "size",
+        "digest",
+        "executable"
+      ],
+      "type": "object"
+    },
+    "FileRole": {
+      "enum": [
+        "runtime",
+        "timing",
+        "lock",
+        "rom",
+        "header",
+        "cpp",
+        "sv",
+        "support"
+      ],
+      "type": "string"
+    },
+    "Format": {
+      "enum": [
+        "VULIR-Static"
+      ],
+      "type": "string"
+    },
+    "Hash": {
+      "additionalProperties": false,
+      "properties": {
+        "expr": {
+          "$ref": "#/$defs/Code"
+        },
+        "type": {
+          "$ref": "#/$defs/T"
+        }
+      },
+      "required": [
+        "type",
+        "expr"
+      ],
+      "type": "object"
+    },
+    "I": {
+      "pattern": "^I(?:0|(?:[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]{1}|429496729[0-4]|4294967295))(?![\\s\\S])",
+      "type": "string"
+    },
+    "Implementation": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "dependencies": {
+              "$ref": "#/$defs/Dependencies"
+            },
+            "entry": {
+              "$ref": "#/$defs/F"
+            },
+            "kind": {
+              "const": "cppModel"
+            },
+            "logic": {
+              "$ref": "#/$defs/Logic"
+            }
+          },
+          "required": [
+            "kind",
+            "logic",
+            "entry",
+            "dependencies"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "dependencies": {
+              "$ref": "#/$defs/Dependencies"
+            },
+            "kind": {
+              "const": "externalSV"
+            },
+            "legacy": {
+              "$ref": "#/$defs/Bool"
+            },
+            "module": {
+              "$ref": "#/$defs/Name"
+            },
+            "parameters": {
+              "additionalProperties": {
+                "$ref": "#/$defs/Int64"
+              },
+              "propertyNames": {
+                "$ref": "#/$defs/Name"
+              },
+              "type": "object"
+            },
+            "pins": {
+              "items": {
+                "$ref": "#/$defs/Pin"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "module",
+            "legacy",
+            "parameters",
+            "pins",
+            "dependencies"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "native"
+            },
+            "logic": {
+              "$ref": "#/$defs/Logic"
+            }
+          },
+          "required": [
+            "kind",
+            "logic"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Include": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "$ref": "#/$defs/F"
+            },
+            "kind": {
+              "const": "file"
+            }
+          },
+          "required": [
+            "kind",
+            "file"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "system"
+            },
+            "name": {
+              "$ref": "#/$defs/Path"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Inputs": {
+      "additionalProperties": false,
+      "properties": {
+        "driverHeaders": {
+          "items": {
+            "$ref": "#/$defs/F"
+          },
+          "maxItems": 4294967295,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "lock": {
+          "$ref": "#/$defs/F"
+        },
+        "runtime": {
+          "items": {
+            "$ref": "#/$defs/F"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "timing": {
+          "$ref": "#/$defs/F"
+        },
+        "trace": {
+          "$ref": "#/$defs/Trace"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/$defs/Unit"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "runtime",
+        "units"
+      ],
+      "type": "object"
+    },
+    "Instance": {
+      "additionalProperties": false,
+      "properties": {
+        "aliases": {
+          "items": {
+            "$ref": "#/$defs/Alias"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "assets": {
+          "additionalProperties": {
+            "$ref": "#/$defs/F"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Str"
+          },
+          "type": "object"
+        },
+        "asyncPorts": {
+          "items": {
+            "$ref": "#/$defs/AsyncPort"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "asyncRoutes": {
+          "items": {
+            "$ref": "#/$defs/AsyncRoute"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/Child"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "clock": {
+          "$ref": "#/$defs/C"
+        },
+        "clockDiv": {
+          "$ref": "#/$defs/P"
+        },
+        "clockDomain": {
+          "$ref": "#/$defs/Name"
+        },
+        "clockPhase": {
+          "$ref": "#/$defs/U"
+        },
+        "clockWires": {
+          "items": {
+            "$ref": "#/$defs/ClockWire"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "connections": {
+          "items": {
+            "$ref": "#/$defs/Connection"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "definition": {
+          "$ref": "#/$defs/D"
+        },
+        "queueClocks": {
+          "items": {
+            "$ref": "#/$defs/QueueClocks"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "variant": {
+          "$ref": "#/$defs/U"
+        }
+      },
+      "required": [
+        "definition",
+        "clock",
+        "clockDiv",
+        "clockPhase",
+        "clockWires",
+        "children",
+        "connections",
+        "aliases",
+        "asyncPorts",
+        "asyncRoutes",
+        "queueClocks",
+        "assets",
+        "variant"
+      ],
+      "type": "object"
+    },
+    "Int64": {
+      "pattern": "^(?:0|(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)|-(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-7]|9223372036854775808))(?![\\s\\S])",
+      "type": "string"
+    },
+    "Language": {
+      "enum": [
+        "vulcpp",
+        "vulcppb64"
+      ],
+      "type": "string"
+    },
+    "Logic": {
+      "additionalProperties": false,
+      "properties": {
+        "headers": {
+          "items": {
+            "$ref": "#/$defs/F"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "objects": {
+          "items": {
+            "$ref": "#/$defs/Object"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "pipelines": {
+          "items": {
+            "$ref": "#/$defs/Pipeline"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "queries": {
+          "items": {
+            "$ref": "#/$defs/Query"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "services": {
+          "items": {
+            "$ref": "#/$defs/Service"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "ticks": {
+          "items": {
+            "$ref": "#/$defs/Tick"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "headers",
+        "objects",
+        "services",
+        "queries",
+        "ticks",
+        "pipelines"
+      ],
+      "type": "object"
+    },
+    "LogicOrder": {
+      "additionalProperties": false,
+      "properties": {
+        "instance": {
+          "$ref": "#/$defs/I"
+        },
+        "order": {
+          "items": {
+            "$ref": "#/$defs/LogicRef"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "instance",
+        "order"
+      ],
+      "type": "object"
+    },
+    "LogicRef": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "service"
+            },
+            "port": {
+              "$ref": "#/$defs/Name"
+            },
+            "slot": {
+              "$ref": "#/$defs/U"
+            }
+          },
+          "required": [
+            "kind",
+            "port",
+            "slot"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "$ref": "#/$defs/U"
+            },
+            "kind": {
+              "const": "tick"
+            }
+          },
+          "required": [
+            "kind",
+            "index"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Member": {
+      "additionalProperties": false,
+      "properties": {
+        "bitOffset": {
+          "$ref": "#/$defs/U"
+        },
+        "dims": {
+          "items": {
+            "$ref": "#/$defs/P"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "type": {
+          "$ref": "#/$defs/T"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "dims",
+        "bitOffset"
+      ],
+      "type": "object"
+    },
+    "Name": {
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?![\\s\\S])",
+      "type": "string"
+    },
+    "Number": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bool"
+            },
+            "value": {
+              "$ref": "#/$defs/Bool"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "int"
+            },
+            "value": {
+              "$ref": "#/$defs/Int64"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Object": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "depth": {
+              "$ref": "#/$defs/P"
+            },
+            "deqWidth": {
+              "$ref": "#/$defs/P"
+            },
+            "element": {
+              "$ref": "#/$defs/T"
+            },
+            "enqWidth": {
+              "$ref": "#/$defs/P"
+            },
+            "kind": {
+              "const": "asyncQueue"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "element",
+            "depth",
+            "enqWidth",
+            "deqWidth",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "addressBits": {
+              "$ref": "#/$defs/P"
+            },
+            "depth": {
+              "$ref": "#/$defs/P"
+            },
+            "kind": {
+              "const": "bram"
+            },
+            "mode": {
+              "$ref": "#/$defs/BramMode"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "readPorts": {
+              "$ref": "#/$defs/P"
+            },
+            "type": {
+              "$ref": "#/$defs/T"
+            },
+            "writePorts": {
+              "$ref": "#/$defs/P"
+            }
+          },
+          "required": [
+            "kind",
+            "type",
+            "depth",
+            "addressBits",
+            "mode",
+            "readPorts",
+            "writePorts",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "allocPorts": {
+              "$ref": "#/$defs/P"
+            },
+            "freeFirst": {
+              "$ref": "#/$defs/Bool"
+            },
+            "freePorts": {
+              "$ref": "#/$defs/P"
+            },
+            "kind": {
+              "const": "idPool"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "roundRobin": {
+              "$ref": "#/$defs/Bool"
+            },
+            "size": {
+              "$ref": "#/$defs/P"
+            }
+          },
+          "required": [
+            "kind",
+            "size",
+            "allocPorts",
+            "freePorts",
+            "roundRobin",
+            "freeFirst",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "depth": {
+              "$ref": "#/$defs/P"
+            },
+            "element": {
+              "$ref": "#/$defs/T"
+            },
+            "headReads": {
+              "$ref": "#/$defs/U"
+            },
+            "headWriteFirst": {
+              "$ref": "#/$defs/Bool"
+            },
+            "headWrites": {
+              "$ref": "#/$defs/U"
+            },
+            "kind": {
+              "const": "linkedList"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "tailFirst": {
+              "$ref": "#/$defs/Bool"
+            },
+            "tailReads": {
+              "$ref": "#/$defs/U"
+            },
+            "tailWriteFirst": {
+              "$ref": "#/$defs/Bool"
+            },
+            "tailWrites": {
+              "$ref": "#/$defs/U"
+            }
+          },
+          "required": [
+            "kind",
+            "element",
+            "depth",
+            "headReads",
+            "tailReads",
+            "headWrites",
+            "tailWrites",
+            "headWriteFirst",
+            "tailWriteFirst",
+            "tailFirst",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "hash": {
+              "$ref": "#/$defs/Hash"
+            },
+            "key": {
+              "$ref": "#/$defs/T"
+            },
+            "kind": {
+              "const": "map"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "policy": {
+              "$ref": "#/$defs/Policy"
+            },
+            "readPorts": {
+              "$ref": "#/$defs/P"
+            },
+            "sets": {
+              "$ref": "#/$defs/P"
+            },
+            "sync": {
+              "$ref": "#/$defs/Bool"
+            },
+            "value": {
+              "$ref": "#/$defs/T"
+            },
+            "ways": {
+              "$ref": "#/$defs/P"
+            },
+            "writeFirst": {
+              "$ref": "#/$defs/Bool"
+            },
+            "writePorts": {
+              "$ref": "#/$defs/P"
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "readPorts",
+            "writePorts",
+            "writeFirst",
+            "value",
+            "sync",
+            "sets",
+            "ways",
+            "policy",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "depth": {
+              "$ref": "#/$defs/P"
+            },
+            "hash": {
+              "$ref": "#/$defs/Hash"
+            },
+            "key": {
+              "$ref": "#/$defs/T"
+            },
+            "kind": {
+              "const": "priorityMap"
+            },
+            "minFirst": {
+              "$ref": "#/$defs/Bool"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "priorityBits": {
+              "$ref": "#/$defs/P"
+            },
+            "readPorts": {
+              "$ref": "#/$defs/P"
+            },
+            "value": {
+              "$ref": "#/$defs/T"
+            },
+            "writeFirst": {
+              "$ref": "#/$defs/Bool"
+            },
+            "writePorts": {
+              "$ref": "#/$defs/P"
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "readPorts",
+            "writePorts",
+            "writeFirst",
+            "value",
+            "depth",
+            "priorityBits",
+            "minFirst",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "depth": {
+              "$ref": "#/$defs/P"
+            },
+            "hash": {
+              "$ref": "#/$defs/Hash"
+            },
+            "key": {
+              "$ref": "#/$defs/T"
+            },
+            "kind": {
+              "const": "priorityQueue"
+            },
+            "minFirst": {
+              "$ref": "#/$defs/Bool"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "priorityBits": {
+              "$ref": "#/$defs/P"
+            },
+            "readPorts": {
+              "$ref": "#/$defs/P"
+            },
+            "writeFirst": {
+              "$ref": "#/$defs/Bool"
+            },
+            "writePorts": {
+              "$ref": "#/$defs/P"
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "readPorts",
+            "writePorts",
+            "writeFirst",
+            "depth",
+            "priorityBits",
+            "minFirst",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "depth": {
+              "$ref": "#/$defs/P"
+            },
+            "deqWidth": {
+              "$ref": "#/$defs/P"
+            },
+            "element": {
+              "$ref": "#/$defs/T"
+            },
+            "enqWidth": {
+              "$ref": "#/$defs/P"
+            },
+            "kind": {
+              "const": "queue"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "element",
+            "depth",
+            "enqWidth",
+            "deqWidth",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "dims": {
+              "items": {
+                "$ref": "#/$defs/P"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "kind": {
+              "const": "register"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "ports": {
+              "$ref": "#/$defs/P"
+            },
+            "reset": {
+              "$ref": "#/$defs/Block"
+            },
+            "role": {
+              "$ref": "#/$defs/RegisterRole"
+            },
+            "tracePath": {
+              "$ref": "#/$defs/Str"
+            },
+            "type": {
+              "$ref": "#/$defs/T"
+            }
+          },
+          "required": [
+            "kind",
+            "type",
+            "dims",
+            "ports",
+            "role",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "addressBits": {
+              "$ref": "#/$defs/P"
+            },
+            "dataBits": {
+              "$ref": "#/$defs/P"
+            },
+            "depth": {
+              "$ref": "#/$defs/P"
+            },
+            "kind": {
+              "const": "rom"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "readPorts": {
+              "$ref": "#/$defs/P"
+            },
+            "slot": {
+              "$ref": "#/$defs/Str"
+            }
+          },
+          "required": [
+            "kind",
+            "dataBits",
+            "depth",
+            "addressBits",
+            "readPorts",
+            "slot",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "hash": {
+              "$ref": "#/$defs/Hash"
+            },
+            "key": {
+              "$ref": "#/$defs/T"
+            },
+            "kind": {
+              "const": "set"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "policy": {
+              "$ref": "#/$defs/Policy"
+            },
+            "readPorts": {
+              "$ref": "#/$defs/P"
+            },
+            "sets": {
+              "$ref": "#/$defs/P"
+            },
+            "sync": {
+              "$ref": "#/$defs/Bool"
+            },
+            "ways": {
+              "$ref": "#/$defs/P"
+            },
+            "writeFirst": {
+              "$ref": "#/$defs/Bool"
+            },
+            "writePorts": {
+              "$ref": "#/$defs/P"
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "readPorts",
+            "writePorts",
+            "writeFirst",
+            "sync",
+            "sets",
+            "ways",
+            "policy",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "init": {
+              "$ref": "#/$defs/Block"
+            },
+            "kind": {
+              "const": "wire"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "type": {
+              "$ref": "#/$defs/T"
+            }
+          },
+          "required": [
+            "kind",
+            "type",
+            "name"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "P": {
+      "maximum": 4294967295,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "Path": {
+      "pattern": "^(?![A-Za-z]:)(?!\\.{1,2}(?:/|$))[^\\u0000/\\\\]+(?:/(?!\\.{1,2}(?:/|$))[^\\u0000/\\\\]+)*(?![\\s\\S])",
+      "type": "string"
+    },
+    "Phase": {
+      "enum": [
+        "immediate",
+        "execute"
+      ],
+      "type": "string"
+    },
+    "Pin": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bits": {
+              "$ref": "#/$defs/P"
+            },
+            "count": {
+              "$ref": "#/$defs/U"
+            },
+            "input": {
+              "$ref": "#/$defs/Bool"
+            },
+            "kind": {
+              "const": "active"
+            },
+            "logical": {
+              "$ref": "#/$defs/Name"
+            },
+            "physical": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "physical",
+            "logical",
+            "input",
+            "bits",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "array": {
+              "$ref": "#/$defs/Bool"
+            },
+            "input": {
+              "$ref": "#/$defs/Bool"
+            },
+            "kind": {
+              "const": "inactive"
+            },
+            "physical": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "physical",
+            "input",
+            "array"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "tie"
+            },
+            "physical": {
+              "$ref": "#/$defs/Name"
+            },
+            "value": {
+              "$ref": "#/$defs/Bool"
+            }
+          },
+          "required": [
+            "kind",
+            "physical",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Pipeline": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/Block"
+        },
+        "calls": {
+          "items": {
+            "$ref": "#/$defs/Call"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "decomp": {
+          "$ref": "#/$defs/Bool"
+        },
+        "endpoints": {
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "latency": {
+          "$ref": "#/$defs/P"
+        },
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "requestStages": {
+          "additionalProperties": {
+            "$ref": "#/$defs/P"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Name"
+          },
+          "type": "object"
+        },
+        "returns": {
+          "items": {
+            "$ref": "#/$defs/U"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "latency",
+        "decomp",
+        "endpoints",
+        "body",
+        "requestStages",
+        "calls",
+        "returns"
+      ],
+      "type": "object"
+    },
+    "Policy": {
+      "enum": [
+        "fifo",
+        "lru",
+        "mru"
+      ],
+      "type": "string"
+    },
+    "Port": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "element": {
+              "$ref": "#/$defs/T"
+            },
+            "kind": {
+              "const": "deq"
+            },
+            "lanes": {
+              "$ref": "#/$defs/P"
+            },
+            "localQueue": {
+              "$ref": "#/$defs/Name"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "element",
+            "lanes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "element": {
+              "$ref": "#/$defs/T"
+            },
+            "kind": {
+              "const": "enq"
+            },
+            "lanes": {
+              "$ref": "#/$defs/P"
+            },
+            "localQueue": {
+              "$ref": "#/$defs/Name"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "element",
+            "lanes"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "debug": {
+              "$ref": "#/$defs/Bool"
+            },
+            "kind": {
+              "const": "query"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            },
+            "result": {
+              "$ref": "#/$defs/T"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "result",
+            "debug"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "dims": {
+              "items": {
+                "$ref": "#/$defs/P"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "fields": {
+              "items": {
+                "$ref": "#/$defs/PortField"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "handshake": {
+              "$ref": "#/$defs/Bool"
+            },
+            "kind": {
+              "const": "request"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "dims",
+            "handshake",
+            "fields"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "dims": {
+              "items": {
+                "$ref": "#/$defs/P"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "fields": {
+              "items": {
+                "$ref": "#/$defs/PortField"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "handshake": {
+              "$ref": "#/$defs/Bool"
+            },
+            "kind": {
+              "const": "service"
+            },
+            "name": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "dims",
+            "handshake",
+            "fields"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PortField": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "role": {
+          "$ref": "#/$defs/Direction"
+        },
+        "type": {
+          "$ref": "#/$defs/T"
+        }
+      },
+      "required": [
+        "role",
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "Query": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/Block"
+        },
+        "port": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "required": [
+        "port",
+        "body"
+      ],
+      "type": "object"
+    },
+    "QueueClocks": {
+      "additionalProperties": false,
+      "properties": {
+        "cdc": {
+          "$ref": "#/$defs/Bool"
+        },
+        "queue": {
+          "$ref": "#/$defs/Name"
+        },
+        "reader": {
+          "$ref": "#/$defs/C"
+        },
+        "writer": {
+          "$ref": "#/$defs/C"
+        }
+      },
+      "required": [
+        "queue",
+        "writer",
+        "reader",
+        "cdc"
+      ],
+      "type": "object"
+    },
+    "RegisterRole": {
+      "enum": [
+        "ordinary",
+        "input",
+        "output",
+        "inputValid",
+        "outputValid"
+      ],
+      "type": "string"
+    },
+    "RootPath": {
+      "enum": [
+        "top",
+        "sim/top"
+      ],
+      "type": "string"
+    },
+    "Route": {
+      "enum": [
+        "sim",
+        "rtl",
+        "circt"
+      ],
+      "type": "string"
+    },
+    "S": {
+      "maximum": 2147483647,
+      "minimum": -2147483648,
+      "type": "integer"
+    },
+    "Scope": {
+      "additionalProperties": false,
+      "properties": {
+        "constants": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Number"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/Name"
+          },
+          "type": "object"
+        },
+        "helpers": {
+          "$ref": "#/$defs/Block"
+        },
+        "types": {
+          "items": {
+            "$ref": "#/$defs/T"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "constants",
+        "types",
+        "helpers"
+      ],
+      "type": "object"
+    },
+    "Service": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/Block"
+        },
+        "port": {
+          "$ref": "#/$defs/Name"
+        },
+        "priority": {
+          "$ref": "#/$defs/S"
+        },
+        "ready": {
+          "$ref": "#/$defs/Block"
+        }
+      },
+      "required": [
+        "port",
+        "body"
+      ],
+      "type": "object"
+    },
+    "Side": {
+      "enum": [
+        "enq",
+        "deq"
+      ],
+      "type": "string"
+    },
+    "Signal": {
+      "additionalProperties": false,
+      "properties": {
+        "bits": {
+          "$ref": "#/$defs/P"
+        },
+        "fixint": {
+          "$ref": "#/$defs/Bool"
+        },
+        "instance": {
+          "$ref": "#/$defs/I"
+        },
+        "kind": {
+          "$ref": "#/$defs/SignalKind"
+        },
+        "path": {
+          "$ref": "#/$defs/Str"
+        },
+        "signed": {
+          "$ref": "#/$defs/Bool"
+        },
+        "slot": {
+          "$ref": "#/$defs/U"
+        }
+      },
+      "required": [
+        "instance",
+        "path",
+        "bits",
+        "fixint",
+        "signed",
+        "kind",
+        "slot"
+      ],
+      "type": "object"
+    },
+    "SignalKind": {
+      "enum": [
+        "register",
+        "call",
+        "argument",
+        "response",
+        "return",
+        "stage"
+      ],
+      "type": "string"
+    },
+    "Stage": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/Name"
+        },
+        "pipeline": {
+          "$ref": "#/$defs/Name"
+        },
+        "stopSites": {
+          "items": {
+            "$ref": "#/$defs/U"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "pipeline",
+        "name",
+        "stopSites"
+      ],
+      "type": "object"
+    },
+    "State": {
+      "enum": [
+        "committed"
+      ],
+      "type": "string"
+    },
+    "Str": {
+      "pattern": "^[^\\u0000]*(?![\\s\\S])",
+      "type": "string"
+    },
+    "T": {
+      "pattern": "^T(?:0|(?:[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]{1}|429496729[0-4]|4294967295))(?![\\s\\S])",
+      "type": "string"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "dialect": {
+          "$ref": "#/$defs/Dialect"
+        },
+        "emitterABI": {
+          "$ref": "#/$defs/Version"
+        },
+        "family": {
+          "$ref": "#/$defs/Str"
+        },
+        "journal": {
+          "$ref": "#/$defs/Bool"
+        },
+        "llvm": {
+          "$ref": "#/$defs/Str"
+        },
+        "program": {
+          "$ref": "#/$defs/Path"
+        },
+        "release": {
+          "$ref": "#/$defs/Bool"
+        },
+        "rootPath": {
+          "$ref": "#/$defs/RootPath"
+        },
+        "route": {
+          "$ref": "#/$defs/Route"
+        },
+        "rtlzzABI": {
+          "$ref": "#/$defs/Version"
+        },
+        "vendor": {
+          "$ref": "#/$defs/Str"
+        }
+      },
+      "required": [
+        "route",
+        "vendor",
+        "family",
+        "release",
+        "rootPath",
+        "journal",
+        "dialect",
+        "emitterABI",
+        "llvm"
+      ],
+      "type": "object"
+    },
+    "Tick": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/Block"
+        },
+        "stage": {
+          "$ref": "#/$defs/Stage"
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    },
+    "Trace": {
+      "additionalProperties": false,
+      "properties": {
+        "breaks": {
+          "items": {
+            "$ref": "#/$defs/Break"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "history": {
+          "$ref": "#/$defs/UInt64"
+        },
+        "signals": {
+          "items": {
+            "$ref": "#/$defs/Signal"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "signals",
+        "breaks"
+      ],
+      "type": "object"
+    },
+    "Type": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/T"
+            },
+            "bits": {
+              "$ref": "#/$defs/P"
+            },
+            "dims": {
+              "items": {
+                "$ref": "#/$defs/P"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "kind": {
+              "const": "alias"
+            },
+            "name": {
+              "$ref": "#/$defs/Str"
+            },
+            "signed": {
+              "$ref": "#/$defs/Bool"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "bits",
+            "signed",
+            "base",
+            "dims"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bits": {
+              "$ref": "#/$defs/P"
+            },
+            "items": {
+              "items": {
+                "$ref": "#/$defs/EnumItem"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "kind": {
+              "const": "enum"
+            },
+            "name": {
+              "$ref": "#/$defs/Str"
+            },
+            "signed": {
+              "$ref": "#/$defs/Bool"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "bits",
+            "signed",
+            "items"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bits": {
+              "$ref": "#/$defs/P"
+            },
+            "kind": {
+              "const": "int"
+            },
+            "name": {
+              "$ref": "#/$defs/Str"
+            },
+            "signed": {
+              "$ref": "#/$defs/Bool"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "bits",
+            "signed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bits": {
+              "$ref": "#/$defs/P"
+            },
+            "kind": {
+              "const": "scalar"
+            },
+            "name": {
+              "$ref": "#/$defs/Str"
+            },
+            "signed": {
+              "$ref": "#/$defs/Bool"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "bits",
+            "signed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bits": {
+              "$ref": "#/$defs/P"
+            },
+            "kind": {
+              "const": "struct"
+            },
+            "members": {
+              "items": {
+                "$ref": "#/$defs/Member"
+              },
+              "maxItems": 4294967295,
+              "type": "array"
+            },
+            "name": {
+              "$ref": "#/$defs/Str"
+            },
+            "signed": {
+              "$ref": "#/$defs/Bool"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "bits",
+            "signed",
+            "members"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "U": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "UInt64": {
+      "pattern": "^(?:0|(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615))(?![\\s\\S])",
+      "type": "string"
+    },
+    "Unit": {
+      "additionalProperties": false,
+      "properties": {
+        "includeDirs": {
+          "items": {
+            "$ref": "#/$defs/Path"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "owners": {
+          "items": {
+            "$ref": "#/$defs/D"
+          },
+          "maxItems": 4294967295,
+          "minItems": 1,
+          "type": "array"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/F"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "support": {
+          "items": {
+            "$ref": "#/$defs/F"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        }
+      },
+      "required": [
+        "owners",
+        "sources",
+        "support",
+        "includeDirs"
+      ],
+      "type": "object"
+    },
+    "Update": {
+      "additionalProperties": false,
+      "properties": {
+        "order": {
+          "items": {
+            "$ref": "#/$defs/I"
+          },
+          "maxItems": 4294967295,
+          "type": "array"
+        },
+        "owner": {
+          "$ref": "#/$defs/I"
+        }
+      },
+      "required": [
+        "owner",
+        "order"
+      ],
+      "type": "object"
+    },
+    "Value": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "bool"
+            },
+            "value": {
+              "$ref": "#/$defs/Bool"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "int"
+            },
+            "value": {
+              "$ref": "#/$defs/Int64"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "option"
+            },
+            "value": {
+              "$ref": "#/$defs/Name"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "type"
+            },
+            "type": {
+              "$ref": "#/$defs/T"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "WireKind": {
+      "enum": [
+        "clock",
+        "enable"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "else": {
+        "properties": {
+          "inputs": {
+            "not": {
+              "required": [
+                "trace"
+              ]
+            },
+            "required": [
+              "timing"
+            ]
+          },
+          "target": {
+            "not": {
+              "required": [
+                "program"
+              ]
+            },
+            "required": [
+              "rtlzzABI"
+            ]
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "target": {
+            "properties": {
+              "route": {
+                "const": "sim"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "inputs": {
+            "not": {
+              "required": [
+                "timing"
+              ]
+            }
+          },
+          "target": {
+            "not": {
+              "required": [
+                "rtlzzABI"
+              ]
+            },
+            "required": [
+              "program"
+            ]
+          }
+        },
+        "required": [
+          "driver"
+        ]
+      }
+    },
+    {
+      "else": {
+        "properties": {
+          "inputs": {
+            "not": {
+              "required": [
+                "driverHeaders"
+              ]
+            }
+          },
+          "target": {
+            "not": {
+              "properties": {
+                "release": {
+                  "const": false
+                },
+                "rootPath": {
+                  "const": "sim/top"
+                }
+              }
+            },
+            "properties": {
+              "journal": {
+                "const": false
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "driver"
+        ]
+      },
+      "then": {
+        "properties": {
+          "target": {
+            "properties": {
+              "rootPath": {
+                "const": "sim/top"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "description": "静态快照清单。使用 loadStatic 核对原始表示摘要、文件、代码、引用、布局及执行计划。",
+  "properties": {
+    "clocks": {
+      "items": {
+        "$ref": "#/$defs/Clock"
+      },
+      "maxItems": 4294967295,
+      "minItems": 1,
+      "type": "array"
+    },
+    "definitions": {
+      "items": {
+        "$ref": "#/$defs/Definition"
+      },
+      "maxItems": 4294967295,
+      "minItems": 1,
+      "type": "array"
+    },
+    "driver": {
+      "$ref": "#/$defs/Driver"
+    },
+    "execution": {
+      "$ref": "#/$defs/Execution"
+    },
+    "files": {
+      "items": {
+        "$ref": "#/$defs/File"
+      },
+      "maxItems": 4294967295,
+      "minItems": 1,
+      "type": "array"
+    },
+    "format": {
+      "$ref": "#/$defs/Format"
+    },
+    "globals": {
+      "$ref": "#/$defs/Scope"
+    },
+    "inputs": {
+      "$ref": "#/$defs/Inputs"
+    },
+    "instances": {
+      "items": {
+        "$ref": "#/$defs/Instance"
+      },
+      "maxItems": 4294967295,
+      "minItems": 1,
+      "type": "array"
+    },
+    "snapshotId": {
+      "$ref": "#/$defs/Digest"
+    },
+    "target": {
+      "$ref": "#/$defs/Target"
+    },
+    "top": {
+      "$ref": "#/$defs/I",
+      "const": "I0"
+    },
+    "types": {
+      "items": {
+        "$ref": "#/$defs/Type"
+      },
+      "maxItems": 4294967295,
+      "type": "array"
+    },
+    "version": {
+      "$ref": "#/$defs/Version"
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "snapshotId",
+    "target",
+    "top",
+    "globals",
+    "types",
+    "definitions",
+    "instances",
+    "clocks",
+    "execution",
+    "inputs",
+    "files"
+  ],
+  "title": "VULIR-Static 1",
+  "type": "object"
+}

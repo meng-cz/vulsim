@@ -13,7 +13,7 @@
 // limitations under the License.
 
 #include "vcpp.hpp"
-#include "vulir/emission.hpp"
+#include "vulir/generation.hpp"
 
 #include "argparse.hpp"
 #include "component_options.hpp"
@@ -95,8 +95,9 @@ static int runVulSimGen(int argc, char * argv[]) {
         throw VulException("A .utb Main test file must be specified with -m/--main");
     }
     const std::filesystem::path main_path(main_file);
-    vulir::EmitOptions options;
+    vulir::BuildOptions options;
     options.events = &std::cout;
+    options.test_driver = true;
     options.library = parser.get<std::string>("--lib");
     options.program = main_path.stem().string();
     options.trace_file = parser.get<std::string>("--tracefile");
@@ -118,9 +119,10 @@ static int runVulSimGen(int argc, char * argv[]) {
     }
 
     imports.validateOutputPath(out_path);
+    const auto input = vulir::detail::prepare(project, options, imports.target);
     if (!prepareOutputDirectory(out_path, out_dir, parser.get<bool>("--force"))) return 1;
     writeComponentReport(imports, project.component_report);
-    vulir::emitSim(project, out_path, options);
+    vulir::statics::generateSim(input, out_path);
     return 0;
 }
 

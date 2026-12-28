@@ -15,8 +15,7 @@
 #include "detail.hpp"
 #include "common.hpp"
 #include "port_shape.h"
-#include "component/package.hpp"
-#include "elaboration/definition.hpp"
+#include "module/definition.hpp"
 #include <map>
 #include <set>
 #include "instance_graph.h"
@@ -107,7 +106,8 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
         emitPorts(child.services, true);
         for (const auto &[queryname, query] : child.queries) {
             if (!ctx.emitsQuery(query)) {
-                if (child.definition->external() && !child.component->package->legacy)
+                if (child.definition->external() &&
+                    !child.definition->legacy)
                     bindings.push_back("." + queryPort(queryname) + "()");
                 continue;
             }

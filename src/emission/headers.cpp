@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "headers.hpp"
+#include "vulir/static/markers.hpp"
 #include "module/harness.hpp"
 #include "toposort.hpp"
 
@@ -20,17 +21,7 @@ namespace simgen {
 using namespace detail;
 
 bool usesTestApi(const VulStaticTestHarnessModule &test) {
-    auto uses = [](const vector<string> &lines) {
-        for (const auto &line : lines)
-            if (line.find("vul_test::") != string::npos || line.find("VUL_EVENT") != string::npos ||
-                line.find("VUL_EXPECT_") != string::npos || line.find("VUL_TRANSFER") != string::npos)
-                return true;
-        return false;
-    };
-    if (uses(test.test_codelines) || uses(test.globalCodes)) return true;
-    for (const auto &[_,service] : test.services)
-        if (uses(service.codelines)) return true;
-    return false;
+    return vulir::statics::harnessUsesTestApi(test);
 }
 
 void appendTestApi(vector<string> &out, const VulStaticBundleLib &bundles) {

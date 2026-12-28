@@ -14,6 +14,7 @@
 
 #include "connections.hpp"
 #include "schedule.hpp"
+#include "errormsg.hpp"
 #include <tuple>
 
 bool VulDebugLoc::valid() const {
@@ -26,6 +27,17 @@ bool pipelineInput(VulRegisterRole role) {
 
 bool pipelineOutput(VulRegisterRole role) {
     return role == VulRegisterRole::Output || role == VulRegisterRole::OutputValid;
+}
+
+vector<string> VulClockPlan::testConstants() const {
+    if (sources.size() > 64)
+        throw VulException("At most 64 independent clock sources (including root) fit the test clock mask");
+    vector<string> code;
+    unsigned bit = 1;
+    for (const auto &[name,id] : sources)
+        code.push_back("static constexpr uint64_t CLK_" + name + " = 1ULL << " +
+                       std::to_string(id ? bit++ : 0) + ";\n");
+    return code;
 }
 
 uint32_t VulClock::resetCounter() const {

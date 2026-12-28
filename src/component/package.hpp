@@ -2,6 +2,7 @@
 
 #include "types/argument_expressions.hpp"
 #include "vulir/input.hpp"
+#include "vulir/target.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -15,14 +16,6 @@ namespace vulcomponent {
 std::string digest(std::string_view bytes);
 
 struct Metadata;
-struct BuildTarget {
-    std::string backend = "sim";
-    std::string route = "native";
-    std::string vendor = "generic";
-    std::string family = "generic";
-    bool release = false;
-};
-
 struct GeneratorOptions {
     std::vector<std::string> trust;
     std::filesystem::path cache, sdk;

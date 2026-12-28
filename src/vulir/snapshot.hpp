@@ -31,25 +31,6 @@ BuildSnapshot captureSnapshot(Revision, BuildOptions = {});
 void saveSnapshot(const BuildSnapshot &, const std::filesystem::path &);
 BuildSnapshot loadSnapshot(const std::filesystem::path &);
 
-class ArtifactSink {
-protected:
-    ArtifactSink() = default;
-public:
-    virtual ~ArtifactSink() = default;
-    virtual std::filesystem::path destination() const { return {}; }
-    virtual void publish(GeneratedFiles) {}
-};
-class DirectorySink final : public ArtifactSink {
-    std::filesystem::path path_;
-public:
-    explicit DirectorySink(std::filesystem::path path) : path_(std::filesystem::absolute(path)) {}
-    std::filesystem::path destination() const override { return path_; }
-};
-class MemorySink final : public ArtifactSink {
-public:
-    GeneratedFiles output;
-    void publish(GeneratedFiles result) override { output = std::move(result); }
-};
 // Analysis uses the streams synchronously and retains no borrowed host state.
 struct ReplayHost {
     std::filesystem::path temporaryDirectory;

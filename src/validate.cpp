@@ -189,7 +189,7 @@ std::string endpointText(const std::string &instance_name, const std::string &po
 }
 
 const VulStaticReqServ &requirePort(
-    const std::unordered_map<ReqServName, VulStaticReqServ> &ports,
+    const std::map<ReqServName, VulStaticReqServ> &ports,
     const std::string &name,
     const std::string &kind,
     const std::string &context

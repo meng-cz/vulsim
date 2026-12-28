@@ -1,159 +1,138 @@
 #include "generation.hpp"
-#include "module/instance.hpp"
-#include "component/generator_detail.hpp"
-
-#include <cstring>
-#include <fstream>
+#include "instance_graph.h"
+#include "capture_checks.hpp"
+#include "static/capture_bridge.hpp"
+#include "static/codec.hpp"
 
 namespace vulir::detail {
-namespace fs = std::filesystem;
 namespace {
-// Compact retained spans in place. A large .dbg file may repeat the staging
-// path a million times, so shifting the entire suffix on each hit is costly.
-template<class Length>
-void removePaths(string &bytes, const string &prefix, Length length) {
-    size_t read = 0, write = 0;
-    auto retain = [&](size_t end) {
-        if (read != write && end != read)
-            std::memmove(bytes.data() + write, bytes.data() + read, end - read);
-        write += end - read;
-        read = end;
-    };
-    for (auto pos = bytes.find(prefix); pos != string::npos; pos = bytes.find(prefix, read)) {
-        const auto count = length(read, pos);
-        retain(pos + (count == 0));
-        read += count;
-    }
-    retain(bytes.size());
-    bytes.resize(write);
-}
-
-// Runtime and component data can contain arbitrary bytes. Only rewrite the
-// compiler's own debug references to its short-lived staging directory.
-void relocate(string &bytes, const string &name, const fs::path &root) {
-    if (name.starts_with("components/") || name.starts_with("component-debug/")) return;
-    if (!name.ends_with(".sv") && !name.ends_with(".dbgmap") && !name.ends_with(".signals") &&
-        !name.ends_with(".dbg") && !name.ends_with(".logic.cpp")) return;
-    if (name.ends_with(".sv")) {
-        // CIRCT includes its temporary MLIR input in source location comments.
-        const string folder = fs::temp_directory_path().generic_string() + "/rtlzz-circt-";
-        bool comment = false;
-        removePaths(bytes, folder, [&](size_t start, size_t pos) -> size_t {
-            for (size_t i = start; i < pos; ++i) {
-                if (bytes[i] == '\n') comment = false;
-                if (i + 1 < pos && bytes[i] == '/' && bytes[i + 1] == '/') comment = true;
-            }
-            // The first slash of the match can complete "//". If removed,
-            // that pair no longer starts a comment for subsequent matches.
-            if (!comment && (pos == start || bytes[pos - 1] != '/')) return 0;
-            const auto end = bytes.find_first_not_of("0123456789-", pos + folder.size());
-            if (end == string::npos || bytes.compare(end, 12, "/input.mlir:") != 0) {
-                comment = true;
-                return 0;
-            }
-            return end + 1 - pos;
-        });
-    }
-    const string prefix = root.generic_string() + "/";
-    removePaths(bytes, prefix, [&](size_t, size_t) { return prefix.size(); });
-}
-
-GeneratedFiles collect(const fs::path &root, const ProjectStatus &validated, bool directory) {
-    GeneratedFiles output{validated};
-    for (const auto &item : fs::recursive_directory_iterator(root)) {
-        const auto status = item.symlink_status();
-        if (fs::is_directory(status)) continue;
-        const auto relative = item.path().lexically_relative(root);
-        const auto path = outputPath(root, relative);
-        if (!fs::is_regular_file(status))
-            throw VulException("Unexpected output file type: " + relative.generic_string());
-        auto name = relative.generic_string();
-        std::ifstream stream;
-        stream.exceptions(std::ios::badbit | std::ios::failbit);
-        stream.open(path, std::ios::binary);
-        string bytes(item.file_size(), '\0');
-        if (!bytes.empty()) stream.read(bytes.data(), bytes.size());
-        relocate(bytes, name, root);
-        if (directory) {
-            std::ofstream file;
-            file.exceptions(std::ios::badbit | std::ios::failbit);
-            file.open(path,std::ios::binary);
-            file << bytes;
-            file.close();
-            continue;
+// Source locations belong to the live producer. They do not participate in
+// definition equivalence or require the published package to name local files.
+void attachDebug(const VulStaticModuleInstance &from, VulStaticModuleInstance &to) {
+    to.declaration_locs = from.declaration_locs;
+    to.helper_codes_debug = from.helper_codes_debug;
+    auto blocks = [](const auto &source, auto &result) {
+        for (auto &[name, block] : result) {
+            const auto &old = source.at(name);
+            block.codelines_debug = old.codelines_debug;
+            block.cond_codelines_debug = old.cond_codelines_debug;
         }
-        if ((status.permissions() & fs::perms::owner_exec) != fs::perms::none)
-            output.executables.insert(name);
-        output.files.emplace(std::move(name), std::move(bytes));
+    };
+    blocks(from.serv_logic_blocks, to.serv_logic_blocks);
+    blocks(from.query_logic_blocks, to.query_logic_blocks);
+    for (size_t i = 0; i < to.tick_blocks.size(); ++i) {
+        to.tick_blocks[i].declaration_loc = from.tick_blocks.at(i).declaration_loc;
+        to.tick_blocks[i].codelines_debug = from.tick_blocks.at(i).codelines_debug;
     }
-    output.state = ProjectState::Buildable;
-    return output;
+    for (size_t i = 0; i < to.registers.size(); ++i) {
+        to.registers[i].declaration_loc = from.registers.at(i).declaration_loc;
+        to.registers[i].reset_codelines_debug = from.registers.at(i).reset_codelines_debug;
+    }
+    for (size_t i = 0; i < to.wires.size(); ++i)
+        to.wires[i].reset_codelines_debug = from.wires.at(i).reset_codelines_debug;
+    for (size_t i = 0; i < to.pipelines.size(); ++i) {
+        const auto &old = from.pipelines.at(i);
+        auto &pipe = to.pipelines[i];
+        pipe.declaration_loc = old.declaration_loc;
+        pipe.codelines_debug = old.codelines_debug;
+        for (size_t j = 0; j < pipe.calls.size(); ++j)
+            pipe.calls[j].location = old.calls.at(j).location;
+    }
+    // A whole-array edge expands to one static edge for every source slot.
+    size_t edge = 0;
+    const ConcreteChildIndex children(from);
+    for (const auto &old : from.concrete_connections) {
+        const auto &ports = old.req_instance.empty() ? from.services : children.at(old.req_instance)->requests;
+        const auto count = old.req_port_index < 0 ? ports.at(old.req_name).array_size : 1;
+        for (size_t i = 0; i < count; ++i)
+            to.concrete_connections.at(edge++).source_loc = old.source_loc;
+    }
 }
-} // namespace
 
-ProjectStatus deliver(Analysis &built, const BuildOptions &options, Emitter emit, ArtifactSink &sink,
-                      const Document &document) {
+void attachDebug(const VulStaticProject &from, VulEmissionProject &to) {
+    for (const auto &[file, logical] : from.component_debug_paths) {
+        auto &resource = to.component_debug_sources[file];
+        resource.output = logical.generic_string();
+        resource.bytes = CaptureChecks::read(file);
+    }
+    to.global_helper_debug = from.global_helper_debug;
+    to.test_harness.test_codelines_debug = from.test_harness.test_codelines_debug;
+    to.test_harness.globalCodes_debug = from.test_harness.globalCodes_debug;
+    for (auto &[name, service] : to.test_harness.services)
+        service.cond_debug = from.test_harness.services.at(name).cond_debug;
+    const auto old = statics::preorder(from);
+    const auto nodes = statics::preorder(to);
+    for (size_t i = 0; i < nodes.size(); ++i) attachDebug(*old.at(i), *nodes[i]);
+}
+
+ProjectStatus generateInto(const Analysis &built, const BuildOptions &options, statics::Emitter emit,
+                           ArtifactSink &sink, const Document &document = {}) {
     ProjectStatus result = built;
     if (!built.ok()) return result;
-    auto fallback = ErrorCode::IR_IO;
     try {
-        const auto dest = sink.destination();
-        if (!dest.empty()) {
-            fs::create_directories(dest.parent_path());
-            if (fs::exists(dest) && (!fs::is_directory(dest) || !fs::is_empty(dest)))
-                throw VulException("Expected an empty output directory: " + dest.string());
-        }
-        auto stage = vulcomponent::detail::temporaryDirectory(dest.empty() ? fs::temp_directory_path() : dest.parent_path());
-        const auto root = *stage / "output";
-        fs::create_directory(root);
-        fallback = ErrorCode::IR_GENERATION;
-        auto opts = options;
-        if (built.project.sim_top && !opts.release) opts.test_driver = true;
-        // In-process hosts can have other threads. Only the CLI coordinator
+        // In-process hosts may have other threads. Only the CLI coordinator
         // may fork parallel RTL workers.
+        auto opts = options;
         if (!opts.processes) throw VulException("Expected positive process count");
         opts.processes = 1;
-        emit(built.project, root, opts);
-        fallback = ErrorCode::IR_IO;
-        auto files = collect(root,built,!dest.empty());
-        if (dest.empty()) sink.publish(std::move(files));
-        else fs::rename(root,dest);
-        result.state = ProjectState::Buildable;
-    } catch (const fs::filesystem_error &error) {
-        result.status = failure(ErrorCode::IR_IO,error.what());
+        opts.test_driver |= opts.backend == VulComponentBackend::Simulation || (built.project.sim_top && !opts.release);
+        const auto input = prepare(built.project, opts, *built.target);
+        return statics::deliver(built, input, emit, sink, document);
+    } catch (const std::filesystem::filesystem_error &error) {
+        result.status = failure(ErrorCode::IR_IO, error.what());
     } catch (const std::exception &error) {
-        result.status = diagnose(document,error,fallback);
+        result.status = diagnose(document, error, ErrorCode::IR_GENERATION);
     }
     return result;
 }
 
-GeneratedFiles generate(const Project &input, BuildOptions options, VulComponentBackend backend, Emitter emit) {
+statics::Emission prepareInputs(const VulStaticProject &source, const BuildOptions &options,
+                                const vulcomponent::BuildTarget &target, const PipelineTimingConfig *hostTiming) {
+    auto [manifest, blobs] = statics::captureRecords(source, options, target, hostTiming);
+    const auto model = statics::decodeProject(std::move(manifest));
+    auto input = statics::assemble(model, blobs, {{}, options.events});
+    input.options.processes = options.processes;
+    attachDebug(source, input.project);
+    return input;
+}
+} // namespace
+
+statics::Emission prepare(const VulStaticProject &source, const BuildOptions &options,
+                          const vulcomponent::BuildTarget &target) {
+    return prepareInputs(source, options, target, nullptr);
+}
+
+statics::Emission prepareDirect(const VulStaticProject &source, const EmitOptions &options,
+                               const PipelineTimingConfig *hostTiming) {
+    BuildOptions build;
+    static_cast<EmitOptions &>(build) = options;
+    vulcomponent::BuildTarget target;
+    if (hostTiming) {
+        target.backend = "rtl";
+        target.route = options.circt ? "circt" : "native";
+    } else {
+        build.test_driver = true;
+    }
+    target.release = options.release;
+    return prepareInputs(source, build, target, hostTiming);
+}
+
+GeneratedFiles generate(const Project &input, BuildOptions options, VulComponentBackend backend, statics::Emitter emit) {
     options.backend = backend;
-    auto built = input.analyze(options);
+    const auto built = input.analyze(options);
     MemorySink memory;
-    auto result = deliver(built,options,emit,memory,input.document());
+    auto result = generateInto(built, options, emit, memory, input.document());
     if (!result.ok()) return {std::move(result)};
     return std::move(memory.output);
 }
 
 ProjectStatus reuse(const Analysis &built, const BuildOptions &options, VulComponentBackend backend,
-                    Emitter emit, ArtifactSink &sink) {
+                    statics::Emitter emit, ArtifactSink &sink) {
     if (backend != options.backend) {
         ProjectStatus result = built;
         result.status = failure(ErrorCode::IR_BIND, "Snapshot backend mismatch, capture again");
         return result;
     }
-    Analysis copy = built;
-    using Pointer = std::shared_ptr<VulStaticModuleInstance>;
-    auto clone = [&](auto &&self, const Pointer &source, const Pointer &parent) -> Pointer {
-        auto node = std::make_shared<VulStaticModuleInstance>(*source);
-        node->parent = parent;
-        if (source == built.project.top_module_instance) copy.project.top_module_instance = node;
-        for (auto &child : node->children) child = self(self,child,node);
-        return node;
-    };
-    if (built.project.sim_top) copy.project.sim_top = clone(clone,built.project.sim_top,{});
-    else clone(clone,built.project.top_module_instance,{});
-    return deliver(copy,options,emit,sink);
+    return generateInto(built, options, emit, sink);
 }
 } // namespace vulir::detail

@@ -14,7 +14,7 @@
 
 #include "detail.hpp"
 #include "module/stage_sites.hpp"
-#include "elaboration/definition.hpp"
+#include "module/definition.hpp"
 #include "debugmap.hpp"
 #include <algorithm>
 
@@ -50,7 +50,7 @@ void emitTicksAndHelpers(ModuleGenContext &ctx) {
     auto &impl_field = ctx.impl_field;
     auto &impl_field_debug = ctx.impl_field_debug;
     // sim_execute is never run while the module is resetting.
-    if (!mod.staged_pipelines.empty())
+    if (mod.hasStagedPipeline())
         decl_private_field.push_back("static constexpr bool __vul_sp_rstn = true;\n");
     // tick functions
     for (uint64_t i = 0; i < mod.tick_blocks.size(); i++) {

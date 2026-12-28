@@ -5,7 +5,8 @@
 #include <cstdint>
 #include <filesystem>
 
-struct VulStaticProject;
+struct VulConcreteProject;
+struct VulEmissionProject;
 struct PipelineTimingConfig;
 
 namespace vulir {
@@ -32,8 +33,8 @@ inline std::filesystem::path outputPath(const std::filesystem::path &root,
     return root / relative;
 }
 
-void emitSim(VulStaticProject &, const std::filesystem::path &, const EmitOptions &);
-void emitRtl(VulStaticProject &, const std::filesystem::path &, const EmitOptions &, const PipelineTimingConfig &);
-void validateRtlDriver(const VulStaticProject &, const EmitOptions &);
+void emitSim(const VulEmissionProject &, const std::filesystem::path &, const EmitOptions &);
+void emitRtl(const VulEmissionProject &, const std::filesystem::path &, const EmitOptions &, const PipelineTimingConfig &);
+void validateRtlDriver(const VulConcreteProject &, const EmitOptions &);
 
 } // namespace vulir

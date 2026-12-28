@@ -15,7 +15,7 @@
 #pragma once
 
 #include "module/common.hpp"
-#include "simgen/headers.hpp"
+#include "emission/headers.hpp"
 #include "trace.hpp"
 
 struct VulBreakPointSpec;

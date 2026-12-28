@@ -2,7 +2,7 @@
 
 本索引按主项目 `src/` 下的 C++ 源文件和头文件组织。相关工具、示例和回归入口附在对应模块下。
 
-文本前端 [vulcpp/](src/vulcpp/convert.hpp) 将源码转换为未求值的 [VULIR 声明树](src/vulir/model.hpp)，可独立导出[交换文件](doc/vulir/10-exchange.md)或装入内存编辑器 [vulir::Project](src/vulir/operations.hpp)。Core 从 [elaborate](src/vulir/project.cpp) 进入，在 `types/` 绑定类型和实参。`elaboration/` 解析来源并冻结规格，按需调用 `component/` 中的实现规则及生成器。`module/` 静态化并调度，`simgen/` 和 `rtlgen/` 消费具体定义。`cppparse/` 提供源码扫描，`instance_graph` 与 `port_shape` 由分析、验证和生成器共享。接口说明见 [VULIR 工程接口](doc/vulir/README.md)。
+文本前端 [vulcpp/](src/vulcpp/convert.hpp) 将源码转换为未求值的 [VULIR 声明树](src/vulir/model.hpp)，可独立导出[交换文件](doc/vulir/10-exchange.md)或装入内存编辑器 [vulir::Project](src/vulir/operations.hpp)。Core 从 [elaborate](src/vulir/project.cpp) 进入，在 `types/` 绑定类型和实参。`elaboration/` 解析来源并冻结规格，按需调用 `component/` 中的实现规则及生成器。`module/` 静态化并调度，上层捕获 [StaticProject](src/vulir/static/model.hpp) 和文件字节。`simgen/` 和 `rtlgen/` 共用与离线读包相同的装配入口。`cppparse/` 提供源码扫描，`instance_graph` 展开连接，`port_shape` 由分析、验证和生成器共享。接口说明见 [VULIR 工程接口](doc/vulir/README.md)。
 
 子项目各自维护文件级索引，可直接查阅 [rtlzz](rtlzz/index.ai.md)、[fase-rv64](fase-rv64/index.ai.md) 和 [rvcorevul](rvcorevul/index.ai.md)。
 
@@ -10,20 +10,23 @@
 
 [主项目构建](CMakeLists.txt) 按前端、模型、Core 和各输出后端组织静态库。单配置构建未指定构建类型和 C++ 优化级别时，GCC / Clang 默认使用 `-O2` 并保留断言。生成的仿真程序由 [emitSim](src/simgen/emit.cpp) 单独配置编译选项和头文件依赖。
 
-在探测工具链前按 `VUL_BUILD_PROFILE` 选择配置。[独立前端](doc/vulir/10-exchange.md) `FRONTEND` 只构建转换所需库和 CLI。`MODEL` 构建轻量模型和编辑消费者，`CORE` 增加独立分析、快照和重放消费者，两者均不引入文本前端。默认 `FULL` 包含上述目标、RTLzz、两个后端和资源分发。独立构建见[快照手册](doc/vulir/07-snapshot.md)、[前端回归](regression/vulcpp2ir.py)和[模型及 Core 裁剪测试](regression/vulcore_consumer/profiles.py)。
+在探测工具链前按 `VUL_BUILD_PROFILE` 选择配置。[独立前端](doc/vulir/10-exchange.md) `FRONTEND` 只构建转换所需库和 CLI。`MODEL` 构建轻量模型和编辑消费者，`CORE` 增加独立分析、快照和重放消费者，两者均不引入文本前端。[静态消费配置](doc/vulir/12-static.md#选择构建配置) `READER`、`STATIC_SIM`、`STATIC_RTL` 分别提供完整读包、仿真和 RTL 离线生成。默认 `FULL` 包含上述目标、冻结、RTLzz、两个后端和资源分发。独立构建见[快照手册](doc/vulir/07-snapshot.md)、[前端回归](regression/vulcpp2ir.py)和[模型及 Core 裁剪测试](regression/vulcore_consumer/profiles.py)。
 
 | 目标 | 源码范围和使用方 |
 | --- | --- |
 | `vul_common`、`vulir_document` | 基础库共享源文件行处理、基本类型和错误上下文。文档库提供节点与字段规范、来源定位、诊断、格式与语法检查、参数工具及 JSON 编解码。 |
 | `vulcpp_to_vulir`、`vulcpp2ir` | [子目录目标](src/vulcpp/CMakeLists.txt)负责工程发现、宏扫描、声明规范化和文档构造。转换库仅依赖文档层及其传递依赖。[CLI](tools/vulcpp2ir.cpp) 负责参数、检查、诊断和原子写出。 |
 | `vul_build_host`、`vulbuild`、`vulserver` | [命令行](tools/vulbuild.cpp)和[本地服务](tools/vulserver.cpp)共用[工程加载、资源绑定、生成与快照重放](tools/build_host.cpp)。见[使用说明](doc/vulir/11-build.md)和[多路线回归](regression/tools/design_routes.py)。 |
+| `vulstatic_format`、`vulstatic_reader` | [轻量格式库](src/vulir/static/reader.cmake)只依赖文档层，MODEL 可构建。[读写库](src/vulir/static/reader.hpp)用 OpenSSL Crypto 检查摘要，独立读包可用 READER 配置。 |
+| `vulstatic_assembly`、`vulstatic_sim`、`vulstatic_rtl` | [装配库和单后端](src/vulir/static/CMakeLists.txt)从只读表恢复每次生成的具体状态。仿真目标提供 `emitStaticSim`，RTL 目标提供 `emitStaticRtl` 并引入 `predicate-expand-objects`。见[裁剪构建回归](regression/vulir_static/profiles.py)。 |
+| `vulstatic`、`vulstatic_capture` | FULL 中的[组合消费者](src/vulir/static.hpp)按目标分派两个后端，供 `vulbuild --static` 使用。[冻结入口](src/vulir/static_capture.hpp)增加上层分析及读回试生成，供 `vulbuild --emit-static` 使用。 |
 | `vulir_model` | 在文档层之上提供操作注册、工程编辑、查询与历史。 |
 | `vulcpp_frontend` | 在 FULL 中组合转换库和模型库，保留文本工程装入、惰性查找和重解析匹配。 |
-| `vulcore` | 消费 VULIR，负责类型、预制件、实例展开、调度、语义检查和可达性分析。含 `apiinline/utils.cpp`、`rtl_ports.cpp`，链接 Clang 18、libclang 等。 |
-| `vuldriver` | 为既有程序入口组合前端、Core 和包内源码读取器。两种生成后端仅通过 `vulgen_headers` 依赖 Core。 |
-| `vulgen_headers` | 共用 C++ 声明生成和 [VULIR 文件收集](src/vulir/generation.cpp)，依赖 `vulcore`。 |
-| `vulsim_backend` | 其余 `simgen/` 实现及 `trace.cpp`，供 `Project::simgen`、`vulsimgen` 和 `vulcomp-core` 使用。 |
-| `vulrtl_backend` | `rtlgen/`、API 内联、流水线配置及 RTLzz 桥接，供 `Project::rtlgen` 和 `vulrtlgen` 使用。两个后端分别依赖 `vulgen_headers`，仅 RTL 后端引入 `predicate-expand-objects`。 |
+| `vulcore` | 消费 VULIR，负责类型、预制件、实例展开、调度、语义检查、可达性分析和构建快照。 |
+| `vuldriver` | 为既有程序入口组合前端、Core 和包内源码读取器。 |
+| `vul_emission_model`、`vulgen_headers` | 前者提供具体实例、布局、端口形状和生成分组等共享实现，含 `apiinline/utils.cpp`、`rtl_ports.cpp`。后者链接前者，通过 [common.cpp](src/emission/common.cpp) 和 [headers.cpp](src/emission/headers.cpp) 为两个后端生成 C++ 声明。 |
+| `vulstatic_prepare` | [普通构建适配](src/vulir/generation.cpp)与冻结共用记录捕获、输入封存和观测解析。 |
+| `vulsim_backend`、`vulrtl_backend` | 分别为 `Project::simgen`、`Project::rtlgen` 和原 BuildSnapshot API 组合上层适配与所选后端。 |
 
 [stage_assets.cmake](cmake/stage_assets.cmake) 用 `vul_stage_assets` 为配置、运行库、示例、文档和组件工具分别声明文件依赖。`copy_install_dir` 从构建目录增量更新 `install/` 下的资源和可执行文件。新增或删除源文件会触发重新配置，清理范围限于各目标清单中已失效的副本。[relocate_guide_links.cmake](cmake/relocate_guide_links.cmake) 按文件调整手册链接。[资源构建回归](regression/generator_build_resources.py) 检查重复构建、增删改、缺失副本恢复、旧向导可执行文件替换及无关文件保留。
 
@@ -311,10 +314,10 @@
 
 ## src/instance_graph.cpp / src/instance_graph.h
 
-**文件功能**：展开具体实例和事务端点，按声明路径和参数归并模块定义。
+展开具体实例和事务端点。后端所用的索引与分组实现见 [emission_groups.cpp](src/emission_groups.cpp)。
 
 - `materializeConcreteConnections(...)`：绑定源坐标并求值目标索引，展开多维边界通配与子事务维度到扁平事务索引，落实隐式子服务 REQUEST 的完整形状；分析、验证和两种生成器使用相同连接结果。
-- `ModuleDefinition` / `groupModuleDefinitions(...)`：按归一化声明路径、DefinitionId、全局时钟编号、时钟边界及绑定后的 ASYNC 端口类型与宽度分组，分配变体名及具体实例的先序编号，供 simgen 与 rtlgen 共用。
+- `groupModuleDefinitions(...)` 核对先序编号，按规范路径和已验证的 `variant` 分组。变体由[上层捕获](src/vulir/static/tree.cpp)确定，校验见 [topology.cpp](src/vulir/static/topology.cpp)。
 - `ConcreteChildIndex`：按具体实例名索引直接子节点，供连接展开、校验、调度与 RTL 布线共用。
 - `materializeLocalConnections(...)`：只展开当前模块的连接和子服务端口，记录由子请求驱动的本地端口。构造仿真顶层时仅需处理新增的连接。
 
@@ -409,7 +412,7 @@
 - `sdk/vulcomp_sdk.py` 是生成器的 Python 导入入口。它解析 `Spec`、类型布局和事务，实现 `describe`、`generate` 与 `run`，检查 `VulModule` 的继承签名并写出 V1 协议结果，兼容原有 `Module.emit_*`。
 - `sdk/vulcomp_vul.py` 定义 `VulInterface`、公开声明、行为节点、表达式、语句和子模块连接，负责将对象渲染为 VUL。动态端口示例见 `example-component/GeneratedCounter/generate.py`，静态接口与私有模块示例见 `example-component/ReductionTree/generate.py`、`example-component/BankedMemory/generate.py`。
 - `tools/vulcomp_dev.py` 实现 replay、compat、migrate、ide。操作指南为 `doc/userguide/components/04-workflow.md`、`doc/userguide/components/03-bindings.md` 和 `doc/userguide/components/08-dev.md`。
-- `vullib/vul_test.hpp` 提供确定性输入、无填充编码、握手事件和断言。`src/simgen/headers.cpp` 为结构体和枚举生成测试辅助函数，`src/rtlgen/verilator.cpp` 和仿真驱动共用。`src/simgen/module.cpp` 和 `src/simgen/harness.cpp` 按物理行输出调试映射。
+- `vullib/vul_test.hpp` 提供确定性输入、无填充编码、握手事件和断言。`src/emission/headers.cpp` 为结构体和枚举生成测试辅助函数，`src/rtlgen/verilator.cpp` 和仿真驱动共用。`src/simgen/module.cpp` 和 `src/simgen/harness.cpp` 按物理行输出调试映射。
 - `example-component/TaggedRegister/manifest.json`、`interface.vul`、`behavior.vul` 分别定义实现选择、接口和寄存器行为。`tests/Top.vul` 导出类型，`tests/Main.utb` 检查有效沿前后行为，`tests/header.uh`、`tests/packet.json`、`tests/matrix.json` 提供用户结构体、配置及跨类型矩阵。操作示例见同目录 `README.md`。
 - `regression/tools/component_author.py`、`regression/tools/component_bindings.py`、`regression/tools/component_dev.py`、`regression/tools/component_workflow.py` 分别负责 A61 模板、A62 坐标特化、A63 结构化生成器、旧接口兼容及开发工具、A64 发布诊断和 A65 测试矩阵。两个级别从 `regression/generator_components_v1.py` 的 P6 阶段调用。
 - `regression/generator_component_wizard.py` 用伪终端操作向导，以 `regression/component_wizard/` 的旧版样本核对生成文件，检查草稿校验、目录保护和骨架更新。
@@ -429,7 +432,7 @@
 
 ## src/project.h
 
-定义完整 VUL 工程的静态表示。这里只前置声明 `VulStaticModuleInstance`，读取实例成员的实现文件包含 `module/instance.hpp`。
+`VulStaticProject` 是上层分析结果。下层仅依赖 [VulEmissionProject](src/emission_project.hpp)，由 [assemble](src/vulir/static/emit.cpp) 为每次生成单独创建。
 
 **主要类型**
 - `VulStaticProject` 保存顶层模块、全局配置、全局 bundle、全局 helper、测试模块和 ZIP 临时目录。`components` 索引全部导入包，`used_components` 按包或生成产物目录保存当前后端合并后的文件清单，`component_lock` 保存解析结果。
@@ -463,7 +466,7 @@
 
 | 实现文件 | 主要函数与职责 |
 |---|---|
-| [project.cpp](src/rtlgen/project.cpp) | `Project::rtlgen` 选择 RTL 后端，在本次生成中读取 `config_dir/pipeline-delays.json`。 |
+| [project.cpp](src/rtlgen/project.cpp) | `Project::rtlgen` 选择 RTL 后端，生成时读取本次捕获的 `pipeline-delays.json`。 |
 | [emit.cpp](src/rtlgen/emit.cpp) | `validateRtlDriver` 检查测试驱动选项。`emitRtl` 按具体模块生成 RTL，处理外部组件、调试文件、运行库及可选的 Verilator 驱动。 |
 | `module.cpp` | `genModuleRTL`；直接读取静态模块和已展开的连接、编排处理阶段、在逻辑入口前插入异步端口辅助函数、组装输出和调试映射；为每条流水线构造独立 `PipelineRTLUnit`，复制 `decomp` 并复用类型打包布局。输出局部值不初始化，由 RTLZZ 检查完整定义；普通流水线把 valid 端口交给 RTLZZ，含请求时复用 REQUEST 内联和参数打包。 |
 | `pipeline_requests.cpp` | `emitPipelineRequests` 为流水线生成请求端口、级数锚点、有效位移位寄存器及请求使能逻辑。非发布模式下逐次比较同一笔输入的调用级数，在末级检查逆序标志。 |
@@ -496,12 +499,12 @@
 
 ## tools/vulsimgen.cpp
 
-- `runVulSimGen` 解析仿真、追踪和断点选项，调用 `parseVcppStaticProject`，处理报告和输出目录，再交给 [emitSim](src/simgen/emit.cpp)。
+- `runVulSimGen` 解析仿真、追踪和断点选项，调用 `parseVcppStaticProject`，处理报告和输出目录，经 [prepare](src/vulir/generation.cpp) 捕获并装配后调用 [generateSim](src/vulir/static/emit_sim.cpp)。
 - [writeBuildScript](src/simgen/emit.cpp) 生成 `build.sh`、`release.sh`、`debug.sh`。三种模式分别在 `.vulsim-build/` 保存编译参数、目标文件、头文件依赖与链接记录。缺少 GNU make 或 `flock` 时回退到全量编译。`run.sh` 调用 `build.sh` 后向可执行程序转发参数。`VULSIM_REBUILD=1` 强制重编当前模式。[增量构建回归](regression/generator_sim_build.py) 检查重复运行、依赖变化和编译失败。
 
 ## tools/vulrtlgen.cpp 和 tools/vul-signal-tracer.cpp
 
-- `vulrtlgen` 读取命令行参数和流水线延迟配置，展开工程，处理报告和输出目录。[emitRtl](src/rtlgen/emit.cpp) 在普通模式为每个具体模块写出同名 `.sv.signals`，包含版本、模块名、作用域信号名、声明行和源位置列表。
+- `vulrtlgen` 读取命令行参数、展开工程，处理报告和输出目录，经 [prepare](src/vulir/generation.cpp) 捕获并装配后调用 [generateRtl](src/vulir/static/emit_rtl.cpp)。[emitRtl](src/rtlgen/emit.cpp) 在普通模式为每个具体模块写出同名 `.sv.signals`，包含版本、模块名、作用域信号名、声明行和源位置列表。
 - `vul-signal-tracer` 的 `parse`、`findSignal`、`resolve` 和 `trace` 处理参数、模块与作用域匹配、源码树重定位和源行展示。CMake 独立构建工具并放入 `build/install`。用法见[调试手册](doc/userguide/9-debugging.md)。
 
 ## src/pipeline_config.hpp / pipeline_config.cpp
@@ -540,16 +543,16 @@
 | 实现文件 | 主要函数与职责 |
 |---|---|
 | [project.cpp](src/simgen/project.cpp) | `Project::simgen` 选择仿真后端，生成包含测试台的工程。 |
-| [emit.cpp](src/simgen/emit.cpp) | `emitSim` 合并追踪和断点规则，按实例生成仿真模块、测试台和构建脚本，复制运行库。 |
-| `common.cpp` | `genHeaderPrelude` 生成不依赖系统时间的 C++ 文件头。 |
+| [emit.cpp](src/simgen/emit.cpp) | `emitSim` 使用已解析的追踪和断点计划，按实例生成仿真模块、测试台和构建脚本，复制运行库。 |
+| [../emission/common.cpp](src/emission/common.cpp) | `genHeaderPrelude` 生成不依赖系统时间的 C++ 文件头。 |
 | `async.cpp` | `emitAsync` 生成队列对象、别名、端点传递和初始化绑定。 |
 | `clocks.cpp` | `emitClockSchedule` 按时钟分组直接调用顶层及独立调度的子实例。计算和提交共用边沿快照，按两侧有效沿的并集统一提交队列，最后推进相位。 |
 | `array.cpp` | `ChildLayout` 按具体类分组，记录每个物理实例在组内的下标。`emitChildStorage` 生成连续对象数组、初始化、复位和提交循环。`emitSchedule` 按已分析的顺序合并连续调度。本地顺序仅包含继承时钟的子实例。所有子实例保留初始化和复位。`indexExpression` 选择常量、等差下标或静态表。 |
-| `headers.hpp` / `headers.cpp` | 仿真与 Verilator 驱动共用 `genStaticConfigHeaderCode`、`genStaticBundle`、`genStaticBundleHeaderCode`、`genStaticGlobalHelperHeaderCode` 和 `genStaticProjectHeaderCode`。只生成工程头文件时可直接包含 `headers.hpp`。 |
+| [../emission/headers.hpp](src/emission/headers.hpp) / [headers.cpp](src/emission/headers.cpp) | 仿真与 Verilator 驱动共用 `genStaticConfigHeaderCode`、`genStaticBundle`、`genStaticBundleHeaderCode`、`genStaticGlobalHelperHeaderCode` 和 `genStaticProjectHeaderCode`。只生成工程头文件时可直接包含 `emission/headers.hpp`。 |
 | `module.cpp` | `genStaticModuleCodeHpp` 为每组参数生成一个类，组装声明、实现与局部 Tick 调度。授权测试台直接访问嵌套实例，只在域内存在需要跨级等待的请求流水线时生成调度器。普通流水线用长度为 `latency−1` 的环形缓冲保存各输出和 valid，执行时读最老槽位，提交时覆盖该槽位并推进共享游标。无效输入只更新 valid，复位时计算初值并填满所有槽位。 |
 | `pipeline.cpp` | `emitRequestPipeline` 在有效请求均位于第一级且没有延迟写回时直接调用同步函数。未使用和 `if constexpr` 舍弃的请求不占等待级。可能执行的后级调用或延迟 OREG、OVALID 写回使用协程保存输入副本和局部变量，首次挂起时取得时间轮索引。`checkpoints` 生成请求包装函数，两条路径都按值保存 ARG、按引用保存 RESP，先求实参再调用。只有流水线外层的 return 转到写回位置。 |
 | `transactions.cpp` | `emitTransactions`；Request、Service、Query 包装及边界 Service 转发，阵列内的请求携带运行时对象下标，直接调用父类包装函数。共享子类对应多种父类时用 `std::visit` 选择父类。`ServiceCallGuard` 为模块和 Main 生成按端口检查的每周期调用断言，定义 `NDEBUG` 后省去标记存储和清理。 |
-| `resources.cpp` | `emitResources` 生成状态组件实例、复位代码、周期提交和资源清单。预制件显式列出的 ROM 数据由包统一复制，生成代码引用包内相对路径。`keyTraits` 为组相联表和优先级组件生成哈希函数，为组相联表生成完整键比较。流水线端点使用独立存储和半寄存器包装，普通输出由流水线计算函数复位。 |
+| `resources.cpp` | `emitResources` 生成状态组件实例、复位代码、周期提交和资源清单。预制件显式列出的 ROM 数据从静态文件表恢复，生成代码引用逻辑相对路径。`keyTraits` 为组相联表和优先级组件生成哈希函数，为组相联表生成完整键比较。流水线端点使用独立存储和半寄存器包装，普通输出由流水线计算函数复位。 |
 | `hierarchy.cpp` | `emitHierarchy`；为父类中每种子类的每个 REQUEST 生成一个包装函数。`emitNeighborDispatch` 处理相邻偏移和边界端口，`emitRoutes` 保持广播顺序，`emitDispatch` 合并目标相同的调用。同一子服务数组的恒等映射直接转发编译期下标，其余子服务和通配 QUERY 共用数组下标映射。 |
 | `tracing.cpp` | `emitTracing`；合并共享实例的采样点，按实例编号注册路径。`PortTrace::begin/end` 在调用前采集输入，返回后采集握手结果和 RESP，包括握手被拒绝的周期。寄存器在提交后采样，复位时跨时钟域递归采样。 |
 | `harness.cpp` | `genStaticTestHarnessCodeHpp`、`genStaticTestHarnessHpp`、`genStaticTestMainHpp`；测试绑定、trace／断点集成及 main。接入全局时钟调度与队列提交。调试构建中 Main 的服务在判断握手前检查调用次数，提交和复位时清空标记。仅在本域最大请求流水线延迟大于 1 时配置共享协程调度器的环形队列，提交时推进时钟，复位时清空任务。 |
@@ -651,8 +654,13 @@
 | [harness.cpp](src/vulir/harness.cpp) | 展开前分别求请求和测试台顶层实参并合并，展开后从节点读取测试台，匹配 REQUEST、SERVICE 及 QUERY 的静态签名。 |
 | [project.hpp](src/vulir/project.hpp)、[project.cpp](src/vulir/project.cpp) | `Project::assess` 按本次上下文报告 `Editable`、`Valid` 或 `Buildable`，后者调用真实后端。`check` 分级检查，独立可综合性检查预留。`analyze` 通过 `elaborate` 展开，按实际实例树返回文档中可达、不可达的模块单元 ID。`BuildOptions` 可临时覆盖入口、配置组件和目标。 |
 | [snapshot.hpp](src/vulir/snapshot.hpp)、[snapshot.cpp](src/vulir/snapshot.cpp)、[archive.hpp](src/vulir/archive.hpp) | 封存文档、规范化请求、组件选择、已读单元和二进制依赖。快照新写 v2、兼读 v1，先检查原表示摘要再在副本中解析代码。通过 [BuildSession](src/elaboration/session.cpp) 记录和离线重放，重放禁止执行生成器。 |
+| [static/capture.cpp](src/vulir/static/capture.cpp)、[storage.cpp](src/vulir/static/storage.cpp)、[emit.cpp](src/vulir/static/emit.cpp) | VULIR-Static 1 在分析完成后冻结目标，读回候选并试生成。独立加载检查磁盘清单、摘要及文件，按冻结结果装配并直接调用目标后端。 |
+| [static/records.hpp](src/vulir/static/records.hpp)、[codec.cpp](src/vulir/static/codec.cpp) | [Schema 生成程序](regression/vulir_static/schema.cpp)和读取器共用字段表。形状检查后核验原始摘要，再规范化 Code 并检查片段和引用。见[样本构造](regression/vulir_static/sample.py)和[损坏输入测试](regression/vulir_static/negative.py)。 |
+| [capture_records.cpp](src/vulir/static/capture_records.cpp)、[tree.cpp](src/vulir/static/tree.cpp)、[inputs.cpp](src/vulir/static/inputs.cpp) | 上层捕获定义、实例与执行计划，封存运行库、时序、ROM、组件和观测计划。[driver_headers.cpp](src/vulir/static/driver_headers.cpp) 根据 `--header` 和包含目录预处理测试驱动，`inputs.driverHeaders` 记录私有依赖。 |
+| [validation_definitions.cpp](src/vulir/static/validation_definitions.cpp)、[topology.cpp](src/vulir/static/topology.cpp)、[files.cpp](src/vulir/static/files.cpp) | 读端校验定义、拓扑和输入引用，观测计划见 [validation_trace.cpp](src/vulir/static/validation_trace.cpp)。 |
+| [assemble_definitions.cpp](src/vulir/static/assemble_definitions.cpp)、[assemble_tree.cpp](src/vulir/static/assemble_tree.cpp)、[assemble_inputs.cpp](src/vulir/static/assemble_inputs.cpp) | 按冻结的定义、实例、动作和输入表装配。跨进程回归入口为 [vulir_static.py](regression/vulir_static.py)。 |
 | [view.cpp](src/vulir/view.cpp) | `Analysis::view`、`FrozenBuild::view` 返回独立的只读 JSON 视图，可查询实例、绑定、连接、端口、调度和资源摘要。`DesignView` 读入旧视图时将服务 `ready` 字符串分段转为代码对象。`navigation()` 按声明、层级和坐标定位实例、端口及连接，区分实时修订和快照。 |
-| [emission.hpp](src/vulir/emission.hpp)、[generation.cpp](src/vulir/generation.cpp) | `EmitOptions`、`emitSim`、`emitRtl` 为命令行与内存接口共用。快照通过 `MemorySink` 或 `DirectorySink` 交付。库在独立临时目录中串行生成，`GeneratedFiles` 返回相对路径、文件字节和可执行文件名集合。 |
+| [artifacts.hpp](src/vulir/artifacts.hpp)、[delivery.cpp](src/vulir/delivery.cpp) | `deliver` 在独立临时目录生成，`collect` 收集相对路径、文件字节和可执行文件名，归一化临时路径后通过 `MemorySink` 或 `DirectorySink` 交付。 |
 
 [设计组件表](doc/vulir/02-components.md)按种类列出声明字段和允许位置。[工程操作表](doc/vulir/03-operations.md)列出内置命令和自注册方式。[计数器示例](doc/vulir/06-example.md)演示编辑、检查和生成。修改声明时同时核对字段表、文本读取、结构检查、特化和 [VULIR 回归](regression/vulir.py)。
 
