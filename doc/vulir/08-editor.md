@@ -53,10 +53,12 @@ UnsetAttribute inferred{"cpu.port", "dims"};
 | `PatchNode{id,set,unset}` | 只修改指定字段。具名属性写作 `attrs.key`，其他字段直接用模型成员名。可修改 `fields`、`members`、`bindings`、端点和代码等有类型的值。 |
 | `PatchUnit{id,set,unset}` | 支持 `name`、`dependencies`、`actuals`、`includes`。直接修改名称后，调用方负责更新相应引用。需要预览和同步结构引用时，使用 [planRename](09-workspace.md)。 |
 | `SetAttribute{id,key,value}`、`UnsetAttribute{id,key}` | 操作单个字符串属性、`handshake`、`debug` 或 `dims`。表达式零写为字符串 `"0"`。 |
-| `SetCode{id,field,text,lang}` | `field` 取 `body`、`reset` 或 `init`。语言默认 `vulcpp`。传空文本保留空代码块，删除代码块用 `PatchNode{id,{},{"body"}}`。 |
+| `SetCode{id,field,text,lang}` | `field` 取 `body`、`reset` 或 `init`。`lang` 默认为 `vulcpp`，也可传 `vulcppb64`。传空文本保留空代码块，删除代码块用 `PatchNode{id,{},{"body"}}`。 |
 | `SetDimensions{id,dims}` | 传 `vector<string>{}` 表示显式标量，传 `std::nullopt` 删除字段。 |
 | `InsertField{id,record,index}`、`UpdateField{id,index,record}` | 接口使用 `Field{"arg","data","Int<32>"}` 或 `resp`，结构体使用 `Member{"data","Int<32>",{}}`。插入默认追加。 |
 | `RemoveField{id,index}`、`MoveField{id,from,to}` | 删除或调整字段，目标下标按移动后的顺序计算。 |
+
+`SetCode` 和 `PatchNode` 都在提交前按[代码标签](10-exchange.md#代码对象)解析 `Code`。例如 `SetCode{"cpu.execute","body","YWJj","vulcppb64"}` 与 `PatchNode{"cpu.execute",{{"body",Code{"abc"}}}}` 写入相同的明文。查询、撤销与重做都使用规范化的 `Code`。标签或编码错误会使整条命令或整个批次失败，设计和历史保持不变。设置 `attrs.ready` 或 `KeyHash::expr` 时仍传明文字符串。
 
 未提及的字段保留原值。`set` 保留显式空值、零和 false，`unset` 清除可选字段或清空非可选列表。同一字段不能同时设置和删除。ID、种类和三个子列表由结构命令管理。操作仍需通过已有格式检查。局部修改保留子节点及其来源，失效的当前节点编译器坐标在撤销时恢复。
 

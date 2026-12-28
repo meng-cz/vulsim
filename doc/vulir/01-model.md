@@ -51,8 +51,10 @@
 | `child` | `Child{name, indices}` | 子实例和逐轴选择器，如 `Child{"lane", {"*", "1"}}`。 |
 | `from`、`to` | `Endpoint{port, child}` | 事务连接的两端。本模块端口省略 `child`。 |
 | `left`、`right` | `AsyncRef{port, child, queue, side}` | 异步端口使用 `port` 和可选的 `child`，队列端使用 `queue` 与 `side`，后者取 `enq` 或 `deq`。 |
-| `body`、`reset`、`init` | `Code{text, lang}` | 行为体、复位代码和连线初值，支持的语言为 `vulcpp`。ROM 的资源槽存入 `attrs["init"]`。 |
+| `body`、`reset`、`init` | `Code{text, lang}` | 行为体、复位代码和连线初值。内存中的 `lang` 固定为 `vulcpp`，`text` 保存明文。ROM 的资源槽存入 `attrs["init"]`。 |
 | `decls`、`endpoints`、`states` | `vector<Node>` | 分别存放嵌套声明、流水线端点和级内状态。顺序由数组决定，源码坐标仅用于定位。 |
+
+导入外部代码时，用 [`parseCode(lang, text, path)`](../../src/vulir/code_codec.hpp) 取得明文 `Code`。服务的 `attrs["ready"]` 和 `KeyHash::expr` 在内存中仍是明文字符串。它们在[交换文件](10-exchange.md#代码对象)中也使用代码对象。
 
 ## 从声明到静态路由
 

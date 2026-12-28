@@ -5,7 +5,21 @@
 
 int main(int argc, char **argv) try {
     if (argc < 2) return 2;
+#if !defined(VUL_SIM) && !defined(VUL_RTL)
+    if (argc == 3 && std::string(argv[1]) == "--view") {
+        std::ostringstream bytes;
+        bytes << std::ifstream(argv[2],std::ios::binary).rdbuf();
+        std::cout << vulir::DesignView(bytes.str()).json() << '\n';
+        return 0;
+    }
+#endif
     auto snapshot = vulir::loadSnapshot(argv[1]);
+#if !defined(VUL_SIM) && !defined(VUL_RTL)
+    if (argc == 4 && std::string(argv[2]) == "--copy") {
+        vulir::saveSnapshot(snapshot,argv[3]);
+        if (vulir::loadSnapshot(argv[3]).id() != snapshot.id()) return 16;
+    }
+#endif
     auto wrong = snapshot.request();
     wrong.target.release = !wrong.target.release;
     try { vulir::analyzeSnapshot(snapshot, &wrong); return 4; }

@@ -89,7 +89,13 @@ DesignView replay(const std::filesystem::path &path, std::ostream &log) {
 
 ## 内容、完整性与边界
 
-[存取实现](../../src/vulir/snapshot.cpp) 把未展开的文档和依赖表内联在 `manifest.json`。有序声明、分支、绑定、缺省与显式空字段、代码语言和文本均保留。项目惰性模块和包内单元分别保存，包单元键包含包输出路径、角色、模块和实现。生成式组件使用特化键定位已选产物。组件锁在重放后再次比对。`FrozenBuild::componentActivity()` 给出重放的 describe、generate 和缓存命中次数，三项必须全为零。
+[存取实现](../../src/vulir/snapshot.cpp) 把未展开的文档和依赖表内联在 `manifest.json`。有序声明、分支、绑定、缺省与显式空字段、代码原文均保留。项目惰性模块和包内单元分别保存，包单元键包含包输出路径、角色、模块和实现。生成式组件使用特化键定位已选产物。组件锁在重放后再次比对。`FrozenBuild::componentActivity()` 给出重放的 describe、generate 和缓存命中次数，三项必须全为零。
+
+新捕获的清单使用整数 `format: 2`，读取兼容 `format: 1`。主设计 `design.document`、惰性模块 `modules[*].design.document`、包内单元 `package_units[*].document` 都按[代码对象规则](10-exchange.md#代码对象)读写。快照仍以 `null` 表示未设置的可选字段，显式空代码保留为对象。v1 的 `attrs.ready` 和 `hash.expr` 可以是明文字符串。
+
+捕获时先确定各段代码的表示，再计算 `unitDigests` 和 `snapshotId`。载入时先对原表示检查这些摘要，随后仅在重放副本中解析代码。另存已加载的快照会保留原始清单、版本和 ID。需要按新格式生成副本时，请从设计重新捕获。
+
+`Analysis::view()` 和 `FrozenBuild::view()` 都将 `instances[i].ready[服务名]` 写为代码对象数组，保留各段的顺序、分界和换行。用 `DesignView(json)` 导入旧视图时，数组里的字符串按明文读取，也可以与代码对象混用。`view.json()` 返回规范化的 JSON。
 
 `inputs` 以逻辑相对路径记录执行位和摘要，`blobs/<SHA-256>` 存放二进制文件。包括运行库、RTL 延迟配置、启用的追踪与断点配置、实际资源和选中实现的支持文件。调试路径允许替换。快照没有最终 RTL、仿真工程或展开后的实例树。临时目录在目标的父目录下建立，首次发布用 rename，替换已有快照使用 Linux 的 renameat2 交换目录。保存时请指定独占的快照目录。
 

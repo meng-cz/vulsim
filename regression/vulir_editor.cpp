@@ -480,7 +480,7 @@ void drafts() {
         auto result=decodeDraft(damaged);
         check(!result.value && !result.ok() && result.status.path.ends_with(expected),"bad draft "+result.status.path);
     };
-    corrupt("\"version\":1","\"version\":2","/version");
+    corrupt("\"version\":2","\"version\":3","/version");
     corrupt("\"type\":\"bool\"","\"type\":42","/attrs/type");
     corrupt("\"id\":\"r\"","\"id\":\"wire\"","/id");
     corrupt("\"type\":\"bool\"","\"type\":\"bool\",\"type\":\"bool\"","/attrs/type");
@@ -509,6 +509,46 @@ void drafts() {
     doc.units.pop_back();
     doc.entry=Entry{"M"};
     check(decodeDraft(*encodeDraft(doc).value).value->entry==doc.entry,"draft entry");
+}
+
+void codeEdits() {
+    Project p;
+    run(p,AddUnit{{"module","m","M",{{"tick","t"}}}});
+    p.clearHistory();
+    auto verify = [&](const VulOperation &op, const string &expected) {
+        run(p,op);
+        auto fields = run(p,GetFields{"t",{"body"}}).get<Rows>();
+        check(std::get<Code>(fields.items.at(0).at("body")) == Code{expected}, "projected code");
+        check(p.undo().ok() && !node(p,"t").body && p.redo().ok() &&
+              node(p,"t").body == Code{expected} && p.undo().ok(), "unnormalized history");
+    };
+    for (const auto &[encoded, plain] : std::map<string,string>{
+             {"",""}, {"YWJj","abc"}, {"WVdKag==","YWJj"},
+             {"YXV0byB4ID0gMTsKcmV0dXJuIHg7Cg==","auto x = 1;\nreturn x;\n"}}) {
+        verify(SetCode{"t","body",encoded,"vulcppb64"}, plain);
+        verify(PatchNode{"t",{{"body",Code{encoded,"vulcppb64"}}}}, plain);
+    }
+    verify(SetCode{"t","body","YWJj"}, "YWJj");
+    const auto before = p.document();
+    const auto rev = p.revision();
+    SetCode first{"t","body","YWJj","vulcppb64"};
+    for (const auto &bad : vector<Code>{{"AA==","vulcppb64"}, {"Zh==","vulcppb64"},
+                                        {"abc","Vulcpp"}, {string("a\0b",3)}, {"\xff"}}) {
+        PatchNode patch{"t",{{"body",bad}}};
+        SetCode set{"t","body",bad.text,bad.lang};
+        for (const auto *op : vector<const VulOperation *>{&patch,&set}) {
+            auto failed = p.applyBatchDetailed(rev,{&first,op});
+            const auto path = bad.lang == "Vulcpp" ? "/units/0/decls/0/body/lang" : "/units/0/decls/0/body/text";
+            check(failed.status.code == ErrorCode::IR_JSON && failed.status.path == path &&
+                  failed.opIndex == 1 && failed.target == "t" && failed.field == "body" &&
+                  failed.results.empty() && failed.changes.empty(), "code failure " + failed.status.path);
+            check(p.revision() == rev && p.document() == before && !p.canUndo() && p.canRedo(), "code rollback");
+        }
+    }
+    check(p.redo().ok() && node(p,"t").body == Code{"YWJj"}, "failed edit lost redo");
+    auto invalid = before;
+    invalid.units[0].decls[0].body = Code{"YWJj","vulcppb64"};
+    check(!checkFormat(invalid).ok() && !encodeDraft(invalid).ok(), "unnormalized model");
 }
 
 void explicitLoading() {
@@ -829,6 +869,7 @@ int main() try {
     renamePlans();
     diagnosticList();
     drafts();
+    codeEdits();
     explicitLoading();
     cachedQueries();
     browsing();

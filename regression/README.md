@@ -62,12 +62,14 @@ realpath "$(verilator --getenv VERILATOR_ROOT)/include/verilated_types.h"
 
 在 FULL 构建后执行 `python3 regression/vulcpp2ir.py`。两级回归都会运行[转换专项](vulcpp2ir.py)，日志在 `build/regression/{lite,full}/vulcpp2ir.py.log`。脚本逐个启动 CLI，等待进程退出后再由[文档读取器](vulir_document_reader.cpp)校验和重编码。另一个[对照程序](vulcpp_reference.cpp)直接比较读回对象与转换库返回的内存文档，覆盖有序子树、ID、来源和可选字段。
 
+单元和工程扫描都会统计 `body`、`reset`、线网 `init`、`attrs.ready` 和 `hash.expr`，检查所有子列表中的代码表示。遇到新的字段或子列表时，脚本会切换代码表示，核对 v1、v2 混合输入读回后与默认导出的字节一致。单独运行 `build/vulir_document_reader --codec` 可检查三种写出策略和 UTF-8 边界。
+
 | 编号 | 检查内容 |
 | --- | --- |
 | A01 | 在临时源码树中只保留文档层、转换库及基础依赖，用 FRONTEND 构建工具，核对链接命令及 FULL 安装副本。MODEL、CORE 裁剪另外运行 `python3 regression/vulcore_consumer/profiles.py`。 |
 | A02 | 递归扫描 `example`、`example-component`、`regression` 下的单元，覆盖 57 种声明，另测未选分支、接口角色、UTF-16 坐标、缺省与显式空值。 |
 | A03 | 递归遍历 `example` 和 `regression` 下全部 `*.utb`，检查头文件依赖、顶层和本地模块顺序。工程目录依次取测试台的 `PROJECT`、顶层的 `PROJECT`、顶层所在目录。测试台未声明 `PROJECT` 时，再显式传入 `-t` 核对转换结果。移走 prodcon 源码后核对 5 个单元和 2 条连接。 |
-| A04 | 检查[固定样本](../doc/vulir/example.vulir.json)、旧草稿、损坏输入、重复导出、同名冲突、失败时保护原文件、smoke ROM 资源槽和 GeneratedCounter 生成器零调用。 |
+| A04 | 检查[固定样本](../doc/vulir/example.vulir.json)、旧草稿升级、首次规范化后的稳定性、非法代码载荷与重复键的诊断路径、重复导出、同名冲突、失败时保护原文件、smoke ROM 资源槽和 GeneratedCounter 生成器零调用。 |
 | A05 | [独立后端程序](vulir_import.cpp)直接从文档构建工程，对照原始 prodcon 的分析视图。分别运行 C++、原生 RTL、CIRCT RTL，逐条比较事务记录，核对 20 次提交和 10 行输出。独立运行时可用 `VUL_REGRESSION_CIRCT=0` 跳过 CIRCT。 |
 
 ### 直接构建、服务生成与离线重放
@@ -238,9 +240,13 @@ cat "$work/cases/cases.tsv"
 
 ### 预制件创建向导
 
-[向导回归](generator_component_wizard.py)随 `lite` 和 `full` 运行。它使用 Python 标准库伪终端和 `curses`，需要 Linux 可用的 PTY 和 `xterm` 终端描述。构建后运行 `python3 regression/generator_component_wizard.py`，可检查 `build/` 和 `build/install/` 中新旧两个入口的启动、帮助、迁移提示与非终端诊断，并用构建目录的工具完成创建和更新测试。运行 `python3 regression/generator_component_wizard.py --bin-dir build/install` 可单独对安装目录执行全部检查。
+[向导回归](generator_component_wizard.py)随 `lite` 和 `full` 运行。它使用 Python 标准库伪终端和 `curses`，需要 Linux 可用的 PTY 和 `xterm` 终端描述。构建后运行 `python3 regression/generator_component_wizard.py`，默认依次对 `build/` 和 `build/install/` 执行全部检查，包括新旧入口的启动、帮助、迁移提示与非终端诊断。运行 `python3 regression/generator_component_wizard.py --bin-dir build/install` 可单独检查安装目录。
 
-两份基线来自迁移前的 C++ 向导，分别为[仅仿真](component_wizard/sim)和[仿真加 RTL](component_wizard/sim-rtl)。测试通过键盘输入参数、结构体和五类端口，预览后返回修改，逐文件检查查看器收到的全文与落盘字节，包括隐藏文件 `.vulcomp-stubs.json`。测试只在临时副本上执行 `stub --check`、`--diff` 和 `--update`，核对手写行为保留和冲突保护。另测未使用的结构体成员校验、错误后修改重试、取消、已有目录、符号链接、写入失败清理和缺少 `curses` 时的普通命令。五种固定模板由[作者工具用例 A61](tools/component_author.py)验证。
+保留迁移前 C++ 向导生成的两份 v1 样本，分别为[仅仿真](component_wizard/sim)和[仿真加 RTL](component_wizard/sim-rtl)。测试通过键盘输入参数、结构体和五类端口，预览后返回修改，逐文件检查查看器收到的全文与落盘字节。对隐藏文件 `.vulcomp-stubs.json`，独立解码 v2 的 VulCPP 基线后与 v1 原文比对，核对其余字段和文件未变。
+
+测试只在临时副本上执行 `stub --check`、`--diff` 和 `--update`，核对旧版只读、成功升级、重复写出稳定、手写行为保留和冲突保护。混合标签、非法载荷及重复键用例覆盖路径诊断和失败时文件不变。JSON 和报告中的整份补丁解码后与终端标准输出逐字节比对。另测未使用的结构体成员校验、错误后修改重试、取消、已有目录、符号链接、写入失败清理和缺少 `curses` 时的普通命令。五种固定模板由[作者工具用例 A61](tools/component_author.py)验证。
+
+报告保护用例让 `--report 路径` 和 `--report=路径` 分别指向基线、清单、已登记的自定义文件、C++ 模型、测试台以及 `--config` 引用的包外头文件和链接。正常命令、互斥或未知参数、损坏基线或清单均须拒绝覆盖，逐次比对整个临时目录的文件列表与字节。包外独立的成功报告和错误报告须与终端 JSON 一致。原生 `vulcomp-core stub-write` 与 `stub-patch` 用例在批次最后一个文件和补丁中放入 NUL，检查 JSON 指针中的 `~`、`/` 转义和 `/diff/text` 定位，并确认只返回一条诊断且无部分输出。
 
 ### 泛型和预制件验收
 

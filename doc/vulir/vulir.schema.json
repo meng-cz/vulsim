@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "VULIR-Draft 1 / VULIR 0.1",
+  "title": "VULIR-Draft 2 / VULIR 0.1",
   "description": "声明文档的存储结构。使用 decodeDraft 检查各 kind 的字段约束和 ID 唯一性，完整声明再用 checkSyntax 检查。",
   "type": "object",
   "additionalProperties": false,
   "required": ["format", "version", "document"],
   "properties": {
     "format": {"const": "VULIR-Draft"},
-    "version": {"type": "integer", "const": 1},
+    "version": {"type": "integer", "const": 2},
     "document": {"$ref": "#/$defs/Document"}
   },
   "$defs": {
@@ -109,7 +109,11 @@
           ]
         },
         "id": {"$ref": "#/$defs/Id"},
-        "attrs": {"type": "object", "additionalProperties": {"type": "string"}},
+        "attrs": {
+          "type": "object",
+          "properties": {"ready": {"$ref": "#/$defs/Code"}},
+          "additionalProperties": {"type": "string"}
+        },
         "handshake": {"type": "boolean"},
         "debug": {"type": "boolean"},
         "dims": {"$ref": "#/$defs/Strings"},
@@ -130,7 +134,18 @@
         "decls": {"$ref": "#/$defs/Nodes"},
         "endpoints": {"$ref": "#/$defs/Nodes"},
         "states": {"$ref": "#/$defs/Nodes"}
-      }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"attrs": {"required": ["ready"]}}},
+          "then": {"properties": {"kind": {"enum": ["service", "service_impl"]}}}
+        },
+        {
+          "if": {"required": ["hash"]},
+          "then": {"properties": {"kind": {"enum": ["set", "map", "sync_set", "sync_map", "priority_queue", "priority_map"]}}}
+        },
+        {"if": {"required": ["init"]}, "then": {"properties": {"kind": {"const": "wire"}}}}
+      ]
     },
     "Code": {
       "type": "object",
@@ -138,8 +153,18 @@
       "required": ["text", "lang"],
       "properties": {
         "text": {"type": "string"},
-        "lang": {"const": "vulcpp"}
-      }
+        "lang": {"enum": ["vulcpp", "vulcppb64"]}
+      },
+      "if": {"properties": {"lang": {"const": "vulcppb64"}}},
+      "then": {
+        "properties": {
+          "text": {
+            "description": "标准 Base64，规范填充且不折行。解码后的 UTF-8 和 NUL 由读取器检查。",
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?(?![\\s\\S])"
+          }
+        }
+      },
+      "else": {"properties": {"text": {"not": {"pattern": "\\u0000"}}}}
     },
     "Field": {
       "type": "object",
@@ -194,7 +219,7 @@
       "required": ["type", "expr"],
       "properties": {
         "type": {"type": "string"},
-        "expr": {"type": "string"}
+        "expr": {"$ref": "#/$defs/Code"}
       }
     },
     "Child": {

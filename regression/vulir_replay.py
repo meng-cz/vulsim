@@ -1,4 +1,5 @@
 """Capture live inputs, destroy them and rebuild with frontend-free executables."""
+import base64
 import hashlib
 import json
 import os
@@ -59,11 +60,168 @@ def prepare(source, name):
         manifest.write_text(json.dumps(data))
 
 
+def digest(doc):
+    encoded = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+def seal(doc):
+    doc.pop("snapshotId", None)
+    doc["unitDigests"]["design"] = digest(doc["design"])
+    for group in ("modules", "package_units", "packages"):
+        for name, unit in doc[group].items():
+            doc["unitDigests"][group + "/" + name] = digest(unit)
+    doc["snapshotId"] = digest(doc)
+
+
+def code(plain, encode=None):
+    if encode is None:
+        encode = "\r" in plain or "\n" in plain
+    if encode:
+        return {"lang": "vulcppb64", "text": base64.b64encode(plain.encode()).decode()}
+    return {"lang": "vulcpp", "text": plain}
+
+
+def check_view(reference, sandbox):
+    path = sandbox / "view.json"
+    recv, = [r["ready"]["recv"] for r in reference["instances"] if "recv" in r.get("ready", {})]
+    assert recv == [code("return (((cycle & 1) == 0));\n")]
+    tricky = '中文🙂\r\n\t"\\  \n\n'
+    lines = ["YWJj", code("YWJj", False), code("abc", True), code("YWJj", True),
+             code(tricky, False), "", "a\rb"]
+    view = {"instances": [{}, {"ready": {"a/~": lines, "empty": []}}]}
+    path.write_text(json.dumps(view))
+    actual = json.loads(invoke([CORE, "--view", path], sandbox))
+    lines[:] = [code(s) for s in ("YWJj", "YWJj", "abc", "YWJj", tricky, "", "a\rb")]
+    assert actual == view
+    path.write_text(json.dumps(actual))
+    assert json.loads(invoke([CORE, "--view", path], sandbox)) == actual
+    for bad, field in [({"text": "abc"}, "lang"), ({"lang": "VulCPP", "text": ""}, "lang"),
+                       ({"lang": "vulcpp", "text": 3}, "text"), ({**code(""), "x": ""}, "x")]:
+        lines[2] = bad
+        path.write_text(json.dumps(view))
+        invoke([CORE, "--view", path], sandbox, "IR_JSON at /instances/1/ready/a~1~0/2/" + field)
+    path.write_text('{"instances":[{"ready":{"s":[{"lang":"vulcpp","text":"","text":""}]}}]}')
+    invoke([CORE, "--view", path], sandbox, "IR_JSON at /instances/0/ready/s/0/text")
+
+
+def code_fields(doc):
+    """Yield (container, key, JSON pointer) in each of the three snapshot scopes."""
+    def walk(node, path):
+        for key in ("body", "reset", "init"):
+            if node.get(key) is not None:
+                yield node, key, path + "/" + key
+        if "ready" in node.get("attrs", {}):
+            yield node["attrs"], "ready", path + "/attrs/ready"
+        if node.get("hash") is not None:
+            yield node["hash"], "expr", path + "/hash/expr"
+        for key in ("units", "decls", "endpoints", "states"):
+            for i, child in enumerate(node.get(key, [])):
+                yield from walk(child, f"{path}/{key}/{i}")
+
+    yield from walk(doc["design"]["document"], "/design/document")
+    for group in ("modules", "package_units"):
+        for name, unit in doc[group].items():
+            escaped = name.replace("~", "~0").replace("/", "~1")
+            path = f"/{group}/{escaped}"
+            if group == "modules":
+                unit, path = unit["design"], path + "/design"
+            yield from walk(unit["document"], path + "/document")
+
+
+def check_vectors(doc, edited, sandbox, name):
+    # Replace one active body in each scope with an exact codec test vector.
+    # Inspect the emitted text directly. The probe tokens are not programs.
+    headers = ({"design": "sim.decl.hpp", "modules": "sim/top/cons.impl.hpp"} if name == "prodcon"
+               else {"design": "sim/top.impl.hpp", "package_units": "sim/top/lanes.impl.hpp"})
+    first = {}
+    for obj, key, path in code_fields(doc):
+        if key == "body":
+            first.setdefault(path.split("/")[1], obj)
+    assert first.keys() == headers.keys()
+    for i, (item, expected) in enumerate([(code("YWJj"), "YWJj"), (code("abc", True), "abc"),
+                                           (code("YWJj", True), "YWJj")]):
+        for obj in first.values():
+            obj["body"] = item
+        seal(doc)
+        (edited / "manifest.json").write_text(json.dumps(doc))
+        out = sandbox / f"vector-{doc['format']}-{i}"
+        invoke([BIN / "vulsim_consumer", edited, out], sandbox)
+        for header in headers.values():
+            assert expected in (out / header).read_text().splitlines(), (header, item)
+
+
+def formats(snapshot, sandbox, reference, name):
+    original = (snapshot / "manifest.json").read_text()
+    for version in (1, 2):
+        doc = json.loads(original)
+        assert doc["format"] == 2
+        doc["format"] = version
+        scopes, tags = set(), set()
+        for obj, key, path in code_fields(doc):
+            scopes.add(path.split("/")[1])
+            item = obj[key]
+            b64 = item["lang"] == "vulcppb64"
+            plain = base64.b64decode(item["text"], validate=True).decode() if b64 else item["text"]
+            assert item == code(plain)
+            if version == 1 and key in ("ready", "expr"):
+                obj[key] = plain
+            else:
+                obj[key] = code(plain, not b64 if version == 2 else False)
+                tags.add(obj[key]["lang"])
+        assert scopes == {"design", "modules" if name == "prodcon" else "package_units"}
+        if version == 2:
+            assert tags == {"vulcpp", "vulcppb64"}
+        seal(doc)
+        edited, copied = sandbox / f"v{version}", sandbox / f"copy{version}"
+        shutil.copytree(snapshot, edited)
+        manifest = edited / "manifest.json"
+        manifest.write_text(json.dumps(doc))
+        assert json.loads(invoke([CORE, edited, "--copy", copied], sandbox)) == reference
+        assert json.loads((copied / "manifest.json").read_text()) == doc
+        out = sandbox / f"out{version}"
+        invoke([BIN / "vulsim_consumer", copied, out], sandbox)
+        for header in (out / "sim").rglob("*.impl.hpp"):
+            assert header.read_bytes() == (snapshot.parent / "reference" / header.relative_to(out)).read_bytes()
+        if version == 1:
+            # A tagged v1 member follows its own lang, even in a legacy string position.
+            for obj, key, _ in code_fields(doc):
+                obj[key] = code(obj[key] if isinstance(obj[key], str) else obj[key]["text"], True)
+            seal(doc)
+            manifest.write_text(json.dumps(doc))
+            assert json.loads(invoke([CORE, edited], sandbox)) == reference
+        check_vectors(doc, edited, sandbox, name)
+
+    for scope in scopes:
+        doc = json.loads(original)
+        obj, key, path = next((obj, key, path) for obj, key, path in code_fields(doc)
+                              if path.startswith("/" + scope + "/") and
+                              (scope != "modules" or key == "ready"))
+        obj[key] = {"lang": "vulcppb64", "text": "Zh=="}
+        manifest.write_text(json.dumps(doc))
+        invoke([CORE, edited], sandbox, "invalid design" if scope == "design" else "invalid unit " + scope)
+        previous = doc["snapshotId"]
+        seal(doc)
+        doc["snapshotId"] = previous
+        manifest.write_text(json.dumps(doc))
+        invoke([CORE, edited], sandbox, "manifest digest mismatch")
+        for text in ("Zh==", "A===", "YWJj\n", "/w==", "AA=="):
+            obj[key]["text"] = text
+            seal(doc)
+            manifest.write_text(json.dumps(doc))
+            invoke([CORE, edited], sandbox, "IR_JSON at " + path + "/text")
+        obj[key] = "true"
+        seal(doc)
+        manifest.write_text(json.dumps(doc))
+        invoke([CORE, edited], sandbox, "IR_JSON at " + path)
+
+
 def damage(snapshot, sandbox):
     for mode, error in (("delete", "missing dependency"), ("change", "damaged dependency"),
                         ("version", "incompatible manifest version"), ("toolchain", "incompatible toolchain"),
                         ("unit", "invalid unit modules/"), ("unit_type", "invalid unit modules/"),
-                        ("lock_type", "component resolution mismatch")):
+                        ("missing_hash", "missing unit digest modules/"),
+                        ("duplicate", "IR_JSON at /format"), ("lock_type", "component resolution mismatch")):
         broken = sandbox / mode
         shutil.copytree(snapshot, broken)
         blob = next((broken / "blobs").iterdir())
@@ -82,13 +240,14 @@ def damage(snapshot, sandbox):
                 doc["modules"].pop(next(iter(doc["modules"])))
             elif mode == "unit_type":
                 doc["unitDigests"]["modules/" + next(iter(doc["modules"]))] = None
+            elif mode == "missing_hash":
+                del doc["unitDigests"]["modules/" + next(iter(doc["modules"]))]
             elif mode == "lock_type":
                 # Keep the manifest consistent so replay reaches the component lock check.
                 doc["component_lock"] = {}
-                del doc["snapshotId"]
-                encoded = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-                doc["snapshotId"] = hashlib.sha256(encoded.encode()).hexdigest()
-            manifest.write_text(json.dumps(doc))
+                seal(doc)
+            content = json.dumps(doc)
+            manifest.write_text('{"format":2,' + content[1:] if mode == "duplicate" else content)
         invoke([CORE, broken], sandbox, error)
 
 
@@ -116,9 +275,13 @@ def run(root, name, backend):
         summary = json.loads(invoke([CORE, snapshot], sandbox))
         assert reference == summary, (name, backend)
     instances = summary["instances"]
+    if name in ("prodcon", "component_variants") and backend == "sim":
+        formats(snapshot, sandbox, reference, name)
     if name == "prodcon":
         assert len(instances[0]["connections"]) == 2 and instances[0]["update_seq"]
         assert any("recv" in row.get("ready", {}) for row in instances)
+        if backend == "sim":
+            check_view(reference, sandbox)
         damage(snapshot, sandbox)
     if name.startswith("counter"):
         assert instances[0]["spec"]["queries"][0]["width"] == int(name[7:])

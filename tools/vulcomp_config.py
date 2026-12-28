@@ -53,12 +53,26 @@ def overlay(args, layer):
         setattr(args, flag, [f"{k}={v}" for k, v in merged.items()])
 
 
+def read_file(args):
+    # Report validation and binding must use the same file and relative paths.
+    if not hasattr(args, "_config_file"):
+        path = args.config.resolve()
+        args._config_file = path, json.loads(path.read_text())
+    return args._config_file
+
+
+def header_paths(path, data):
+    headers = data.get("headers", [])
+    if not isinstance(headers, list) or any(not isinstance(h, str) for h in headers):
+        raise Failure("E_ARG", "headers must be an array of paths")
+    return [str((path.parent / h).resolve()) for h in headers]
+
+
 def load(args):
     args.cli_bindings = bindings(args)
     args.overrides = {k: "cli" for group in args.cli_bindings.values() for k in group}
     if args.config:
-        path = args.config.resolve()
-        data = json.loads(path.read_text())
+        path, data = read_file(args)
         require_keys(data, {*KINDS, "format_version", "module", "target", "headers", "instance"}, "config")
         if type(data.get("format_version", 1)) is not int or data.get("format_version", 1) != 1:
             raise Failure("E_ARG", "unsupported config version")
@@ -76,10 +90,7 @@ def load(args):
         for key, value in target.items():
             if getattr(args, key) is None:
                 setattr(args, key, value)
-        headers = data.get("headers", [])
-        if not isinstance(headers, list) or any(not isinstance(h, str) for h in headers):
-            raise Failure("E_ARG", "headers must be an array of paths")
-        args.header = list(dict.fromkeys([str((path.parent / h).resolve()) for h in headers] +
+        args.header = list(dict.fromkeys(header_paths(path, data) +
                                          [str(Path(h).resolve()) for h in args.header]))
         if "instance" in data and not isinstance(data["instance"], str):
             raise Failure("E_ARG", "instance must be a path")

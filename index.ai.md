@@ -638,7 +638,8 @@
 | [document_schema.hpp](src/vulir/document_schema.hpp)、[document_schema.cpp](src/vulir/document_schema.cpp) | `describeKinds` 和 `describeKind` 公开文档层字段规范。 |
 | [schema.hpp](src/vulir/schema.hpp)、[schema.cpp](src/vulir/schema.cpp) | 转引文档字段规范，提供命令、链接能力、严格投影与批内 ID 预留。 |
 | [edit_plan.hpp](src/vulir/edit_plan.hpp)、[edit_plan.cpp](src/vulir/edit_plan.cpp) | [编辑器工作区](doc/vulir/09-workspace.md)的结构改名计划、覆盖检查及正反向变更清单。 |
-| [draft.hpp](src/vulir/draft.hpp)、[draft.cpp](src/vulir/draft.cpp)、[document_json.hpp](src/vulir/document_json.hpp) | [VULIR-Draft v1](doc/vulir/10-exchange.md) 声明交换和草稿读写。与快照共用文档成员表，仅持久化 Document。见 [JSON Schema](doc/vulir/vulir.schema.json) 和[固定样本](doc/vulir/example.vulir.json)。 |
+| [code_codec.hpp](src/vulir/code_codec.hpp)、[code_codec.cpp](src/vulir/code_codec.cpp)、[document_json.hpp](src/vulir/document_json.hpp)、[document_json.cpp](src/vulir/document_json.cpp) | `parseCode` 按各段标签读取明文或 Base64，`formatCode` 选择输出表示。`readCodeJson` 和 `writeCodeJson` 按 JSON Pointer 定位错误。草稿、快照共享代码字段遍历，编辑器、分析视图和组件工具复用同一编解码器。 |
+| [draft.hpp](src/vulir/draft.hpp)、[draft.cpp](src/vulir/draft.cpp)、[document_records.hpp](src/vulir/document_records.hpp) | [VULIR-Draft v2](doc/vulir/10-exchange.md) 声明交换和草稿读写，兼容 v1。与快照共用库内原始成员映射，读取前先规范化代码。草稿仅持久化 Document。见 [JSON Schema](doc/vulir/vulir.schema.json) 和[固定样本](doc/vulir/example.vulir.json)。 |
 | [load_units.cpp](src/vulir/load_units.cpp)、[load_units.hpp](src/vulir/load_units.hpp) | 独立查找并复制选定模块，计划中记录声明 ID 和资源槽的冲突重映射。 |
 | [operations.hpp](src/vulir/operations.hpp)、[operations.cpp](src/vulir/operations.cpp) | `Project::execute` 按命令类型创建注册的处理器，查询返回副本。`readRevision` 取得独立设计和本次解析器。`applyBatch` 在工作副本上按序执行，末尾检查一次格式，成功产生一个撤销单元。`trySetProvider`、写入和历史操作在提交前准备模块查找器。普通撤销和重做沿用当前工厂，跨越 `ReplaceDesign` 时交换工厂。失败重试见[模型测试](regression/vulir_editor.cpp)。 |
 | [commands.hpp](src/vulir/commands.hpp)、[editor_internal.hpp](src/vulir/editor_internal.hpp) | 编辑器命令、返回值、树内位置和来源管理。按修订复用位置与关系索引，批内只查询工作副本。[queries.cpp](src/vulir/queries.cpp) 按作用域、字段和深度投影，[patch.cpp](src/vulir/patch.cpp) 交换局部字段，[tree.cpp](src/vulir/tree.cpp) 移动、复制、包装与提升节点。 |
@@ -649,8 +650,8 @@
 | [headers.cpp](src/vulir/headers.cpp)、[bind.cpp](src/vulir/bind.cpp) | 按依赖顺序从头文件节点直接绑定全局常量、类型及辅助代码。对模块和组件接口进行特化，生成 `VulBoundModule`。 |
 | [harness.cpp](src/vulir/harness.cpp) | 展开前分别求请求和测试台顶层实参并合并，展开后从节点读取测试台，匹配 REQUEST、SERVICE 及 QUERY 的静态签名。 |
 | [project.hpp](src/vulir/project.hpp)、[project.cpp](src/vulir/project.cpp) | `Project::assess` 按本次上下文报告 `Editable`、`Valid` 或 `Buildable`，后者调用真实后端。`check` 分级检查，独立可综合性检查预留。`analyze` 通过 `elaborate` 展开，按实际实例树返回文档中可达、不可达的模块单元 ID。`BuildOptions` 可临时覆盖入口、配置组件和目标。 |
-| [snapshot.hpp](src/vulir/snapshot.hpp)、[snapshot.cpp](src/vulir/snapshot.cpp)、[archive.hpp](src/vulir/archive.hpp) | 封存文档、规范化请求、组件选择、已读单元和二进制依赖。通过 [BuildSession](src/elaboration/session.cpp) 记录和离线重放，重放禁止执行生成器。 |
-| [view.cpp](src/vulir/view.cpp) | `Analysis::view`、`FrozenBuild::view` 返回独立的只读 JSON 视图，可查询实例、绑定、连接、端口、调度和资源摘要。`navigation()` 按声明、层级和坐标定位实例、端口及连接，区分实时修订和快照。 |
+| [snapshot.hpp](src/vulir/snapshot.hpp)、[snapshot.cpp](src/vulir/snapshot.cpp)、[archive.hpp](src/vulir/archive.hpp) | 封存文档、规范化请求、组件选择、已读单元和二进制依赖。快照新写 v2、兼读 v1，先检查原表示摘要再在副本中解析代码。通过 [BuildSession](src/elaboration/session.cpp) 记录和离线重放，重放禁止执行生成器。 |
+| [view.cpp](src/vulir/view.cpp) | `Analysis::view`、`FrozenBuild::view` 返回独立的只读 JSON 视图，可查询实例、绑定、连接、端口、调度和资源摘要。`DesignView` 读入旧视图时将服务 `ready` 字符串分段转为代码对象。`navigation()` 按声明、层级和坐标定位实例、端口及连接，区分实时修订和快照。 |
 | [emission.hpp](src/vulir/emission.hpp)、[generation.cpp](src/vulir/generation.cpp) | `EmitOptions`、`emitSim`、`emitRtl` 为命令行与内存接口共用。快照通过 `MemorySink` 或 `DirectorySink` 交付。库在独立临时目录中串行生成，`GeneratedFiles` 返回相对路径、文件字节和可执行文件名集合。 |
 
 [设计组件表](doc/vulir/02-components.md)按种类列出声明字段和允许位置。[工程操作表](doc/vulir/03-operations.md)列出内置命令和自注册方式。[计数器示例](doc/vulir/06-example.md)演示编辑、检查和生成。修改声明时同时核对字段表、文本读取、结构检查、特化和 [VULIR 回归](regression/vulir.py)。

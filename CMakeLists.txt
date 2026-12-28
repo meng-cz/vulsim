@@ -24,6 +24,7 @@ target_include_directories(vul_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(vul_common PUBLIC cxx_std_20)
 
 add_library(vulir_document STATIC src/vulir/kinds.cpp src/vulir/document_schema.cpp
+    src/vulir/code_codec.cpp src/vulir/document_json.cpp
     src/vulir/draft.cpp src/vulir/validate.cpp src/vulir/arguments.cpp src/vulir/navigation.cpp)
 target_link_libraries(vulir_document PUBLIC vul_common)
 target_include_directories(vulir_document PRIVATE third_party)

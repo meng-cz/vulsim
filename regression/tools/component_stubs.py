@@ -1,9 +1,23 @@
 """A52. Stub a symbolic interface once and consume it under different bindings."""
+import base64
 import json
 from pathlib import Path
 import shutil
 
 from .component_integration import cli
+
+
+def decode_code(value):
+    """Independent check of canonical Auto output in stub baselines and patches."""
+    assert set(value) == {"lang", "text"}
+    text = value["text"]
+    if value["lang"] == "vulcpp":
+        assert "\n" not in text and "\r" not in text
+        return text
+    assert value["lang"] == "vulcppb64"
+    data = base64.b64decode(text, validate=True)
+    assert base64.b64encode(data).decode() == text and (b"\n" in data or b"\r" in data)
+    return data.decode()
 
 
 MIXED = """INTERFACE() {
@@ -41,6 +55,11 @@ def check_stubs(ctx):
     assert result["generic"] and not result["preserved"]
     vul = pkg / "sim/Mixed.vul"
     rtl = pkg / "rtl/Mixed.sv"
+    state = json.loads((pkg / ".vulcomp-stubs.json").read_bytes())
+    assert state["format_version"] == 2
+    for file, value in state["bases"].items():
+        plain = decode_code(value) if file.endswith(".vul") else value
+        assert plain.encode() == (pkg / file).read_bytes()
     assert "WHEN(MODE == NORMAL)" in vul.read_text() and "ready=false" in vul.read_text()
     assert "ARG(T) x, RESP(Result) v, ARG(bool) ok" in vul.read_text()
     assert "dims=[N, N+1]" in vul.read_text() and "priority=N" in vul.read_text()

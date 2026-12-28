@@ -8,8 +8,11 @@ namespace vulir {
 namespace detail { struct Archive; }
 class DesignView {
     std::shared_ptr<const string> json_;
+    friend struct Analysis;
+    explicit DesignView(std::shared_ptr<const string> canonical) : json_(std::move(canonical)) {}
 public:
-    explicit DesignView(string json) : json_(std::make_shared<const string>(std::move(json))) {}
+    // Import a saved view. Legacy ready fragments are plain strings.
+    explicit DesignView(string json);
     const string &json() const { return *json_; }
 };
 // The optional entry replaces the entire selection for this call only.

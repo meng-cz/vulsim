@@ -1,4 +1,6 @@
 #include "editor_internal.hpp"
+#include "code_codec.hpp"
+#include "navigation.hpp"
 
 namespace vulir {
 namespace {
@@ -122,6 +124,19 @@ OperationResult patch(Editor &editor, const Design &d, const PatchNode &op, bool
     auto add = [&](const string &key,optional<FieldValue> value) {
         const auto *field = spec.canonicalField(key);
         require(field && field->writable,IR_SCHEMA,"Unknown or immutable field " + key,op.id,key);
+        if (value && field->type == "Code") {
+            auto *code = std::get_if<Code>(&*value);
+            require(code,IR_SCHEMA,"Wrong field type for " + key,op.id,key);
+            try {
+                *code = parseCode(code->lang, code->text, field->path);
+            } catch (const std::exception &error) {
+                auto status = diagnose({}, error);
+                status.path.insert(0, locate(d.document, op.id).path);
+                status.target = op.id;
+                status.field = key;
+                raiseDiagnostic(std::move(status));
+            }
+        }
         require(changes.emplace(key,std::move(value)).second,IR_SCHEMA,"Conflicting edits to " + key,op.id,key);
     };
     for (const auto &[key,value] : op.set) add(key,value);

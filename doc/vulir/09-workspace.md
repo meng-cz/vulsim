@@ -56,7 +56,7 @@ if (plan.blockers().empty() && confirmChanges(plan.changes(), plan.gaps())) {
 
 ## 草稿和显式装入
 
-包含 `vulir/draft.hpp`，用 `encodeDraft(p.document())` 生成 UTF-8 JSON，`decodeDraft(bytes)` 先解析到临时文档。两者均返回诊断和可选值。外层格式名为 `VULIR-Draft`，版本为整数 1。内层按模型成员名编码，保留列表顺序、表达式、未选择分支、空代码和来源，省略未设置的可选字段。未知字段、重复键、错误类型、原始零字节和非法 ID 都会被拒绝。合法 JSON 转义按解码后的字段规则检查。草稿中的 `path` 和 `related` 使用实际 JSON 字段名，例如 `/document/units/0/decls/0/attrs/name`。
+包含 `vulir/draft.hpp`，用 `encodeDraft(p.document())` 生成 UTF-8 JSON，`decodeDraft(bytes)` 先解析到临时文档。两者均返回诊断和可选值。外层格式名为 `VULIR-Draft`，新写入的版本为整数 2，也能读入版本 1。各段代码独立选择[明文或 Base64](10-exchange.md#代码对象)。内层按模型成员名编码，保留列表顺序、表达式、未选择分支、空代码和来源，省略未设置的可选字段。未知字段、重复键、错误类型、原始零字节和非法 ID 都会被拒绝。合法 JSON 转义按解码后的字段规则检查。草稿中的 `path` 和 `related` 使用实际 JSON 字段名，例如 `/document/units/0/decls/0/attrs/name`。
 
 草稿只要求格式有效。宿主负责文件选择与原子落盘。[独立转换工具](10-exchange.md)沿用相同编码，另做语法检查。成功解码后可用 `ReplaceDesign{Design{*decoded.value}}` 导入，再绑定环境和查找器。作为新工程打开时可显式 `clearHistory()`。草稿不保存环境、历史、分析结果或生成文件。需要可离线重放的成功构建时使用[构建快照](07-snapshot.md)。
 

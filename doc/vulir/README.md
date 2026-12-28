@@ -39,6 +39,6 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端可单独导出
 
 只做内存编辑时，包含 `vulir/operations.hpp` 就能使用 `Project`、`execute`、`checkFormat` 和 `checkSyntax`。分析或生成时包含 `vulir/project.hpp`。只使用一个后端时，可直接从该后端的返回值读取工程状态。
 
-交换声明使用 [VULIR-Draft v1](10-exchange.md)。离线重放带依赖的构建使用[同版本快照](07-snapshot.md)。预制件的发布和使用见[预制件手册](../userguide/10-components.md)。
+交换声明使用 [VULIR-Draft v2](10-exchange.md)，读入时兼容 v1。离线重放带依赖的构建使用[同版本快照](07-snapshot.md)。预制件的发布和使用见[预制件手册](../userguide/10-components.md)。
 
 [开始阅读 01 工程与数据模型](01-model.md)

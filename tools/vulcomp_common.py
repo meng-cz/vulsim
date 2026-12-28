@@ -64,13 +64,26 @@ def core(args, action, name=None, output=None):
         cmd.extend(["-o", output])
     result = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             env=environment(args), errors="replace")
+    data = _response(action, result)
+    if result.stderr and not args.json:
+        import sys
+        print(result.stderr, file=sys.stderr, end="")
+    return data
+
+
+def stub_payload(action, payload):
+    # Forward the original baseline verbatim, including any duplicate keys.
+    if not isinstance(payload, bytes):
+        payload = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    result = subprocess.run([BIN / "vulcomp-core", action], input=payload, capture_output=True)
+    return _response(action, result)
+
+
+def _response(action, result):
     try:
         data = json.loads(result.stdout)
     except ValueError:
         raise Failure("E_CORE", f"{action} exited {result.returncode}\n{result.stderr[-2048:]}") from None
     if result.returncode:
         raise Failure(**data["error"], stage=action)
-    if result.stderr and not args.json:
-        import sys
-        print(result.stderr, file=sys.stderr, end="")
     return data

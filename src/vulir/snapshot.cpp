@@ -7,7 +7,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include "document_json.hpp"
+#include "document_records.hpp"
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(VulArgumentExpression, kind, expression, choices)
 namespace vulcomponent {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BuildTarget, backend, route, vendor, family, release)
@@ -39,7 +39,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BuildRequest, entry, topActuals, target, prog
 struct BuildSnapshot::Data {
     BuildRequest request;
     string id;
-    Json manifest;
+    string serialized; // Published representation, including snapshotId.
+    Json manifest;     // Replay copy with plain model fields.
     std::map<string,string> blobs;
 };
 const string &BuildSnapshot::id() const { return data_->id; }
@@ -48,8 +49,17 @@ const BuildRequest &BuildSnapshot::request() const { return data_->request; }
 
 namespace vulir {
 namespace {
-constexpr int format = 1;
+constexpr int format = 2;
 using Data = BuildSnapshot::Data;
+
+template<class Visitor> void visitDocuments(Json &manifest, Visitor visit) {
+    using Pointer = Json::json_pointer;
+    visit(manifest.at("design").at("document"), "/design/document");
+    for (auto &[name,module] : manifest.at("modules").items())
+        visit(module.at("design").at("document"), (Pointer("/modules") / name / "design" / "document").to_string());
+    for (auto &[key,unit] : manifest.at("package_units").items())
+        visit(unit.at("document"), (Pointer("/package_units") / key / "document").to_string());
+}
 
 void require(bool condition, const string &key) {
     if (!condition) throw VulException("VULIR snapshot: " + key);
@@ -209,11 +219,15 @@ BuildSnapshot captureSnapshot(Revision input, BuildOptions options) {
         require(digest(read(file)) == hash, "changed input " + file.string());
     require(index == indexFiles(design.environment.project_dir, imports), "project files changed during capture");
     require(!options.providerVersion || options.providerVersion() == generation, "provider changed during capture");
-    manifest["unitDigests"]["design"] = digest(manifest.at("design").dump());
+    auto encoded = manifest;
+    visitDocuments(encoded, [](Json &doc, const string &path) { writeDocumentCodes(doc,path); });
+    encoded["unitDigests"]["design"] = digest(encoded.at("design").dump());
     for (const auto *group : {"modules","package_units","packages"})
-        for (const auto &[key,value] : manifest.at(group).items())
-            manifest["unitDigests"][string(group)+"/"+key] = digest(value.dump());
-    data->id = digest(manifest.dump());
+        for (const auto &[key,value] : encoded.at(group).items())
+            encoded["unitDigests"][string(group)+"/"+key] = digest(value.dump());
+    data->id = digest(encoded.dump());
+    encoded["snapshotId"] = data->id;
+    data->serialized = encoded.dump(2);
     return BuildSnapshot(std::move(data));
 }
 
@@ -223,9 +237,7 @@ void saveSnapshot(const BuildSnapshot &snapshot, const fs::path &destination) {
     auto stage = vulcomponent::detail::temporaryDirectory(dest.parent_path());
     const auto tree = *stage / "snapshot";
     for (const auto &[hash,bytes] : snapshot.data_->blobs) write(tree/"blobs"/hash,bytes);
-    auto manifest = snapshot.data_->manifest;
-    manifest["snapshotId"] = snapshot.id();
-    write(tree/"manifest.json",manifest.dump(2));
+    write(tree/"manifest.json",snapshot.data_->serialized);
     if (!fs::exists(dest)) fs::rename(tree,dest);
     else {
         require(fs::is_directory(fs::symlink_status(dest)), "invalid destination " + dest.string());
@@ -248,14 +260,21 @@ void saveSnapshot(const BuildSnapshot &snapshot, const fs::path &destination) {
 BuildSnapshot loadSnapshot(const fs::path &root) {
     auto data = std::make_shared<Data>();
     auto &m = data->manifest;
-    m = Json::parse(read(root/"manifest.json"));
-    require(m.at("format") == format && m.at("vulir") == "0.1" && m.at("dialect") == "vulcpp-0.1",
+    data->serialized = read(root/"manifest.json");
+    m = parseStrictJson(data->serialized);
+    require(m.at("format").is_number_integer() && (m.at("format") == 1 || m.at("format") == format) &&
+            m.at("vulir") == "0.1" && m.at("dialect") == "vulcpp-0.1",
             "incompatible manifest version");
     require(m.at("llvm") == LLVM_VERSION_STRING, "incompatible toolchain, expected LLVM " LLVM_VERSION_STRING);
     data->id = m.at("snapshotId");
     m.erase("snapshotId");
     const auto &hashes = m.at("unitDigests");
     require(matchesString(hashes.at("design"), digest(m.at("design").dump())), "invalid design");
+    for (const auto *group : {"modules","package_units","packages"})
+        for (const auto &[name,_] : m.at(group).items()) {
+            const auto key = string(group)+"/"+name;
+            require(hashes.contains(key), "missing unit digest " + key);
+        }
     for (const auto &[key,hash] : hashes.items()) {
         if (key == "design") continue;
         const auto split = key.find('/');
@@ -264,6 +283,12 @@ BuildSnapshot loadSnapshot(const fs::path &root) {
         require(group.contains(name) && matchesString(hash, digest(group.at(name).dump())), "invalid unit " + key);
     }
     require(data->id == digest(m.dump()), "manifest digest mismatch");
+    // Only the replay copy is normalized. Saving a loaded snapshot preserves
+    // its original representation, including v1 strings and mixed code tags.
+    const auto version = m.at("format").get<int>();
+    visitDocuments(m, [version](Json &doc, const string &path) {
+        readDocumentCodes(doc,version,path,true);
+    });
     data->request = m.at("request").get<BuildRequest>();
     const auto &target = data->request.target;
     require((target.backend == "sim" || target.backend == "rtl") &&

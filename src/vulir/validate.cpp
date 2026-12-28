@@ -1,5 +1,6 @@
 #include "vulir/location_error.hpp"
 #include "validate.hpp"
+#include "code_codec.hpp"
 #include "document_schema.hpp"
 #include "arguments.hpp"
 #include "kinds.hpp"
@@ -137,6 +138,8 @@ void checkAttrs(const Node &node, const Kind &shape, const string &path, bool sy
             check(value.find('\0') == string::npos, field, "NUL in message");
         else if (key == "init")
             check(id(value), field, "invalid asset slot");
+        else if (key == "ready")
+            check(text(value) && validCodeText(value), field, "expected nonblank UTF-8 code without NUL");
         else if (const auto *f = describeKind(kind).canonicalField("attrs."+key); f && !f->values.empty()) {
             if (std::ranges::find(f->values,value) == f->values.end()) {
                 if (kind=="connect") fail(IR_CONNECT,field,"unknown connection mode");
@@ -215,6 +218,7 @@ void checkRecords(const Node &n, const string &path, bool syntax, bool draft) {
         };
         part(n.hash->type, "type");
         part(n.hash->expr, "expr");
+        check(validCodeText(n.hash->expr), path + "/hash/expr", "expected UTF-8 code without NUL");
     }
     if (!n.bindings.empty()) {
         check(spec.canonicalField("bindings"), path + "/bindings", "unexpected bindings");
@@ -280,8 +284,8 @@ void checkBehavior(const Node &n, Scope scope, const string &path, bool syntax) 
     check(!n.init || describeKind(k).canonicalField("init"), path + "/init", "unexpected initializer");
     auto code = [&](const optional<Code> &c, const string &field) {
         if (!c) return;
-        check(c->lang == "vulcpp", path + field + "/lang", "unsupported behavior language");
-        check(c->text.find('\0') == string::npos, path + field + "/text", "NUL in behavior");
+        check(c->lang == Code{}.lang, path + field + "/lang", "expected normalized behavior language");
+        check(validCodeText(c->text), path + field + "/text", "expected UTF-8 code without NUL");
     };
     code(n.body, "/body");
     code(n.reset, "/reset");

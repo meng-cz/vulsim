@@ -1,4 +1,6 @@
 """VulCPP -> on-disk VULIR -> independent document reader and backend host."""
+import base64
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -32,7 +34,9 @@ def read(path, *reference):
     if reference:
         # Member equality covers the entire tree independently of the JSON field table.
         run(BIN / "vulcpp_reference", *reference, data=encoded)
-    return json.loads(encoded)["document"]
+    draft = json.loads(encoded)
+    assert draft["version"] == 2 and draft["document"]["version"] == "0.1"
+    return draft["document"]
 
 
 def link_command(target):
@@ -57,7 +61,8 @@ def frontend(work):
         shutil.copy(ROOT / "src" / name, src / "src")
     (src / "src/vulir").mkdir()
     for file in (ROOT / "src/vulir").iterdir():
-        if file.stem in {"arguments", "diagnostic", "document_json", "document_schema", "draft",
+        if file.stem in {"arguments", "code_codec", "diagnostic", "document_json", "document_records",
+                         "document_schema", "draft",
                          "input", "kinds", "location_error", "model", "navigation", "source_ref", "validate"}:
             shutil.copy(file, src / "src/vulir")
     build = work / "frontend"
@@ -92,6 +97,61 @@ def nodes(items):
             yield from nodes(item[key])
 
 
+def code_fields(doc):
+    for unit in doc["units"]:
+        for n in nodes(unit["decls"]):
+            for field in ("body", "reset", "init"):
+                if field in n:
+                    assert field != "init" or n["kind"] == "wire"
+                    yield field, n, field
+            for key, value in n["attrs"].items():
+                if key == "ready":
+                    yield "attrs.ready", n["attrs"], key
+                else:
+                    assert isinstance(value, str), (n["kind"], key)
+            if "hash" in n:
+                assert isinstance(n["hash"]["type"], str)
+                yield "hash.expr", n["hash"], "expr"
+
+
+def canonical_code(value):
+    assert set(value) == {"lang", "text"}
+    text = value["text"]
+    if value["lang"] == "vulcpp":
+        assert "\n" not in text and "\r" not in text
+        return text
+    assert value["lang"] == "vulcppb64"
+    raw = base64.b64decode(text, validate=True)
+    assert base64.b64encode(raw).decode() == text and (b"\n" in raw or b"\r" in raw)
+    return raw.decode()
+
+
+def mixed_inputs(path):
+    # Switch each representation, including those in unselected branches.
+    # Both outer versions must normalize to the same bytes as the original
+    # export already verified by read() and the in-memory reference process.
+    canonical = path.read_bytes().strip()
+    mixed = json.loads(canonical)
+    alternate = path.with_suffix(".mixed.json")
+    for name, parent, key in code_fields(mixed["document"]):
+        plain = canonical_code(parent[key])
+        if parent[key]["lang"] == "vulcpp":
+            parent[key] = {"lang": "vulcppb64", "text": base64.b64encode(plain.encode()).decode()}
+        else:
+            parent[key] = {"lang": "vulcpp", "text": plain}
+    for version in (2, 1):
+        mixed["version"] = version
+        alternate.write_text(json.dumps(mixed))
+        assert run(READER, alternate) == canonical
+    legacy = json.loads(canonical)
+    legacy["version"] = 1
+    for name, parent, key in code_fields(legacy["document"]):
+        plain = canonical_code(parent[key])
+        parent[key] = plain if name in ("attrs.ready", "hash.expr") else {"lang": "vulcpp", "text": plain}
+    alternate.write_text(json.dumps(legacy))
+    assert run(READER, alternate) == canonical
+
+
 def round_trip(path, source, project=False, top=None):
     mode = "-m" if project else "--unit"
     run(CLI, mode, source, *(["-t", top] if top else []), "-o", path)
@@ -114,14 +174,29 @@ def coverage(work, project):
                          for path in (ROOT / tree).rglob("*")
                          if path.is_file() and path.suffix in {".uh", ".vul", ".utb"})
     kinds = set()
+    counts = Counter()
+    lists = set()
     extra = explicit = 0
     case = "A03" if project else "A02"
     for i, source in enumerate(sources):
         try:
-            doc = round_trip(work / f"{case}-{i}.vulir.json", source, project)
+            path = work / f"{case}-{i}.vulir.json"
+            doc = round_trip(path, source, project)
             units = doc["units"]
+            previous = set(counts), lists.copy()
             for unit in units:
-                kinds.update(n["kind"] for n in nodes(unit["decls"]))
+                for n in nodes(unit["decls"]):
+                    kinds.add(n["kind"])
+                    lists.update(key for key in ("decls", "endpoints", "states") if n[key])
+            for name, parent, key in code_fields(doc):
+                value = parent[key]
+                plain = canonical_code(value)
+                counts[name] += 1
+                counts[value["lang"]] += 1
+                if not plain:
+                    counts["empty"] += 1
+            if previous != (set(counts), lists):
+                mixed_inputs(path)
             if project:
                 main = bindings(source)
                 top = main["TOP"]
@@ -147,6 +222,8 @@ def coverage(work, project):
         except Exception as error:
             raise AssertionError(f"{case} {source.relative_to(ROOT)}: {error}") from error
     assert len(sources) >= (83 if project else 311) and len(kinds) >= (46 if project else 57)
+    assert lists == {"decls", "endpoints", "states"}
+    assert set(counts) == {"body", "reset", "init", "attrs.ready", "hash.expr", "vulcpp", "vulcppb64", "empty"}
     if project:
         assert extra >= 16 and explicit >= 5
     else:
@@ -154,7 +231,7 @@ def coverage(work, project):
         declared = schema["$defs"]["Node"]["properties"]["kind"]["enum"]
         assert len(declared) == len(kinds) and set(declared) == kinds, set(declared) ^ kinds
     print(case, "PASS", len(sources), "projects" if project else "units", len(kinds), "kinds",
-          f"{explicit} explicit tops, {extra} with extra modules, smoke ROM slot" if project else "", flush=True)
+          dict(counts), f"{explicit} explicit tops, {extra} with extra modules, smoke ROM slot" if project else "", flush=True)
 
 
 def optional_fields(work):
@@ -181,6 +258,58 @@ WHEN(false) {
     print("A02 PASS presence, UTF-16, inactive WHEN, explicit interface", flush=True)
 
 
+def code_vectors(work):
+    run(READER, "--codec")
+    path = work / "mixed.json"
+    # Reuse the reader's independent v2 fixture inside an inactive branch.
+    sample = json.loads((ROOT / "doc/vulir/example.vulir.json").read_bytes())
+    branch = sample["document"]["units"][0]["decls"][1]
+    first, second = branch["decls"]
+    base = "/document/units/0/decls/1/decls/"
+    second["attrs"]["ready"] = {"lang": "vulcppb64", "text": "WVdKag=="}
+    second["body"] = {"lang": "vulcppb64", "text": "YWJj"}
+    for lang, text, expected in [
+        ("vulcpp", "YWJj", "YWJj"), ("vulcppb64", "WVdKag==", "YWJj"),
+        ("vulcppb64", "", ""), ("vulcpp", "计🙂\r\n\t\"\\  \n\n", "计🙂\r\n\t\"\\  \n\n"),
+        ("vulcpp", "\\n", "\\n"), ("vulcpp", "x\r", "x\r"), ("vulcpp", "\n", "\n"),
+    ]:
+        first["body"] = {"lang": lang, "text": text}
+        path.write_text(json.dumps(sample))
+        normalized = run(READER, path)
+        path.write_bytes(normalized)
+        a, b = read(path)["units"][0]["decls"][1]["decls"]
+        assert canonical_code(a["body"]) == expected
+        assert canonical_code(b["body"]) == "abc" and canonical_code(b["attrs"]["ready"]) == "YWJj"
+
+    def reject(payload, pointer):
+        path.write_bytes(payload)
+        error = run(READER, path, "--draft", reject=True)
+        assert f"IR_JSON {base}{pointer} " in error, error
+        assert path.read_bytes() == payload
+
+    template = json.dumps(sample).encode()
+    old = json.dumps(first["body"]).encode()
+    for bad, suffix in [
+        (None, ""), ("abc", ""), ({"lang": "vulcpp"}, "/text"), ({"text": ""}, "/lang"),
+        ({"lang": "Vulcpp", "text": "abc"}, "/lang"), ({"lang": 1, "text": ""}, "/lang"),
+        ({"lang": "vulcpp", "text": []}, "/text"), ({"lang": "vulcpp", "text": "\0"}, "/text"),
+        ({"lang": "vulcpp", "text": "", "a~/": True}, "/a~0~1"),
+    ]:
+        reject(template.replace(old, json.dumps(bad).encode(), 1), "0/body" + suffix)
+    for bad in ("A===", "Zh==", "Zm9=", "YQ", "YQ=", "YQ==\n", "YW J", "YQ==YQ==",
+                "====", "A=AA", "A-_=", "/w==", "AA==", "7aCA", "wIA="):
+        value = {"lang": "vulcppb64", "text": bad}
+        reject(template.replace(old, json.dumps(value).encode(), 1), "0/body/text")
+    for raw in (b'{"lang":"vulcpp","text":"\xff"}',
+                b'{"lang":"vulcpp","text":"","text":"ignored"}'):
+        reject(template.replace(old, raw, 1), "0/body/text")
+    reject(template.replace(json.dumps(second["attrs"]["ready"]).encode(), b'"true"'), "1/attrs/ready")
+    # The v1 compatibility exception never applied to a naked body.
+    sample["version"] = 1
+    first["body"] = "abc"
+    reject(json.dumps(sample).encode(), "0/body")
+
+
 def formats(work):
     sample = ROOT / "doc/vulir/example.vulir.json"
     read(sample)
@@ -188,10 +317,10 @@ def formats(work):
     # A pre-converter v1 editor draft may refer to a top that is not yet present.
     old = b'{"document":{"dialect":"vulcpp-0.1","entry":{"top":"Pending"},"format":"VULIR","imports":[],"origins":{},"units":[],"version":"0.1"},"format":"VULIR-Draft","version":1}'
     path.write_bytes(old)
-    assert run(READER, path, "--draft") == old
+    assert run(READER, path, "--draft") == old.replace(b'"version":1', b'"version":2')
     assert "IR_SCHEMA" in run(READER, path, reject=True)
     for bad, pointer in [
-        (old.replace(b'"version":1', b'"version":2'), "/version"),
+        (old.replace(b'"version":1', b'"version":3'), "/version"),
         (old.replace(b'"0.1"', b'"0.2"'), "/version"),
         (old.replace(b'"units":[]', b'"units":[],"units":[]'), "/document/units"),
         (old.replace(b'"units":[]', b'"units":{}'), "/document/units"),
@@ -317,6 +446,10 @@ def prodcon(work):
     assert len(instances) == 3 and len(instances[0]["connections"]) == 2
     assert all(row["update_seq"] and row["spec"]["requests"] for row in instances)
     assert any("recv" in row.get("ready", {}) for row in instances)
+    for row in instances:
+        for lines in row.get("ready", {}).values():
+            for line in lines:
+                canonical_code(line)
     print("A05 PASS prodcon instances, ports, connections and schedule", flush=True)
     clean = {k: v for k, v in os.environ.items() if k not in ("VUL_RECORD", "VUL_CHECK", "VUL_REPLAY")}
     baseline = None
@@ -347,6 +480,7 @@ if __name__ == "__main__":
         coverage(work, True)
         dependencies(work)
         formats(work)
+        code_vectors(work)
         conflicts(work)
         no_generator(work)
         print("A04 PASS sample, old draft, malformed inputs, deterministic output, conflicts, "

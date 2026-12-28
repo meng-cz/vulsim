@@ -152,9 +152,28 @@ def recovery(live, ir, reference):
         shutil.copytree(BIN / name, install / name)
     bad = live / "broken.json"
     bad.write_text("{")
+    original = ir.read_bytes()
+    draft = json.loads(original)
+    # Keep the JSON and project structure valid. Zh== has nonzero padding bits.
+    i, j, body = next((i, j, decl["body"])
+                      for i, unit in enumerate(draft["document"]["units"])
+                      for j, decl in enumerate(unit["decls"])
+                      if decl.get("body", {}).get("lang") == "vulcppb64")
+    body["text"] = "Zh=="
+    invalid = live / "invalid-code.json"
+    encoded = json.dumps(draft).encode()
+    invalid.write_bytes(encoded)
+    diagnostic = f"IR_JSON at /document/units/{i}/decls/{j}/body/text"
     busy = live / "busy"
     busy.mkdir()
     (busy / "keep").write_text("original")
+    for dest in (live / "invalid-out", busy):
+        result = subprocess.run([BIN / "vulbuild", "--ir", invalid, "--backend", "sim", "-o", dest],
+                                cwd=live, env=environment(live), capture_output=True, text=True)
+        if result.returncode <= 0 or diagnostic not in result.stderr:
+            raise ValueError(f"expected vulbuild to reject invalid code at {diagnostic}, got {result}")
+    if (live / "invalid-out").exists():
+        raise ValueError("vulbuild created output for invalid code")
     output = live / "retained"
     saved = live / "retained-snapshot"
     log = live / "recovery.log"
@@ -186,6 +205,9 @@ def recovery(live, ir, reference):
             replacement.replace(executable)
             request("unknown", out=live / "unknown", reject=True)
             request("load", ir=bad, reject=True)
+            failure = request("load", ir=invalid, reject=True)
+            if diagnostic not in failure["error"]:
+                raise ValueError(f"expected {diagnostic}, got {failure}")
             request("simgen", out=busy, reject=True)
             request("simgen", out=output)
             snapshot(saved, "rtl", request("export", backend="rtl", out=saved))
@@ -198,6 +220,8 @@ def recovery(live, ir, reference):
             if process.poll() is None:
                 process.kill()
                 process.wait()
+    if invalid.read_bytes() != encoded or ir.read_bytes() != original:
+        raise ValueError("loading a draft changed the input file")
     check_match(artifacts(live / "reloaded", "sim", cross_input=True),
                 artifacts(output, "sim", cross_input=True))
     if ((live / "before-load").exists() or (live / "unknown").exists() or

@@ -17,7 +17,8 @@ constexpr auto usage =
     "       vulcpp2ir [-m MAIN.utb] [-t TOP.vul] [-p PROJECT] -o FILE\n"
     "Project mode requires --main or --top. --project overrides the search directory.\n"
     "Unit mode infers the role by extension and treats interface.vul as an interface.\n"
-    "Use -o/--out for the destination VULIR-Draft v1 JSON file.\n";
+    "Use -o/--out for the destination VULIR-Draft v2 JSON file.\n"
+    "Code uses vulcpp (plain) or vulcppb64 (Base64 for text containing CR or LF).\n";
 
 struct Options {
     string unit, main, top, project, output;

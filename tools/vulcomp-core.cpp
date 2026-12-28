@@ -8,12 +8,60 @@
 #include "elaboration/session.hpp"
 #include "simgen/detail.hpp"
 #include "vcpp.hpp"
+#include "vulir/diagnostic.hpp"
+#include "vulir/document_json.hpp"
 
 #include <fstream>
 #include <iostream>
 #include <regex>
+#include <set>
 
 using namespace vulcomponent;
+
+// One request per complete baseline or patch. Parse the original JSON bytes
+// here so duplicate keys are still visible before any merge takes place.
+static Json stubPayload(const string &action) {
+    auto input = vulir::parseStrictJson(string(std::istreambuf_iterator<char>(std::cin), {}));
+    auto require = [](bool valid, const string &path, const string &reason) {
+        if (!valid) vulir::raiseDiagnostic(vulir::failure(vulir::ErrorCode::IR_JSON,reason,path));
+    };
+    if (action == "stub-patch") {
+        require(input.is_string(), "/diff", "Expected unified diff text");
+        return vulir::writeCodeJson(input.get_ref<const string &>(), vulir::CodePolicy::Auto, "/diff");
+    }
+    const bool reading = action == "stub-read";
+    require(input.is_object(), "", "Expected stub baseline");
+    if (!reading) input["format_version"] = 2;
+    const auto &version = input["format_version"];
+    require(version.is_number_integer() && (version == 1 || version == 2),
+            "/format_version", "Unsupported stub baseline version");
+    require(input["module"].is_string(), "/module", "Expected module name");
+    require(input["active"].is_boolean(), "/active", "Expected boolean");
+    require(!input.contains("shared") || input["shared"].is_boolean(), "/shared", "Expected boolean");
+    require(input["backends"].is_array(), "/backends", "Expected backend list");
+    for (const auto &[i, backend] : input["backends"].items())
+        require(backend == "sim" || backend == "rtl", "/backends/" + i, "Expected sim or rtl");
+    require(input["bases"].is_object(), "/bases", "Expected file map");
+    for (const auto &[key, value] : input.items())
+        require(key == "format_version" || key == "module" || key == "active" ||
+                key == "shared" || key == "backends" || key == "bases",
+                (Json::json_pointer{} / key).to_string(), "Unknown baseline field");
+
+    static const std::set<string> codeFiles{
+        ".vul", ".uh", ".utb", ".cpp", ".hpp", ".cc", ".hh", ".h", ".cxx", ".hxx", ".C", ".inl"
+    };
+    for (auto &[file, value] : input["bases"].items()) {
+        const auto path = (Json::json_pointer("/bases") / file).to_string();
+        const bool code = codeFiles.contains(fs::path(file).extension().string());
+        if (code && reading)
+            value = vulir::readCodeJson(value, path, version == 1).text;
+        else {
+            require(value.is_string(), path, "Expected file text");
+            if (code) value = vulir::writeCodeJson(value.get_ref<const string &>(), vulir::CodePolicy::Auto, path);
+        }
+    }
+    return input;
+}
 
 // The wizard emits header declarations in source order, including types
 // unused by the public ports. Only earlier types are available to each member.
@@ -101,8 +149,10 @@ static Json run(int argc, char **argv) {
     p.add_argument("--release").flag();
     p.add_argument("-o","--out").default_value(string{});
     p.parse_args(argc,argv);
-    auto imports = componentImports(p,true);
     auto action = p.get<string>("operation");
+    if (action == "stub-read" || action == "stub-write" || action == "stub-patch")
+        return stubPayload(action);
+    auto imports = componentImports(p,true);
     if (action == "list") {
         Json result = Json::array();
         for (const auto &[name,paths] : imports.candidates)
@@ -199,6 +249,12 @@ int main(int argc, char **argv) {
         std::cout << run(argc,argv).dump() << '\n';
         return 0;
     } catch (const std::exception &e) {
+        const auto diagnostic = vulir::diagnose({},e);
+        if (diagnostic.code == vulir::ErrorCode::IR_JSON) {
+            const string message = "IR_JSON " + diagnostic.path + ": " + diagnostic.message;
+            std::cout << Json{{"error",{{"code","E_CONFLICT"},{"message",message}}}}.dump() << '\n';
+            return 1;
+        }
         string message = e.what();
         std::regex pattern(R"(\bE_[A-Z_]+\b)");
         string code = "E_ARG";

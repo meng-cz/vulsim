@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from .component_integration import cli
+from .component_stubs import decode_code
 
 
 CONDITIONAL = """INTERFACE() {
@@ -78,7 +79,7 @@ def _shared(ctx, pkg):
     before = _snapshot(pkg)
     cli(ctx, *args, "--check", error="E_STALE")
     patch = cli(ctx, *args, "--diff")
-    assert "+SERVICE_IMPL(clear)" in patch["diff"] and len(patch["changes"]) == 1
+    assert "+SERVICE_IMPL(clear)" in decode_code(patch["diff"]) and len(patch["changes"]) == 1
     assert _snapshot(pkg) == before
     result = cli(ctx, *args, "--update")
     assert result["written"] == [str(behavior)]
@@ -99,7 +100,7 @@ def _maintenance(ctx, pkg):
     before = _snapshot(pkg)
     cli(ctx, *args, "--check", error="E_STALE")
     patch = cli(ctx, *args, "--diff")
-    assert patch["status"] == "STALE" and "+QUERY_IMPL(extra)" in patch["diff"]
+    assert patch["status"] == "STALE" and "+QUERY_IMPL(extra)" in decode_code(patch["diff"])
     assert _snapshot(pkg) == before
     update = cli(ctx, *args, "--update")
     assert update["status"] == "OK" and len(update["written"]) == 3

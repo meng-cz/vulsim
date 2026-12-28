@@ -5,6 +5,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import sys
@@ -13,7 +14,7 @@ import zipfile
 
 sys.dont_write_bytecode = True
 import vulcomp_config as config
-from vulcomp_common import core, Failure, LEVELS, write_json
+from vulcomp_common import core, Failure, LEVELS, stub_payload, write_json
 
 
 def pack(args):
@@ -139,6 +140,10 @@ def dispatch(args):
         args.name = next((i["module"] for i in candidates if Path(i["source"]) == source), None)
         if not args.name:
             raise Failure("E_ARG", f"no component at {source}")
+    if action == "stub":
+        # Before this point args.name may still be a path, not a module.
+        args.stub_module = args.name
+        check_report(args, [args.stub_module])
     config.load(args)
     validate_flags(args)
     if action == "pack":
@@ -170,46 +175,56 @@ class Parser(argparse.ArgumentParser):
         raise Failure("E_ARG", message, stage="arguments")
 
 
+def path_options(p):
+    p.add_argument("-o", "--out", type=Path)
+    p.add_argument("-c", "--component", action="append", default=[])
+    p.add_argument("-C", "--component-lib", action="append", default=[])
+    p.add_argument("--cache")
+    p.add_argument("--header", action="append", default=[],
+                   help="additional project .uh file, repeat in dependency order")
+    for name in ("main", "against", "script", "config"):
+        p.add_argument("--" + name, type=Path)
+    p.add_argument("--report", type=Path, help="write JSON separately, outside stub packages and output trees")
+    p.add_argument("--matrix", "--matrix-file", nargs="?", const=True, type=Path,
+                   help="run tests/matrix.json or a specified JSON matrix")
+
+
 def parser(*, interactive=False):
     p = Parser(description=__doc__, allow_abbrev=False)
     actions = ("list info inspect explain configure validate check generate new "
                "stub pack unpack test diff replay compat migrate ide").split()
     p.add_argument("action", choices=["new"] if interactive else actions)
     p.add_argument("name", nargs="?")
-    p.add_argument("-o", "--out", type=Path)
     p.add_argument("--interactive", action="store_true",
                    help="open the terminal wizard for new [name] [-o directory]")
     if interactive:
+        p.add_argument("-o", "--out", type=Path)
         return p
-    p.add_argument("-c", "--component", action="append", default=[])
-    p.add_argument("-C", "--component-lib", action="append", default=[])
+    path_options(p)
     for name, help_text in {
         "trust": "authorize a generator directory or package digest",
         "param": "NAME=expression in the caller's compile-time scope",
         "type": "NAME=type, including project types and Int<expression>",
         "option": "NAME=choice or a caller option",
-        "header": "additional project .uh file, repeat in dependency order",
     }.items():
         p.add_argument("--" + name, action="append", default=[], help=help_text)
-    for name in ("backend", "vendor", "family", "cache", "instance", "version"):
+    for name in ("backend", "vendor", "family", "instance", "version"):
         p.add_argument("--" + name)
-    for name in ("report", "main", "against", "script", "config"):
-        p.add_argument("--" + name, type=Path)
     for name in ("json", "no-circt", "single", "keep-on-failure", "verify", "dry-run", "all-backends", "compile"):
         p.add_argument("--" + name, action="store_true")
     p.add_argument("--circt", action="store_true", default=None)
     p.add_argument("--release", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--template", choices=("single", "shared", "dual", "cpp-model", "generator"))
     mode = p.add_mutually_exclusive_group()
-    for key in ("check", "diff", "update"):
-        mode.add_argument("--" + key, action="store_true")
+    mode.add_argument("--check", action="store_true", help="check stub baseline v1 or v2 without writing")
+    mode.add_argument("--diff", action="store_true",
+                      help="preview stub changes as text, or a {lang,text} diff in --json and --report")
+    mode.add_argument("--update", action="store_true", help="merge stub changes and save baseline v2")
     p.add_argument("--level", choices=LEVELS)
     p.add_argument("--timeout", type=int)
     p.add_argument("--seed", type=int)
     p.add_argument("--cycles", type=int)
     p.add_argument("--jobs", "-j", type=int, default=1)
-    p.add_argument("--matrix", "--matrix-file", nargs="?", const=True, type=Path,
-                   help="run tests/matrix.json or a specified JSON matrix")
     p.add_argument("--ide-mode", choices=("diagnose", "complete", "config"), default="diagnose")
     return p
 
@@ -227,49 +242,110 @@ def parse_command(interactive):
                       stage="arguments") from None
 
 
+def check_report(args, names):
+    # Clear the write destination first. Even a failure while resolving a path
+    # must not send an error report to the unverified command-line value.
+    report, args.report = args.report, None
+    if report is None:
+        return
+    try:
+        # write_json replaces the directory entry, not a final symlink's target.
+        target = report.parent.resolve() / report.name
+        if (report.name in ("", "..") or target.is_symlink() or
+                target.exists() and (not target.is_file() or target.stat().st_nlink > 1)):
+            raise Failure("E_ARG", "report must be a separate regular file")
+        inputs = [args.out, args.cache, args.config, args.main, args.script, args.against,
+                  *args.header, *args.component, *args.component_lib, *names]
+        if isinstance(args.matrix, Path):
+            inputs.append(args.matrix)
+        if any(path and target == Path(path).resolve() for path in inputs):
+            raise Failure("E_ARG", "report must be a separate file")
+        if args.action == "stub":
+            from vulcomp_stub import overlaps_stub
+            if overlaps_stub(args, names, target):
+                raise Failure("E_ARG", "put the report outside stub packages and output directories")
+            if args.config:
+                # Protect external headers even if discovery, argument parsing
+                # or another config field fails before config.load sees them.
+                try:
+                    path, data = config.read_file(args)
+                    headers = config.header_paths(path, data) if isinstance(data, dict) else []
+                except (Failure, OSError, ValueError, RuntimeError):
+                    # Invalid config: preserve its diagnostic and existing files.
+                    if target.exists():
+                        return
+                else:
+                    if str(target) in headers:
+                        raise Failure("E_ARG", "report must be separate from config headers")
+    except (OSError, ValueError, RuntimeError) as error:
+        raise Failure("E_ARG", f"cannot verify report path: {error}") from None
+    args.report = target
+
+
+def argument_error_paths():
+    # Parse only paths, without re-enforcing choices, types or mutually
+    # exclusive modes. Any unconsumed value could be the positional package.
+    p = Parser(add_help=False, allow_abbrev=False)
+    path_options(p)
+    try:
+        paths, rest = p.parse_known_args()
+        # Even the action may be misspelled, or the name may follow "--".
+        paths.action = "stub"
+        check_report(paths, [token for token in rest if token and token != "--"])
+        return paths
+    except Failure:
+        # Ambiguous or conflicting paths: keep the original parser diagnostic.
+        return None
+
+
+def report_destination(args, interactive):
+    if args is None and not interactive:
+        args = argument_error_paths()
+    if not args or not args.report:
+        return None
+    if args.action == "stub" and not args.out and not getattr(args, "stub_module", None):
+        # Argument parsing or discovery failed before the module name was
+        # known. Its default tree may contain hand-written files but no state.
+        cwd = Path.cwd()
+        if args.report.is_relative_to(cwd):
+            folder = args.report.relative_to(cwd).parts[0]
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*-stubs", folder):
+                return None
+    return args.report
+
+
 def main():
     args = None
     work = None
     failed = False
-    report = None
     options = sys.argv[1:sys.argv.index("--") if "--" in sys.argv else None]
     interactive = any(token.partition("=")[0] == "--interactive" for token in options)
     try:
         try:
             args = parse_command(interactive)
+            check_report(args, [args.name] if args.name else [])
             args.seed_override = args.seed is not None
             args.cycles_override = args.cycles is not None
             if not args.seed_override:
                 args.seed = 37
             if not args.cycles_override:
                 args.cycles = 1000
-            report = args.report
-            inputs = [args.out, args.config, args.main, args.script, args.against, *args.header, *args.component]
-            if args.name:
-                inputs.append(args.name)
-            if isinstance(args.matrix, Path):
-                inputs.append(args.matrix)
-            if report and any(x and report.resolve() == Path(x).resolve() for x in inputs):
-                args.report = None
-                raise Failure("E_ARG", "report must be a separate file")
             work = args.work = Path(tempfile.mkdtemp(prefix="vulcomp-" + args.action + "-"))
             result = dispatch(args)
+            if args.action == "stub" and args.diff:
+                terminal_diff = result["diff"]
+                if args.json or args.report:
+                    result["diff"] = stub_payload("stub-patch", terminal_diff)
             if isinstance(result, dict):
                 failed = (result.get("compatible") is False or result.get("status") == "FAIL" or
                           (args.action == "ide" and args.ide_mode == "diagnose" and bool(result.get("diagnostics"))))
                 if failed:
                     result["status"] = "FAIL"
-        except (Failure, ValueError, OSError, zipfile.BadZipFile) as error:
+        except (Failure, ValueError, OSError, RuntimeError, zipfile.BadZipFile) as error:
             failed = True
             result = {"status": "FAIL", "action": args.action if args else "arguments",
                       "error": {"code": getattr(error, "code", "E_ARG"), "message": str(error)},
                       **getattr(error, "details", {})}
-            if args is None and not interactive:
-                for i, token in enumerate(sys.argv):
-                    if token.startswith("--report="):
-                        report = Path(token.partition("=")[2])
-                    if token == "--report" and i+1 < len(sys.argv):
-                        report = Path(sys.argv[i+1])
             result.setdefault("stage", result["action"])
             if result["stage"] in ("list", "inventory", "info") and result["action"] in ("check", "validate", "pack", "test", "diff"):
                 from vulcomp_run import validation
@@ -279,12 +355,14 @@ def main():
             if args and args.keep_on_failure and work:
                 result["work_dir"] = str(work)
                 write_json(work / "failure.json", result)
-        report = args.report if args else report
+        report = report_destination(args, interactive)
         if report:
             write_json(report, result)
-    except OSError as error:
-        failed = True
-        result = {"status": "FAIL", "error": {"code": "E_IO", "message": str(error)}}
+    except (OSError, ValueError, RuntimeError) as error:
+        # A failed attempt to emit a parser diagnostic must not replace it.
+        if args is not None:
+            failed = True
+            result = {"status": "FAIL", "error": {"code": "E_IO", "message": str(error)}}
     finally:
         if work and not (failed and args.keep_on_failure):
             shutil.rmtree(work, ignore_errors=True)
@@ -294,7 +372,7 @@ def main():
     elif "--json" in sys.argv:
         print(json.dumps(result, ensure_ascii=False))
     elif args and args.action == "stub" and args.diff and not failed:
-        print(result["diff"], end="")
+        sys.stdout.buffer.write(terminal_diff.encode("utf-8"))
         for conflict in result.get("conflicts", []):
             print(conflict, file=sys.stderr)
     elif args and args.action in ("check", "validate", "diff", "test") and ("cases" in result or not failed):

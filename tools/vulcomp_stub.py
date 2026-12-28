@@ -5,6 +5,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from vulcomp_common import stub_payload
+
 
 STATE = ".vulcomp-stubs.json"
 
@@ -191,20 +193,20 @@ def render(description, name, backends, active=False, *, bodies=None, drivers=No
 
 
 def state_text(module, backends, bases, active=False, shared=False):
-    return json.dumps({"format_version": 1, "module": module, "active": active,
-                       "shared": shared,
-                       "backends": sorted(backends), "bases": bases},
-                      sort_keys=True, ensure_ascii=False, indent=2) + "\n"
+    state = stub_payload("stub-write", {"module": module, "active": active, "shared": shared,
+                                        "backends": sorted(backends), "bases": bases})
+    return json.dumps(state, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
 
 
-def _read(path, Failure):
+def _read(path, Failure, *, raw=False):
     if path.is_symlink() or path.parent.is_symlink():
         raise Failure("E_CONFLICT", f"refusing to follow a stub output symlink: {path}")
     if not path.exists():
         return None
     if not path.is_file():
         raise Failure("E_CONFLICT", f"expected a regular file: {path}")
-    return path.read_bytes().decode("utf-8")
+    data = path.read_bytes()
+    return data if raw else data.decode("utf-8")
 
 
 def _save(path, original, text, Failure):
@@ -258,6 +260,44 @@ def _merge(base, current, desired):
     return "".join(merged + lines[cursor:])
 
 
+def _import_roots(path):
+    # Discovery enumerates the physical directory but the native index
+    # normalizes ".." before resolving symlinks for each -c or -C candidate.
+    return {Path(path).resolve(), Path(os.path.abspath(path)).resolve()}
+
+
+def overlaps_stub(args, names, report):
+    # Never depend on parsing a manifest or baseline to protect its tree.
+    roots = list(names)
+    for component in args.component:
+        roots.extend(_import_roots(component))
+    if args.cache:
+        roots.append(args.cache)
+    if args.out:
+        roots.append(args.out)
+    else:
+        roots.extend(name + "-stubs" for name in names)
+    if any(report.is_relative_to(Path(root).resolve()) for root in roots):
+        return True
+    if any((parent / STATE).exists() for parent in report.parents):
+        return True
+    # -C searches recursively. Leave independent report directories in a
+    # library usable, even if the selected package cannot be loaded.
+    for library in args.component_lib:
+        # Single-file discovery is enabled by the directory being enumerated.
+        single = (Path(library) / "vul-library.json").is_file()
+        for root in _import_roots(library):
+            if not report.is_relative_to(root):
+                continue
+            if any((parent / "manifest.json").exists()
+                   for parent in report.parents if parent.is_relative_to(root)):
+                return True
+            if (report.name == "vul-library.json" or report.suffix == ".vulcomp" or
+                    report.suffix == ".vul" and single):
+                return True
+    return False
+
+
 def stub(args, core, Failure):
     if args.backend and args.backend not in ("sim", "rtl"):
         raise Failure("E_PROVIDER", "--backend expects sim or rtl")
@@ -270,18 +310,13 @@ def stub(args, core, Failure):
             if (dest / STATE).is_file() and source.resolve() != dest.resolve():
                 raise Failure("E_ARG", f"multiple managed directories, choose -o {source} or -o {dest}")
             dest = source
-    snapshot = _read(dest / STATE, Failure)
-    state = json.loads(snapshot) if snapshot is not None else {}
-    if snapshot is not None and not (
-        isinstance(state, dict) and state.get("format_version") == 1 and
-        state.get("module") == args.name and type(state.get("active")) is bool and
-        type(state.get("shared", False)) is bool and
-        isinstance(state.get("backends"), list) and
-        all(b in ("sim", "rtl") for b in state["backends"]) and
-        isinstance(state.get("bases"), dict) and
-        all(isinstance(text, str) for text in state["bases"].values())
-    ):
-        raise Failure("E_CONFLICT", f"{dest / STATE} is invalid or belongs to another module")
+    snapshot = _read(dest / STATE, Failure, raw=True)
+    state = {}
+    if snapshot is not None:
+        state = stub_payload("stub-read", snapshot)
+        snapshot = snapshot.decode("utf-8")
+        if state["module"] != args.name:
+            raise Failure("E_CONFLICT", f"{dest / STATE} /module belongs to another module")
     active = state.get("active", False)
     shared = state.get("shared", False)
     backends = set(state.get("backends", []))
@@ -343,10 +378,11 @@ def stub(args, core, Failure):
     if args.update and result["conflicts"]:
         raise Failure("E_CONFLICT", "overlapping or unmanaged files: " + ", ".join(result["conflicts"]) +
                       ". No files updated. Run stub --diff and resolve manually.")
+    # Validate and serialize the complete next baseline before changing any file.
+    updated = state_text(args.name, backends, bases, active, shared)
     for path, current, contents in plan:
         _save(path, current, contents, Failure)
         result["written"].append(str(path))
-    updated = state_text(args.name, backends, bases, active, shared)
     if updated != snapshot:
         _save(dest / STATE, snapshot, updated, Failure)
     if not result["conflicts"] and all(bases.get(file) == text for file, text in files.items()):

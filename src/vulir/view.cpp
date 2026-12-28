@@ -1,7 +1,33 @@
 #include "project.hpp"
 #include "elaboration/session.hpp"
+#include "document_json.hpp"
 
 namespace vulir {
+DesignView::DesignView(string json) {
+    auto view = parseStrictJson(json);
+    auto require = [](bool valid, const string &path, const string &reason) {
+        if (!valid) raiseDiagnostic(failure(ErrorCode::IR_JSON,reason,path));
+    };
+    require(view.is_object(), {}, "Expected view object");
+    require(view.contains("instances") && view.at("instances").is_array(), "/instances", "Expected array");
+    for (auto &[index,row] : view.at("instances").items()) {
+        const auto path = "/instances/" + index;
+        require(row.is_object(), path, "Expected instance object");
+        if (!row.contains("ready")) continue;
+        const auto ready = nlohmann::json::json_pointer(path + "/ready");
+        require(row.at("ready").is_object(), ready.to_string(), "Expected service map");
+        for (auto &[name,lines] : row.at("ready").items()) {
+            const auto service = ready / name;
+            require(lines.is_array(), service.to_string(), "Expected array");
+            for (size_t i=0; i<lines.size(); ++i) {
+                const auto where = (service / i).to_string();
+                lines[i] = writeCodeJson(readCodeJson(lines[i],where,true).text, CodePolicy::Auto, where);
+            }
+        }
+    }
+    json_ = std::make_shared<const string>(view.dump());
+}
+
 DesignView Analysis::view() const {
     using vulcomponent::Json;
     if (!ok()) raiseDiagnostic(status);
@@ -26,14 +52,19 @@ DesignView Analysis::view() const {
                                           c.serv_instance,c.serv_name,c.serv_port_index});
         for (const auto &r : m.async_routes)
             row["async"].push_back({r.child,r.port,r.target,r.queue,r.enq});
-        for (const auto &[name, logic] : m.serv_logic_blocks) row["ready"][name] = logic.cond_codelines;
+        for (const auto &[name, logic] : m.serv_logic_blocks) {
+            auto &ready = row["ready"][name] = Json::array();
+            const auto service = Json::json_pointer("/instances") / instances.size() / "ready" / name;
+            for (const auto &line : logic.cond_codelines)
+                ready.push_back(writeCodeJson(line, CodePolicy::Auto, (service / ready.size()).to_string()));
+        }
         for (const auto &a : m.action_order) row["actions"].push_back({a.instance,a.index,a.fixed_pipeline});
         for (const auto &r : m.roms) row["resources"][r.resource->output] = r.resource->digest;
         instances.push_back(std::move(row));
         for (const auto &child : m.children) self(self,*child);
     };
     visit(visit, *project.top_module_instance);
-    return DesignView(result.dump());
+    return DesignView(std::make_shared<const string>(result.dump()));
 }
 }
 

@@ -1,5 +1,5 @@
 #include "draft.hpp"
-#include "document_json.hpp"
+#include "document_records.hpp"
 #include <limits>
 #include <set>
 
@@ -7,13 +7,7 @@ namespace vulir {
 namespace {
 using Json = nlohmann::json;
 string token(const string &key) {
-    string result;
-    for (char c : key) {
-        if (c=='~') result+="~0";
-        else if (c=='/') result+="~1";
-        else result+=c;
-    }
-    return "/"+result;
+    return (Json::json_pointer{} / key).to_string();
 }
 [[noreturn]] void reject(const string &path, string reason) {
     raiseDiagnostic(failure(ErrorCode::IR_JSON,std::move(reason),path));
@@ -28,7 +22,10 @@ void omitAbsent(Json &value) {
 }
 
 template<class T> void read(const Json &j,T &value,const string &path) {
-    if constexpr (std::is_same_v<T,string>) {
+    if constexpr (std::is_same_v<T,Code>) {
+        // readDocumentCodes has already validated the object and both fields.
+        j.get_to(value);
+    } else if constexpr (std::is_same_v<T,string>) {
         if (!j.is_string()) reject(path,"Expected string");
         j.get_to(value);
     } else if constexpr (std::is_same_v<T,bool>) {
@@ -63,45 +60,28 @@ DraftResult<string> encodeDraft(const Document &doc) {
     auto status = detail::checkDraftFormat(doc);
     if (!status.ok()) return {std::move(status)};
     try {
-        Json j{{"format","VULIR-Draft"},{"version",1},{"document",doc}};
+        Json j{{"format","VULIR-Draft"},{"version",2},{"document",doc}};
         omitAbsent(j);
+        writeDocumentCodes(j.at("document"),"/document");
         return {{},j.dump()};
-    } catch (const std::exception &e) { return {failure(ErrorCode::IR_JSON,e.what(),"/document")}; }
+    } catch (const std::exception &e) {
+        auto error = diagnose({},e,ErrorCode::IR_JSON);
+        if (error.path.empty()) error.path = "/document";
+        return {std::move(error)};
+    }
 }
 
 DraftResult<Document> decodeDraft(std::string_view bytes) {
     Document doc;
     try {
-        // The JSON lexer treats a raw NUL as EOF even inside an iterator range.
-        if (bytes.find('\0')!=std::string_view::npos) reject({},"Unexpected NUL in draft");
-        // The DOM parser normally keeps only the last value of a duplicate.
-        struct Frame { string path, key; size_t index=0; std::set<string> keys; bool array; };
-        vector<Frame> stack;
-        auto callback = [&](int, Json::parse_event_t event, Json &value) {
-            using Event = Json::parse_event_t;
-            if (event==Event::key) {
-                auto &parent=stack.back();
-                parent.key=token(value.get<string>());
-                if (!parent.keys.insert(parent.key).second) reject(parent.path+parent.key,"Duplicate key");
-            } else if (event==Event::object_end || event==Event::array_end) stack.pop_back();
-            else {
-                string path;
-                if (!stack.empty()) {
-                    auto &parent=stack.back();
-                    path=parent.path+(parent.array ? "/"+std::to_string(parent.index++) : parent.key);
-                }
-                if (event==Event::array_start || event==Event::object_start)
-                    stack.push_back({path,{},0,{},event==Event::array_start});
-            }
-            return true;
-        };
-        auto j=Json::parse(bytes.begin(),bytes.end(),callback);
+        auto j=parseStrictJson(bytes);
         if (!j.is_object() || !j.contains("format") || j.at("format")!="VULIR-Draft") reject("/format","Expected VULIR-Draft");
-        if (!j.contains("version") || !j.at("version").is_number_integer() || j.at("version")!=1)
+        if (!j.contains("version") || !j.at("version").is_number_integer() || (j.at("version")!=1 && j.at("version")!=2))
             reject("/version","Unsupported draft version");
         for (const auto &[key,_] : j.items())
             if (key!="format" && key!="version" && key!="document") reject(token(key),"Unknown draft member");
         if (!j.contains("document")) reject("/document","Missing document");
+        readDocumentCodes(j.at("document"),j.at("version").get<int>(),"/document");
         read(j.at("document"),doc,"/document");
         auto status=detail::checkDraftFormat(doc);
         if (!status.ok()) return {std::move(status)};

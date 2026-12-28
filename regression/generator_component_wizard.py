@@ -18,7 +18,11 @@ import tempfile
 import termios
 import time
 
+from tools.component_stubs import decode_code
+
 FIXTURES = Path(__file__).resolve().with_name("component_wizard")
+STATE = ".vulcomp-stubs.json"
+SIM = "sim/Bridge.vul"
 ESC, F2, DOWN, HOME, END = "\x1b", "\x1bOQ", "\x1bOB", "\x1bOH", "\x1bOF"
 PREVIEW = "Package preview"
 ERROR = "Cannot create component"
@@ -112,6 +116,21 @@ def snapshot(root):
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
+def compare_legacy(actual, expected):
+    assert actual.keys() == expected.keys(), actual.keys() ^ expected.keys()
+    for name, data in expected.items():
+        if name != STATE:
+            assert actual[name] == data, name
+    # The C++ wizard's two v1 packages are immutable test oracles. The
+    # canonical v2 baseline differs only in its version and VulCPP payload.
+    old = json.loads(expected[STATE])
+    new = json.loads(actual[STATE])
+    assert old["format_version"] == 1 and new["format_version"] == 2
+    new["format_version"] = 1
+    new["bases"][SIM] = decode_code(new["bases"][SIM])
+    assert new == old
+
+
 def golden(cli, work, mode):
     source = FIXTURES / mode
     expected = snapshot(source)
@@ -133,19 +152,15 @@ def golden(cli, work, mode):
             send(ESC, PREVIEW)
         viewed = [json.loads(line) for line in preview.read_text().splitlines()]
         assert len(viewed) == len(expected)
-        for name, text in viewed:
-            assert text.encode() == expected[name], name
-        assert {name for name, text in viewed} == expected.keys()
+        shown = {name: text.encode() for name, text in viewed}
+        compare_legacy(shown, expected)
         assert set(work.iterdir()) == {preview}
         send(F2)
     assert set(work.iterdir()) == {preview, dest}
     actual = snapshot(dest)
-    assert actual.keys() == expected.keys(), actual.keys() ^ expected.keys()
-    for name, data in expected.items():
-        assert actual[name] == data, name
-    print(f"A02 {mode} preview and package match all {len(expected)} legacy files")
-    maintenance(cli, dest)
-    maintenance(cli, shutil.copytree(source, work / "legacy"))
+    assert actual == shown
+    print(f"A02 {mode} v2 preview matches disk and all {len(expected)} legacy files after decoding")
+    assert maintenance(cli, dest) == maintenance(cli, shutil.copytree(source, work / "legacy"))
     print(f"A04 {mode} legacy and new stub checks, updates and conflicts passed")
 
 
@@ -154,17 +169,42 @@ def maintenance(cli, package):
         proc = run(package.parent, cli, "stub", package, mode, "--json", error=error)
         return json.loads(proc.stdout)
 
+    original = snapshot(package)
     assert stub("--check")["status"] == "OK"
+    assert decode_code(stub("--diff")["diff"]) == ""
+    assert snapshot(package) == original
     interface = package / "interface.vul"
-    sim = package / "sim/Bridge.vul"
-    sim.write_text(sim.read_text().replace("return {};", "return 42;"))
+    sim = package / SIM
+    custom = 'return 42; // 手写 🌱 "\\n"\t  \r\n'
+    sim.write_bytes(sim.read_bytes().replace(b"return {};\n", custom.encode()))
     interface.write_text(interface.read_text() + "QUERY(extra, uint32_t);\n")
     before = snapshot(package)
     stub("--check", "E_STALE")
-    assert "+QUERY_IMPL(extra)" in stub("--diff")["diff"]
+    patch = stub("--diff")
+    plain = decode_code(patch["diff"])
+    assert "+QUERY_IMPL(extra)" in plain and "diffEncoding" not in patch
+    command = [cli, "stub", package, "--diff"]
+    report = package.parent / "report.json"
+    for options in ([], ["--report", report], ["--report", report, "--json"]):
+        report.unlink(missing_ok=True)
+        proc = subprocess.run([*command, *options], cwd=package.parent, capture_output=True,
+                              check=True, timeout=30)
+        if "--json" in options:
+            assert json.loads(proc.stdout) == patch
+        else:
+            assert proc.stdout == plain.encode()
+        if "--report" in options:
+            assert json.loads(report.read_bytes()) == patch
     assert snapshot(package) == before
     assert stub("--update")["status"] == "OK"
-    assert "return 42;" in sim.read_text() and "QUERY_IMPL(extra)" in sim.read_text()
+    assert custom.encode() in sim.read_bytes() and "QUERY_IMPL(extra)" in sim.read_text()
+    updated = snapshot(package)
+    baseline = json.loads(updated[STATE])
+    assert baseline["format_version"] == 2
+    generated = decode_code(baseline["bases"][SIM])
+    assert "return 42;" not in generated and "QUERY_IMPL(extra)" in generated
+    assert not stub("--update")["written"]
+    assert snapshot(package) == updated
     if "rtl/Bridge.sv" in before:
         assert "extra__query__" in (package / "rtl/Bridge.sv").read_text()
     assert stub("--check")["status"] == "OK"
@@ -173,6 +213,266 @@ def maintenance(cli, package):
     assert str(sim) in stub("--diff")["conflicts"]
     stub("--update", "E_CONFLICT")
     assert snapshot(package) == before
+    return updated
+
+
+def payloads(cli, work):
+    package = shutil.copytree(FIXTURES / "sim-rtl", work / "Bridge")
+    path = package / STATE
+    state = json.loads(path.read_bytes())
+    plain = '中文🌱\t"\\n"  \r\n\n'
+    vectors = {
+        "model.cpp": ({"lang": "vulcpp", "text": "YWJj"}, "YWJj"),
+        "model.hpp": ({"lang": "vulcppb64", "text": "YWJj"}, "abc"),
+        "model.cc": ({"lang": "vulcppb64", "text": "WVdKag=="}, "YWJj"),
+        "header.uh": ({"lang": "vulcpp", "text": plain}, plain),
+        "main.utb": ({"lang": "vulcppb64", "text": ""}, ""),
+    }
+    # v1 permits tagged code alongside its historical untagged file text.
+    state["bases"].update({key: value for key, (value, _) in vectors.items()})
+    state["bases"]["raw.h"] = "YWJj"
+    path.write_text(json.dumps(state))
+    command = [cli, "stub", package, "--json"]
+    original = snapshot(package)
+    run(work, *command, "--check")
+    run(work, *command, "--diff")
+    for mode, name in [("--diff", STATE), ("--check", "manifest.json"), ("--diff", SIM),
+                       ("--check", "rtl/Bridge.sv")]:
+        run(work, *command, mode, "--report", package / name, error="E_ARG")
+    assert snapshot(package) == original
+    run(work, *command, "--update")
+    migrated = snapshot(package)
+    new = json.loads(migrated[STATE])
+    assert new["format_version"] == 2 and original | {STATE: migrated[STATE]} == migrated
+    assert decode_code(new["bases"]["raw.h"]) == "YWJj"
+    for key, (_, text) in vectors.items():
+        assert decode_code(new["bases"][key]) == text
+    # v2 accepts the same non-canonical mix, including multiline plain code.
+    new["bases"].update({key: value for key, (value, _) in vectors.items()})
+    new["bases"][SIM] = {"lang": "vulcpp", "text": state["bases"][SIM]}
+    path.write_text(json.dumps(new))
+    run(work, *command, "--update")
+    assert snapshot(package) == migrated
+
+    # Force real pending changes. A bad final file in the batch must leave
+    # the existing implementation, SV, manifest and baseline untouched.
+    with (package / "interface.vul").open("a") as interface:
+        interface.write("QUERY(extra, uint32_t);\n")
+    pointer = "/bases/z~0~1last.vul"
+    valid = {"lang": "vulcppb64", "text": "YWJj"}
+    bad = [
+        ("YWJj", ""), (None, ""), ({"lang": "vulcpp"}, "/text"), ({"text": ""}, "/lang"),
+        (dict(valid, lang="VulCpp"), "/lang"), (dict(valid, lang=1), "/lang"),
+        (dict(valid, text=[]), "/text"), (dict(valid, extra=0), "/extra"),
+        ({"lang": "vulcpp", "text": "\0"}, "/text"),
+        *((dict(valid, text=text), "/text") for text in ("A===", "Zh==", "Y\nWJj", "/w==", "AA==")),
+    ]
+
+    def reject(data, where):
+        path.write_bytes(data)
+        before = snapshot(package)
+        failed = run(work, *command, "--update", error="E_CONFLICT")
+        assert "IR_JSON " + where + ":" in json.loads(failed.stdout)["error"]["message"], failed.stdout
+        assert snapshot(package) == before
+
+    for value, suffix in bad:
+        new["bases"]["z~/last.vul"] = value
+        reject(json.dumps(new).encode(), pointer + suffix)
+    new["bases"]["z~/last.vul"] = valid
+    raw = json.dumps(new).encode()
+    reject(raw.replace(b'"z~/last.vul": {', b'"z~/last.vul": {"text":"",'), pointer + "/text")
+    reject(raw.replace(b'"z~/last.vul":', b'"z~/last.vul": "", "z~/last.vul":'), pointer)
+    reject(raw.replace(b'"format_version": 2', b'"format_version": 3'), "/format_version")
+    reject(raw.replace(b'"z~/last.vul": {', b'"z~/last.vul": {"oops":"\xff",'), pointer + "/oops")
+    before = snapshot(package)
+    run(work, *command, "--diff", "--report", package / SIM, error="E_ARG")
+    report = work / "diagnostic.json"
+    run(work, *command, "--check", "--report", report, error="E_CONFLICT")
+    assert pointer + "/oops" in json.loads(report.read_bytes())["error"]["message"]
+    assert snapshot(package) == before
+    print("A04 mixed v1/v2 code, canonical update, strict diagnostics and batch rollback passed")
+
+
+def report_headers(work, dual, probe):
+    config = work / "bindings/bridge.json"
+    header = work / "include/types.uh"
+    config.parent.mkdir()
+    header.parent.mkdir()
+    header.write_text("// external project declarations\n")
+    data = {"module": "Bridge", "headers": ["../include/types.uh"]}
+    config.write_text(json.dumps(data))
+    args = [dual, "--config", config, "--check"]
+    outside = work / "reports" / header.name
+    probe(outside, *args, outside=True, error=None)
+    probe(header, *args)
+    probe(header, *args, "--typo", stage="arguments")
+    probe(outside, *args, "--typo", outside=True, stage="arguments")
+    probe(header, *args, "--param", "invalid")
+
+    # Resolve aliases independently of the working directory and of the
+    # package root. Keep the link itself intact as well as the header bytes.
+    directory = work / "includes-alias"
+    directory.symlink_to(header.parent)
+    probe(directory / header.name, *args)
+    alias = work / "alias.uh"
+    alias.symlink_to(header)
+    probe(alias, *args)
+    assert alias.is_symlink() and alias.samefile(header)
+    hardlink = work / "other.uh"
+    hardlink.hardlink_to(header)
+    probe(hardlink, *args)
+    assert hardlink.samefile(header)
+    hardlink.unlink()
+    config.write_text(json.dumps(dict(data, module="Other")))
+    probe(header, *args)
+
+
+def report_roots(cli, work, probe):
+    # Native indexing removes ".." before following the link, whereas
+    # Path.resolve follows it first. Neither model has a stub baseline.
+    roots = (Path("lib"), Path("else/lib"))
+    for root in roots:
+        run(work, cli, "new", "Bridge", "--template", "cpp-model", "-o", root / "package")
+    (work / "else/anchor").mkdir()
+    (work / "alias").symlink_to("else/anchor")
+    args = ["Bridge", "-C", "alias/../lib", "--diff"]
+    for root in roots:
+        probe(root / "package/sim/Bridge.hpp", *args)
+        probe(root / "result.json", *args, outside=True, error=None, success="STALE")
+
+    # Only the enumerated (physical) library enables single-file discovery.
+    singles = (Path("single"), Path("else/single"))
+    for root in singles:
+        run(work, cli, "new", "Bridge", "--single", "-o", root / "Bridge.vul")
+    (work / "else/single/vul-library.json").write_text("{}")
+    for root in singles:
+        probe(root / "Bridge.vul", "Bridge", "-C", "alias/../single", "--diff")
+        probe(root / "result.json", "Bridge", "-C", "alias/../single", "--diff",
+              outside=True, error=None, success="STALE")
+
+    # No module name on the command line or baseline on disk. Errors before
+    # discovery completes must leave hand-written default output alone.
+    target = Path("Bridge-stubs/sim/Bridge.vul")
+    neighbor = Path("Bridge-stubs-neighbor/sim/Bridge.vul")
+    for path in (target, neighbor):
+        (work / path).parent.mkdir(parents=True)
+    probe(neighbor, *args, outside=True, error=None, success="STALE")
+    (work / target).write_text("// hand-written model\n")
+    package = Path("lib/package")
+    probe(target, package, "--single")
+    probe(target, "-c", package, "--check", "--diff", stage="arguments")
+    probe(neighbor, "-c", package, "--check", "--diff", outside=True, stage="arguments")
+    (work / package / "manifest.json").write_text("{")
+    probe(target, "-c", package, "--diff")
+    probe(neighbor, "-c", package, "--diff", outside=True, stage="list")
+    print("R1/R2 package and single-file library aliases, hand-written default output and sibling reports passed")
+
+
+def report_protection(cli, work):
+    library = work / "components"
+    dual = library / "Bridge"
+    cpp = work / "models/cpp-model"
+    for template, package in (("dual", dual), ("cpp-model", cpp)):
+        run(work, cli, "new", "Bridge", "--template", template, "-o", package)
+
+    # Include registered files outside the standard layout, even a file
+    # whose extension conveys nothing about its contents.
+    baseline = dual / STATE
+    state = json.loads(baseline.read_bytes())
+    assert state["format_version"] == 2
+    for name in ("sim/extra.hpp", "model.cpp", "custom/owned.data"):
+        path = dual / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("// " + name)
+        state["bases"][name] = (path.read_text() if name.endswith(".data") else
+                                {"lang": "vulcpp", "text": path.read_text()})
+    baseline.write_text(json.dumps(state))
+
+    (work / "reports").mkdir()
+
+    def probe(report, *args, outside=False, error="E_ARG", stage=None, success="OK"):
+        for option in (["--report", report], [f"--report={report}"]):
+            before = snapshot(work)
+            entries = set(work.rglob("*"))
+            proc = run(work, cli, "stub", *args, *option, "--json", error=error)
+            result = json.loads(proc.stdout)
+            assert result["status"] == ("FAIL" if error else success), result
+            if error:
+                assert result["error"]["code"] == error, result
+            if stage:
+                assert result["stage"] == stage, result
+            if outside:
+                assert json.loads((work / report).read_bytes()) == result
+                (work / report).unlink()
+            assert set(work.rglob("*")) == entries and snapshot(work) == before, (args, option)
+
+    # R1. Verify the package is usable and that an independent report can
+    # share a protected basename, including at the library root.
+    probe(work / "reports/manifest.json", dual, "--diff", outside=True, error=None)
+    probe(library / "result.json", "Bridge", "-C", library, "--check", outside=True, error=None)
+    probe(dual / "sim/extra.hpp", dual, "--diff")
+    probe(dual / "model.cpp", dual, "--check")
+    probe(dual / "custom/owned.data", "Bridge", "-c", dual, "--check")
+    probe(dual / "tests/Main.utb", dual, "--diff")
+    probe(dual / "tests/Top.vul", "Bridge", "-C", library, "--diff")
+    probe(cpp / "sim/Bridge.hpp", cpp, "--diff")
+
+    # No baseline or conventional package/source name for library discovery.
+    manifest = cpp / "manifest.json"
+    model = json.loads(manifest.read_bytes())
+    source = next(impl for impl in model["implementations"] if impl["kind"] == "cpp_model")
+    renamed = cpp / "custom/Source.h"
+    renamed.parent.mkdir()
+    (cpp / source["source"]).rename(renamed)
+    source["source"] = renamed.relative_to(cpp).as_posix()
+    manifest.write_text(json.dumps(model))
+    run(work, cli, "stub", "Bridge", "-C", cpp.parent, "--diff")
+    probe(renamed, "Bridge", "-C", cpp.parent, "--diff")
+
+    # R2. An argument error must retain its diagnostic without writing it
+    # over an input. Independent error reports are still supported.
+    for target, flags in ((baseline, ["--check", "--diff"]), (dual / "interface.vul", ["--typo"])):
+        probe(target, dual, *flags, stage="arguments")
+        probe(work / "reports" / target.name, dual, *flags, outside=True, stage="arguments")
+    probe(renamed, "Bridge", "-C", cpp.parent, "--typo", stage="arguments")
+    report_headers(work, dual, probe)
+
+    # A pending update must be refused before writing any of the planned files.
+    with (dual / "interface.vul").open("a") as interface:
+        interface.write("QUERY(extra, uint32_t);\n")
+    run(work, cli, "stub", dual, "--check", error="E_STALE")
+    probe(dual / "model.cpp", dual, "--update")
+    updated = run(work, cli, "stub", dual, "--update", "--json")
+    assert str(dual / SIM) in json.loads(updated.stdout)["written"], updated.stdout
+    probe(work / "candidate/manifest.stub.json", dual, "-o", work / "candidate")
+    probe(work / "Bridge-stubs/sim/Bridge.vul", dual)
+
+    baseline.write_text("{")
+    probe(dual / "sim/extra.hpp", dual, "--diff")
+    probe(work / "reports" / STATE, dual, "--check", outside=True, error="E_CONFLICT", stage="stub-read")
+    broken = shutil.copytree(FIXTURES / "sim", work / "unrelated-directory-name")
+    (broken / "manifest.json").write_text("{")
+    for name in snapshot(broken):
+        probe(broken / name, broken, "--check")
+    probe(work / "reports/manifest.json", broken, "--diff", outside=True, stage="list")
+    report_roots(cli, work, probe)
+    print("R1/R2 stub reports protected across valid, invalid and failed discovery paths")
+
+
+def write_diagnostics(cli, work):
+    # R3. The second file sorts last as well as appearing last in the request.
+    batch = {"module": "Bridge", "active": True, "backends": ["sim"],
+             "bases": {"sim/first.cpp": "ok\n", "sim/z~/last.cpp": "bad\0"}}
+    for action, payload, pointer in (("stub-write", batch, "/bases/sim~1z~0~1last.cpp/text"),
+                                     ("stub-patch", "bad\0", "/diff/text")):
+        proc = subprocess.run([cli.with_name("vulcomp-core"), action], cwd=work,
+                              input=json.dumps(payload), text=True, capture_output=True, timeout=30)
+        assert proc.returncode == 1 and not proc.stderr, proc
+        result = json.loads(proc.stdout)
+        assert set(result) == {"error"} and result["error"]["code"] == "E_CONFLICT", result
+        assert result["error"]["message"].startswith(f"IR_JSON {pointer}:"), result
+        assert proc.stdout.count("IR_JSON") == 1 and not any(work.iterdir()), proc
+    print("R3 native stub writes and patches reject NUL with a single precise diagnostic")
 
 
 def commands(cli, work):
@@ -276,24 +576,27 @@ def entrypoints(directory, work):
     print(f"A01/A05 new and compatibility entry points passed in {directory}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bin-dir", type=Path, help="test just this build or installation directory")
-    args = parser.parse_args()
-    directory = args.bin_dir.resolve() if args.bin_dir else FIXTURES.parents[1] / "build"
+def check_directory(directory):
     cli = directory / "vulcomp"
     with tempfile.TemporaryDirectory(prefix="vul-wizard-") as tmp:
         work = Path(tmp)
         entrypoints(directory, work)
-        if not args.bin_dir:
-            entrypoints(directory / "install", work)
-        for case in (commands, validation, protection):
+        for case in (commands, validation, protection, payloads, report_protection, write_diagnostics):
             subdir = work / case.__name__
             subdir.mkdir()
             case(cli, subdir)
         for mode in ("sim", "sim-rtl"):
             (work / mode).mkdir()
             golden(cli, work / mode, mode)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin-dir", type=Path, help="test just this build or installation directory")
+    args = parser.parse_args()
+    build = FIXTURES.parents[1] / "build"
+    for directory in ([args.bin_dir.resolve()] if args.bin_dir else [build, build / "install"]):
+        check_directory(directory)
 
 
 if __name__ == "__main__":
