@@ -1,0 +1,13 @@
+{
+  "active": true,
+  "backends": [
+    "sim"
+  ],
+  "bases": {
+    "manifest.json": "{\n  \"format_version\": 1,\n  \"implementations\": [\n    {\n      \"backend\": [\n        \"sim\"\n      ],\n      \"id\": \"sim\",\n      \"kind\": \"vul\",\n      \"source\": \"sim/Bridge.vul\"\n    }\n  ],\n  \"interface\": \"interface.vul\",\n  \"interface_headers\": [\n    \"header.uh\"\n  ],\n  \"module\": \"Bridge\",\n  \"version\": \"1.0.0\"\n}\n",
+    "sim/Bridge.vul": "// Public declarations are inherited from the interface.\n// PARAMETER(LANES, 1 + 1);\n// REQUEST(fetch, handshake=true, dims=[LANES, 2], ARG(uint32_t) addr, RESP(uint32_t) value, ARG(uint32_t) mask);\n// SERVICE(send, handshake=true, priority=-3, dims=[LANES], ARG(uint32_t) data, RESP(uint32_t) result)\nSERVICE_IMPL(send, ready=false) {\n    // TODO implement behavior and update readiness if applicable.\n    result = uint32_t{};\n}\n// QUERY(count, uint16_t)\nQUERY_IMPL(count) {\n    // TODO implement behavior and update readiness if applicable.\n    return {};\n}\n// ASYNCENQ(push, type=Packet, width=LANES);\n// ASYNCDEQ(pop, type=Packet, width=LANES);\n"
+  },
+  "format_version": 1,
+  "module": "Bridge",
+  "shared": false
+}

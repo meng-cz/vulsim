@@ -1,0 +1,15 @@
+// Public declarations are inherited from the interface.
+// PARAMETER(LANES, 1 + 1);
+// REQUEST(fetch, handshake=true, dims=[LANES, 2], ARG(uint32_t) addr, RESP(uint32_t) value, ARG(uint32_t) mask);
+// SERVICE(send, handshake=true, priority=-3, dims=[LANES], ARG(uint32_t) data, RESP(uint32_t) result)
+SERVICE_IMPL(send, ready=false) {
+    // TODO implement behavior and update readiness if applicable.
+    result = uint32_t{};
+}
+// QUERY(count, uint16_t)
+QUERY_IMPL(count) {
+    // TODO implement behavior and update readiness if applicable.
+    return {};
+}
+// ASYNCENQ(push, type=Packet, width=LANES);
+// ASYNCDEQ(pop, type=Packet, width=LANES);

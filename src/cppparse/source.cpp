@@ -36,6 +36,9 @@ std::vector<std::string> readFileLines(const std::string& filename) {
     while (std::getline(file, line)) {
         lines.push_back(line);
     }
+    if (file.bad()) {
+        throw VulException("Failed to read file: " + filename);
+    }
 
     return lines;
 }

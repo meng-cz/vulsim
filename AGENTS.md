@@ -19,7 +19,7 @@
 | 任务 | 优先检查 |
 | --- | --- |
 | 工程、声明和语法 | `src/vulcpp/project_parser.cpp` 组织工程。源码扫描在 `src/cppparse/`，参数规则在 `src/vulcpp/declaration_args.cpp`，模块和测试台各有解析器与处理函数。 |
-| 泛型和预制件 | `src/types/` 绑定参数和类型。`src/elaboration/session.cpp` 的 `BuildSession` 展开实例并选择实现。`src/component/` 处理清单、归档和生成器。`tools/vulcomp`、`tools/vulcomp-core.cpp` 与 `sdk/` 提供作者工具。 |
+| 泛型和预制件 | `src/types/` 绑定参数和类型。`src/elaboration/session.cpp` 的 `BuildSession` 展开实例并选择实现。`src/component/` 处理清单、归档和生成器。`tools/vulcomp`、`tools/vulcomp-core.cpp` 与 `sdk/` 提供作者工具。创建向导见 `tools/vulcomp_wizard.py`，草稿与模板生成见 `tools/vulcomp_new.py`。 |
 | 连接、时钟和调度 | `src/instance_graph.cpp` 与 `src/port_shape.cpp` 展开实例和端口。`src/module/` 处理静态化、流水线与时钟。`scheduling.cpp` 划分时钟域，`scheduling_calls.cpp` 分析调用和回调，`scheduling_order.cpp` 决定更新顺序。`src/validate.cpp` 检查工程。 |
 | C++ 仿真和调试 | 从 `tools/vulsimgen.cpp` 进入 `src/simgen/`。追踪和断点规则在 `src/trace.cpp`、`src/breakpoint.hpp`，波形运行库在 `vullib/runtime/`。 |
 | RTL 和 Verilator | 从 `tools/vulrtlgen.cpp` 进入 `src/rtlgen/`。`src/apiinline/` 展开硬件 API，`src/rtlgen_rtlzz.cpp` 和 `src/rtlzz_bridge.cpp` 对接 RTLzz。流水线延迟配置为 `config/pipeline-delays.json`。 |
@@ -33,7 +33,7 @@
 
 ## 构建与冒烟测试
 
-Linux 构建使用 CMake 3.20+、C++20、LLVM/Clang 18、OpenSSL、libxml2、宽字符 ncurses 和 Python 3.10+。RTL 仿真还需要 Verilator 和 make，CIRCT 路径需要 PATH 中的 `circt-opt`。新克隆的仓库可用 `git submodule update --init --recursive` 初始化子模块。
+Linux 构建使用 CMake 3.20+、C++20、LLVM/Clang 18、OpenSSL、libxml2 和 Python 3.10+。仅 `build/vulcomp new --interactive` 需要交互式终端和 Python 的 `curses` 模块。RTL 仿真还需要 Verilator 和 make，CIRCT 路径需要 PATH 中的 `circt-opt`。新克隆的仓库可用 `git submodule update --init --recursive` 初始化子模块。
 
 ```bash
 cmake -S . -B build

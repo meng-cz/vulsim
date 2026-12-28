@@ -22,7 +22,7 @@ REGISTER(array_reg, uint16_t, ports=2, dims=[REG_ARRAY_SIZE]) {
     }
 }
 
-REGISTER(payload_reg, Payload) {
+REGISTER(payload_reg, Payload, ports=2) {
     payload_reg.data = 0;
     payload_reg.meta.tag = 3;
     payload_reg.meta.valid = false;
@@ -43,7 +43,7 @@ SERVICE(write_scalar, ARG(uint32_t) value) {
 }
 
 SERVICE(write_payload, ARG(Payload) next_payload) {
-    payload_reg.setnext(next_payload);
+    payload_reg.setnext<0>(next_payload);
 }
 
 QUERY(summary, RegisterSummary) {
@@ -73,7 +73,7 @@ TICK_IMPL() {
     payload_next.meta.tag = static_cast<uint8_t>(payload_array[idx].meta.tag + 1);
     payload_next.meta.valid = !payload_next.meta.valid;
     payload_next.flag = !payload_next.flag;
-    payload_reg.setnext(payload_next);
+    payload_reg.setnext<1>(payload_next);
 
     Payload array_payload_next = payload_array[idx];
     array_payload_next.data = multi_reg.get() + array_reg[idx];

@@ -1,6 +1,6 @@
 #include "vulir/location_error.hpp"
 #include "validate.hpp"
-#include "schema.hpp"
+#include "document_schema.hpp"
 #include "arguments.hpp"
 #include "kinds.hpp"
 #include "navigation.hpp"

@@ -1,6 +1,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 #include <vector>
 
 #include <defhelper.hpp>
@@ -17,8 +18,8 @@ PARAMETER(LSU_LANES, 1);
 GLOBAL() {
     std::vector<BackendInstr> program;
     uint64_t mem[64]{};
-    bool resp0_valid = false;
-    MemResponse resp0{};
+    // A new request and the preceding response may arrive in either order in one cycle.
+    std::deque<MemResponse> pending0;
 }
 
 REQUEST(push_inst, handshake=true, dims=[INGRESS_WIDTH], ARG(BackendInstr) inst);
@@ -26,23 +27,24 @@ QUERY(status, BackendStatus);
 QUERY(regs, ArchRegSnapshot);
 
 SERVICE(mem_req0, ARG(MemRequest) req) {
+    MemResponse next{};
     uint64_t idx = (req.addr >> 3) & 63ULL;
     if (req.is_store) {
         mem[idx] = req.data;
-        resp0.data = 0;
+        next.data = 0;
     } else {
-        resp0.data = mem[idx];
+        next.data = mem[idx];
     }
-    resp0.valid = true;
-    resp0.rob_idx = req.rob_idx;
-    resp0.dst_phys = req.dst_phys;
-    resp0.seq = req.seq;
-    resp0_valid = true;
+    next.valid = true;
+    next.rob_idx = req.rob_idx;
+    next.dst_phys = req.dst_phys;
+    next.seq = req.seq;
+    pending0.push_back(next);
 }
 
-SERVICE(mem_resp0, ready=resp0_valid, RESP(MemResponse) resp) {
-    resp = resp0;
-    resp0_valid = false;
+SERVICE(mem_resp0, ready=!pending0.empty(), RESP(MemResponse) resp) {
+    resp = pending0.front();
+    pending0.pop_front();
 }
 
 SERVICE(mem_req1, ARG(MemRequest) req) {
@@ -104,6 +106,13 @@ SIMULATION() {
             if (mem[16] != 34ULL) {
                 std::printf("narrow integration failed: mem[16]=%llu expected=34\n", static_cast<unsigned long long>(mem[16]));
                 std::exit(1);
+            }
+            for (uint64_t rep = 0; rep < 24; ++rep) {
+                uint64_t expected = (10 + rep) * 3 + 4 + (rep & 7) * 3;
+                if (mem[16 + rep] != expected) {
+                    std::printf("store mismatch at iteration %llu\n", static_cast<unsigned long long>(rep));
+                    std::exit(1);
+                }
             }
             std::printf("ooo narrow passed: cycles=%llu committed=%llu x1=%llu mem16=%llu\n",
                         static_cast<unsigned long long>(st.cycle),

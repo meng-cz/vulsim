@@ -1,6 +1,6 @@
 # VULIR 0.1 工程接口
 
-VULIR 用一棵有序的声明树表示 VUL 设计。文本前端把源码读入 `vulir::Project`，编辑器也可以用 C++ 命令从空工程创建同样的设计。Core 按选定的入口绑定参数、展开实例并检查连接，两个后端共享这份展开逻辑。
+VULIR 用一棵有序的声明树表示 VUL 设计。文本前端可单独导出 `.vulir.json`，也可以在生成器内把源码读入 `vulir::Project`。编辑器可用 C++ 命令从空工程创建同样的设计。Core 按选定的入口绑定参数、展开实例并检查连接，两个后端共享这份展开逻辑。
 
 第一次使用可以从 [06 计数器示例](06-example.md) 开始。查某个组件的字段时，从 [02 设计组件](02-components.md) 找到 `kind`，再按 [03 工程操作](03-operations.md) 中的参数创建或修改节点。
 
@@ -17,6 +17,8 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端把源码读入
 | [07 构建快照](07-snapshot.md) | 封存未展开的设计、脱离原目录重放、分开链接两个后端 |
 | [08 设计浏览、编辑与结构引用](08-editor.md) | 按字段及深度查询、局部修改、移动和复制子树、查看引用、编辑连接与实例 |
 | [09 编辑器工作区](09-workspace.md) | 字段发现、严格读取、批量编辑、结构改名、来源导航、草稿保存与依赖装入 |
+| [10 VulCPP 转换与 VULIR 声明交换](10-exchange.md) | 独立构建 `vulcpp2ir`，按[格式规范](vulir.schema.json)导出并读回[声明文档](example.vulir.json) |
+| [11 命令行构建与本地服务](11-build.md) | 使用 `vulbuild` 和 `vulserver` 绑定资源、生成工程、导出和重放目标快照 |
 
 ## 选择链接目标
 
@@ -24,9 +26,10 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端把源码读入
 
 | 组件 | CMake 目标 | 常用入口 |
 | --- | --- | --- |
-| 声明树和工程编辑 | `vulir_model` | [数据结构](../../src/vulir/model.hpp)、[命令和历史](../../src/vulir/operations.hpp)、[格式与语法检查](../../src/vulir/validate.hpp) |
-| 草稿编解码与编辑计划 | `vulir_model` | [encodeDraft、decodeDraft](../../src/vulir/draft.hpp)、[EditPlan](../../src/vulir/edit_plan.hpp) |
-| VulCPP 文本前端 | `vulcpp_frontend` | [readUnit、matchReload](../../src/vulcpp/reader.hpp)、[readProject](../../src/vulcpp/project_parser.hpp) |
+| 声明树和文档编解码 | `vulir_document` | [数据结构](../../src/vulir/model.hpp)、[字段规范](../../src/vulir/document_schema.hpp)、[格式与语法检查](../../src/vulir/validate.hpp)、[encodeDraft、decodeDraft](../../src/vulir/draft.hpp) |
+| VulCPP 独立转换 | `vulcpp_to_vulir` | [convertUnit、convertProject](../../src/vulcpp/convert.hpp) |
+| 工程编辑 | `vulir_model` | [命令和历史](../../src/vulir/operations.hpp)、[EditPlan](../../src/vulir/edit_plan.hpp) |
+| 将文本工程装入编辑器 | `vulcpp_frontend` | [readProject、readHeaders](../../src/vulcpp/project_parser.hpp)、[matchReload](../../src/vulcpp/reader.hpp) |
 | 语义检查和实例展开 | `vulcore` | [Project::check、Project::analyze、elaborate](../../src/vulir/project.hpp) |
 | 快照捕获和独立重放 | `vulcore` | [captureSnapshot、saveSnapshot、loadSnapshot、analyzeSnapshot](../../src/vulir/snapshot.hpp) |
 | C++ 仿真生成 | `vulsim_backend` | [Project::simgen](../../src/simgen/project.cpp) |
@@ -36,6 +39,6 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端把源码读入
 
 只做内存编辑时，包含 `vulir/operations.hpp` 就能使用 `Project`、`execute`、`checkFormat` 和 `checkSyntax`。分析或生成时包含 `vulir/project.hpp`。只使用一个后端时，可直接从该后端的返回值读取工程状态。
 
-本手册描述当前的 C++ 接口和同版本构建快照。命令行仍使用 `vulsimgen`、`vulrtlgen` 和原有组件工具。快照是同版本内部格式，不提供稳定交换协议或二进制 ABI。预制件的发布和使用见[预制件手册](../userguide/10-components.md)。
+交换声明使用 [VULIR-Draft v1](10-exchange.md)。离线重放带依赖的构建使用[同版本快照](07-snapshot.md)。预制件的发布和使用见[预制件手册](../userguide/10-components.md)。
 
 [开始阅读 01 工程与数据模型](01-model.md)

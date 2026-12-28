@@ -9,7 +9,6 @@ struct VulOperation {
     virtual ~VulOperation() = default;
 };
 
-enum class ChildList { Decls, Endpoints, States };
 inline constexpr size_t append = std::numeric_limits<size_t>::max();
 
 // The tag gives each command its own dispatch identity, even for identical payloads.

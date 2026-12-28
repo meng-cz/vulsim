@@ -113,8 +113,8 @@ def run_suite(sources, jobs):
     # Start the large designs and the longer standalone tests first.
     first = {"array", "dma2", "smoke", "pipeline_bubbles", "pipeline_callbacks", "pipeline_decomp",
              "generator_staged_pipeline.py", "generator_pipeline_rtl_fixes.py", "generator_pipeline_debug.py",
-             "generator_asyncqueue.py", "generator_components.py",
-             "generator_pipeline.py", "generator_pipeline_decomp.py", "generator_schedulers.py",
+             "generator_asyncqueue.py", "generator_components.py", "design_routes.py",
+             "generator_pipeline.py", "generator_pipeline_decomp.py", "generator_schedulers.py", "vulcpp2ir.py",
              "generator_pipeline_instances.py", "generator_query_api.py",
              "generator_components_v1.py", "generator_array_instances.py", "generator_declaration_api.py"}
     tasks.sort(key=lambda t: t[1] == "sim" or
@@ -126,6 +126,7 @@ def run_suite(sources, jobs):
         # Leave room for other tests while preserving two-way cache and
         # matrix checks whenever the overall budget allows them.
         widths = {"generator_components_v1.py": min(jobs, max(2, (jobs + 1) // 2)),
+                  "design_routes.py": min(4, (jobs + 1) // 2) if FULL else 1,
                   "generator_pipeline_delays.py": min(2, jobs)}
         plan = []
         for src, backend in tasks:

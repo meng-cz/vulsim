@@ -1,9 +1,18 @@
+#include <cstdlib>
+
 TOP("Top.vul");
 
+GLOBAL() {
+    uint32_t reports = 0;
+}
+
 SERVICE(report, ARG(uint32_t) value) {
+    if (value != 3 * reports) std::exit(1);
+    ++reports;
     printf("component count: %u\n", value);
 }
 
 SIMULATION() {
     for (uint32_t i = 0; i < 4; ++i) sim_nextcycle();
+    if (reports != 4) std::exit(1);
 }

@@ -1,5 +1,6 @@
 // JSON entry point shared by the author CLI and editor integrations.
 #include "component_options.hpp"
+#include "bundlelib.h"
 #include "project.h"
 #include "component/package.hpp"
 #include "elaboration/definition.hpp"
@@ -13,6 +14,24 @@
 #include <regex>
 
 using namespace vulcomponent;
+
+// The wizard emits header declarations in source order, including types
+// unused by the public ports. Only earlier types are available to each member.
+static void validateDraftHeader(const VulStaticBundleLib &bundles) {
+    VulStaticBundleLib earlier;
+    for (const auto &bundle : bundles) {
+        for (const auto &member : bundle.members) {
+            uint32_t width = 0;
+            vector<FlatField> fields;
+            flatten_type_signature(member.type, earlier, "value", width, fields);
+            if (!width) throw VulException("Type has no packed bits: " + member.type.toString());
+            for (const auto dimension : member.dims)
+                if (dimension <= 0 || dimension > UINT32_MAX)
+                    throw VulException("Invalid array dimension in " + bundle.name + "." + member.name);
+        }
+        earlier.push_back(bundle);
+    }
+}
 
 // Compile the same adapter that a simulation would use, before publishing a
 // generated artifact. Only the parent (the provider of REQUESTs) is synthetic.
@@ -167,7 +186,8 @@ static Json run(int argc, char **argv) {
                 {"schema",describeParameters(session.publicUnit(*pkg))}};
     }
     parseProjectHeaders(project,{},imports.headers);
-    if (action == "stub-declarations") return session.stub(name);
+    if (action == "preview-new") validateDraftHeader(project.global_bundlelib);
+    if (action == "preview-new" || action == "stub-declarations") return session.stub(name);
     return session.inspect(name,action == "explain",action == "generate" || action == "validate",
                            p.get<string>("--out"),[&](const Instance &m) {
         if (m.definition->body == BodyKind::CppModel) validateCppModel(m,project,imports.target.release);

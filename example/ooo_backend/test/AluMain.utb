@@ -61,6 +61,25 @@ SIMULATION() {
     if (!pop_result(wb) || wb.value != 42 || wb.rob_idx != 2) fail("mul result mismatch");
     sim_nextcycle();
 
+    auto check_div = [&](uint64_t lhs, uint64_t rhs, uint64_t expected) {
+        FuRequest div = add;
+        div.opcode = OP_DIV;
+        div.src1_value = lhs;
+        div.src2_value = rhs;
+        if (!issue(div)) fail("div issue rejected");
+        sim_nextcycle();
+        for (int i = 0; i < 9 && !has_result(); ++i) sim_nextcycle();
+        if (!pop_result(wb) || wb.value != expected || wb.rob_idx != div.rob_idx)
+            fail("signed division mismatch");
+        sim_nextcycle();
+    };
+    check_div(43, 7, 6);
+    check_div(-43ULL, 7, -6ULL);
+    check_div(43, -7ULL, -6ULL);
+    check_div(-43ULL, -7ULL, 6);
+    check_div(43, 0, ~0ULL);
+    check_div(1ULL << 63, -1ULL, 1ULL << 63);
+
     UnitStatus st = status();
     if (st.inflight != 0U || st.has_result) fail("pipeline not drained");
 

@@ -86,7 +86,7 @@ A44 还用种子 37 运行 GeneratedCounter，lite 仿真 112 条事件，full �
 
 ## P5 作者与使用者工具
 
-对应 G1、G3、G7、G8。Python 命令行 `tools/vulcomp` 处理文件操作与测试流程，原生 `tools/vulcomp-core.cpp` 和生成器复用同一构建会话。独立 C++ 模型在 validate 和 generate 时还会编译实际适配器以检查签名。旧终端向导保留。使用说明见[接口与打包](07-packages.md)、[空工程教程](01-examples.md)和[协议](09-protocol-v1.md)。
+对应 G1、G3、G7、G8。Python 命令行 `tools/vulcomp` 处理文件操作与测试流程，原生 `tools/vulcomp-core.cpp` 和生成器复用同一构建会话。独立 C++ 模型在 validate 和 generate 时还会编译实际适配器以检查签名。[终端向导](05-stubs.md#4-用终端向导创建模板)现由 `vulcomp new --interactive` 启动。使用说明见[接口与打包](07-packages.md)、[空工程教程](01-examples.md)和[协议](09-protocol-v1.md)。
 
 | ID | 核查结果 |
 | --- | --- |

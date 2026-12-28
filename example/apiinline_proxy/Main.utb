@@ -1,0 +1,47 @@
+#include <cstdio>
+#include <cstdlib>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+
+GLOBAL() {
+    uint32_t cycle = 0;
+    uint32_t reported = 0;
+    uint32_t accepted = 0;
+    uint32_t previous = 0;
+}
+
+SERVICE(emit_payload, ready=(cycle % 2 == 1 && cycle != 3), ARG(ProxyPayload) payload, RESP(ProxyPayload) echoed) {
+    uint32_t coeff = (cycle - 1) % PROXY_MEM_SIZE + 1;
+    if (payload.data != cycle + coeff || payload.meta.tag != cycle % PROXY_MEM_SIZE || !payload.meta.valid) {
+        std::fprintf(stderr, "payload mismatch at cycle %u\n", cycle);
+        std::exit(1);
+    }
+    echoed = payload;
+    echoed.data = payload.data + 100;
+    ++accepted;
+}
+
+SERVICE(done, ARG(uint32_t) code) {
+    if (cycle % 2 != 1 || code != previous + (cycle - 1) % PROXY_MEM_SIZE + 1) {
+        std::fprintf(stderr, "readback mismatch at cycle %u: %u\n", cycle, code);
+        std::exit(1);
+    }
+    ++reported;
+}
+
+SIMULATION() {
+    for (cycle = 0; cycle < 24; ++cycle) {
+        sim_nextcycle();
+        // At cycle 3 the rejected echo lets the first queued payload (0) through.
+        if (cycle % 2 == 1) {
+            previous = cycle == 3 ? 0 : 100 + cycle + (cycle - 1) % PROXY_MEM_SIZE + 1;
+        }
+        uint32_t odd_cycles = (cycle + 1) / 2;
+        if (reported != odd_cycles - (cycle > 0 ? 1 : 0) ||
+            accepted != odd_cycles - (cycle >= 3 ? 1 : 0)) std::exit(1);
+    }
+    std::printf("proxy checks passed: %u echoes, %u reads\n", accepted, reported);
+}

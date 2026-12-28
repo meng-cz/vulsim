@@ -1,6 +1,8 @@
 #include <defhelper.hpp>
 #include <run.hpp>
 
+TOP("Top.vul");
+
 SERVICE(output, ARG(uint32_t) data) {
     printf("childalias output: %u\n", data);
 }

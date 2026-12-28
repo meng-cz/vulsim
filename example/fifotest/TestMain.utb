@@ -2,6 +2,8 @@
 #include <defhelper.hpp>
 #include <run.hpp>
 
+TOP("Top.vul");
+
 GLOBAL() {
 
 uint64_t test_tick = 0;

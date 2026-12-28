@@ -252,17 +252,17 @@ TICK_IMPL() {
     RobEntry next_rob[ROB_SIZE];
     IssueEntry next_iq[IQ_SIZE];
 
-    for (int i = 0; i < ARCH_REGS; ++i) next_map[i] = map_table[i];
-    for (int i = 0; i < PHYS_REGS; ++i) {
+    for (uint32_t i = 0; i < ARCH_REGS; ++i) next_map[i] = map_table[i];
+    for (uint32_t i = 0; i < PHYS_REGS; ++i) {
         next_phys_ready[i] = phys_ready[i];
         next_phys_value[i] = phys_value[i];
         next_free_tags[i] = free_tags[i];
     }
-    for (int i = 0; i < ROB_SIZE; ++i) next_rob[i] = rob[i];
-    for (int i = 0; i < IQ_SIZE; ++i) next_iq[i] = iq[i];
+    for (uint32_t i = 0; i < ROB_SIZE; ++i) next_rob[i] = rob[i];
+    for (uint32_t i = 0; i < IQ_SIZE; ++i) next_iq[i] = iq[i];
 
     BackendInstr next_ingress_buf[FRONTEND_QUEUE_DEPTH];
-    for (int i = 0; i < FRONTEND_QUEUE_DEPTH; ++i) next_ingress_buf[i] = ingress_buf[i];
+    for (uint32_t i = 0; i < FRONTEND_QUEUE_DEPTH; ++i) next_ingress_buf[i] = ingress_buf[i];
 
     uint64_t next_dispatched = dispatched;
     uint64_t next_issued = issued;
@@ -282,7 +282,8 @@ TICK_IMPL() {
 
     uint32_t ingress_room = static_cast<uint32_t>(FRONTEND_QUEUE_DEPTH) - next_ingress_count;
     if (ingress_room > 0U) {
-        for (int i = 0; i < INGRESS_WIDTH && ingress_room > 0U; ++i) {
+        for (uint32_t i = 0; i < INGRESS_WIDTH; ++i) {
+            if (ingress_room == 0U) break;
             if (push_valid[i]) {
                 next_ingress_buf[next_ingress_tail] = push_data[i];
                 next_ingress_tail = (next_ingress_tail + 1U) % FRONTEND_QUEUE_DEPTH;
@@ -293,7 +294,7 @@ TICK_IMPL() {
         }
     }
 
-    WritebackEvent wb;
+    WritebackEvent wb{};
     if (alu0_has_result() && alu0_pop_result(wb)) {
         if (wb.has_dest && wb.dst_phys != 0U) {
             next_phys_ready[wb.dst_phys] = true;
@@ -412,7 +413,8 @@ TICK_IMPL() {
 
     if (dispatch_limit > 0U) {
         uint32_t probe_head = next_ingress_head;
-        for (uint32_t k = 0; k < dispatch_limit; ++k) {
+        for (uint32_t k = 0; k < DISPATCH_WIDTH; ++k) {
+            if (k >= dispatch_limit) break;
             BackendInstr inst = next_ingress_buf[probe_head];
             probe_head = (probe_head + 1U) % FRONTEND_QUEUE_DEPTH;
             if (!inst.valid) continue;
@@ -558,21 +560,21 @@ TICK_IMPL() {
     issue_to_lane(best_lsu0, false, false, true, false);
     issue_to_lane(best_lsu1, false, false, false, true);
 
-    for (int i = 0; i < ARCH_REGS; ++i) {
+    for (uint32_t i = 0; i < ARCH_REGS; ++i) {
         map_table.setnext<0>(i, next_map[i]);
     }
-    for (int i = 0; i < PHYS_REGS; ++i) {
+    for (uint32_t i = 0; i < PHYS_REGS; ++i) {
         phys_ready.setnext<0>(i, next_phys_ready[i]);
         phys_value.setnext<0>(i, next_phys_value[i]);
         free_tags.setnext<0>(i, next_free_tags[i]);
     }
-    for (int i = 0; i < ROB_SIZE; ++i) {
+    for (uint32_t i = 0; i < ROB_SIZE; ++i) {
         rob.setnext<0>(i, next_rob[i]);
     }
-    for (int i = 0; i < IQ_SIZE; ++i) {
+    for (uint32_t i = 0; i < IQ_SIZE; ++i) {
         iq.setnext<0>(i, next_iq[i]);
     }
-    for (int i = 0; i < FRONTEND_QUEUE_DEPTH; ++i) {
+    for (uint32_t i = 0; i < FRONTEND_QUEUE_DEPTH; ++i) {
         ingress_buf.setnext<0>(i, next_ingress_buf[i]);
     }
 

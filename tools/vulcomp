@@ -110,6 +110,9 @@ def dispatch(args):
     if action != "new" and (args.template or args.single):
         raise Failure("E_ARG", "--template and --single require new")
     if action == "new":
+        if args.interactive:
+            from vulcomp_wizard import wizard
+            return wizard(args, core)
         from vulcomp_new import create
         return create(args, core, Failure)
     if action == "replay" and (args.backend not in (None, "sim", "rtl")
@@ -167,11 +170,17 @@ class Parser(argparse.ArgumentParser):
         raise Failure("E_ARG", message, stage="arguments")
 
 
-def parser():
+def parser(*, interactive=False):
     p = Parser(description=__doc__, allow_abbrev=False)
-    p.add_argument("action", choices=("list info inspect explain configure validate check generate new "
-                                      "stub pack unpack test diff replay compat migrate ide").split())
+    actions = ("list info inspect explain configure validate check generate new "
+               "stub pack unpack test diff replay compat migrate ide").split()
+    p.add_argument("action", choices=["new"] if interactive else actions)
     p.add_argument("name", nargs="?")
+    p.add_argument("-o", "--out", type=Path)
+    p.add_argument("--interactive", action="store_true",
+                   help="open the terminal wizard for new [name] [-o directory]")
+    if interactive:
+        return p
     p.add_argument("-c", "--component", action="append", default=[])
     p.add_argument("-C", "--component-lib", action="append", default=[])
     for name, help_text in {
@@ -190,7 +199,6 @@ def parser():
         p.add_argument("--" + name, action="store_true")
     p.add_argument("--circt", action="store_true", default=None)
     p.add_argument("--release", action=argparse.BooleanOptionalAction, default=None)
-    p.add_argument("-o", "--out", type=Path)
     p.add_argument("--template", choices=("single", "shared", "dual", "cpp-model", "generator"))
     mode = p.add_mutually_exclusive_group()
     for key in ("check", "diff", "update"):
@@ -206,14 +214,29 @@ def parser():
     return p
 
 
+def parse_command(interactive):
+    if not interactive:
+        return parser().parse_args()
+    # Only accept the wizard grammar, even for explicit CLI default values.
+    # Initialize the namespace with the ordinary new command's core() defaults.
+    defaults = parser().parse_args(["new"])
+    try:
+        return parser(interactive=True).parse_intermixed_args(namespace=defaults)
+    except Failure as error:
+        raise Failure("E_ARG", f"--interactive requires new [name] [-o directory]: {error}",
+                      stage="arguments") from None
+
+
 def main():
     args = None
     work = None
     failed = False
     report = None
+    options = sys.argv[1:sys.argv.index("--") if "--" in sys.argv else None]
+    interactive = any(token.partition("=")[0] == "--interactive" for token in options)
     try:
         try:
-            args = parser().parse_args()
+            args = parse_command(interactive)
             args.seed_override = args.seed is not None
             args.cycles_override = args.cycles is not None
             if not args.seed_override:
@@ -241,7 +264,7 @@ def main():
             result = {"status": "FAIL", "action": args.action if args else "arguments",
                       "error": {"code": getattr(error, "code", "E_ARG"), "message": str(error)},
                       **getattr(error, "details", {})}
-            if args is None:
+            if args is None and not interactive:
                 for i, token in enumerate(sys.argv):
                     if token.startswith("--report="):
                         report = Path(token.partition("=")[2])
@@ -265,7 +288,10 @@ def main():
     finally:
         if work and not (failed and args.keep_on_failure):
             shutil.rmtree(work, ignore_errors=True)
-    if "--json" in sys.argv:
+    if interactive and not failed:
+        if result:
+            print("Created component in", result)
+    elif "--json" in sys.argv:
         print(json.dumps(result, ensure_ascii=False))
     elif args and args.action == "stub" and args.diff and not failed:
         print(result["diff"], end="")

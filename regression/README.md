@@ -58,6 +58,36 @@ realpath "$(verilator --getenv VERILATOR_ROOT)/include/verilated_types.h"
 
 脚本运行重建的 C++ 工程和 Verilator 工程，检查 8 位计数器均读出 `254 255 0 1`。它还比较文本与手工设计生成的计数器 RTL，比较前仅统一逻辑文件在临时目录中的路径。最后运行 prodcon 和混合 ARG/RESP 示例，逐拍检查握手、提交和响应结果。
 
+### VulCPP 转换与独立读回
+
+在 FULL 构建后执行 `python3 regression/vulcpp2ir.py`。两级回归都会运行[转换专项](vulcpp2ir.py)，日志在 `build/regression/{lite,full}/vulcpp2ir.py.log`。脚本逐个启动 CLI，等待进程退出后再由[文档读取器](vulir_document_reader.cpp)校验和重编码。另一个[对照程序](vulcpp_reference.cpp)直接比较读回对象与转换库返回的内存文档，覆盖有序子树、ID、来源和可选字段。
+
+| 编号 | 检查内容 |
+| --- | --- |
+| A01 | 在临时源码树中只保留文档层、转换库及基础依赖，用 FRONTEND 构建工具，核对链接命令及 FULL 安装副本。MODEL、CORE 裁剪另外运行 `python3 regression/vulcore_consumer/profiles.py`。 |
+| A02 | 递归扫描 `example`、`example-component`、`regression` 下的单元，覆盖 57 种声明，另测未选分支、接口角色、UTF-16 坐标、缺省与显式空值。 |
+| A03 | 递归遍历 `example` 和 `regression` 下全部 `*.utb`，检查头文件依赖、顶层和本地模块顺序。工程目录依次取测试台的 `PROJECT`、顶层的 `PROJECT`、顶层所在目录。测试台未声明 `PROJECT` 时，再显式传入 `-t` 核对转换结果。移走 prodcon 源码后核对 5 个单元和 2 条连接。 |
+| A04 | 检查[固定样本](../doc/vulir/example.vulir.json)、旧草稿、损坏输入、重复导出、同名冲突、失败时保护原文件、smoke ROM 资源槽和 GeneratedCounter 生成器零调用。 |
+| A05 | [独立后端程序](vulir_import.cpp)直接从文档构建工程，对照原始 prodcon 的分析视图。分别运行 C++、原生 RTL、CIRCT RTL，逐条比较事务记录，核对 20 次提交和 10 行输出。独立运行时可用 `VUL_REGRESSION_CIRCT=0` 跳过 CIRCT。 |
+
+### 直接构建、服务生成与离线重放
+
+[多路线回归](tools/design_routes.py)需要 [FULL 工具链](../doc/vulir/11-build.md)。[回归入口](design_routes.py)在 `lite` 检查 prodcon、apiinline_proxy 的 ROM 和 typed_fifo 的预制件，`full` 递归遍历 `example`、`regression` 下的全部 `*.utb`，包括子目录和非 `Main.utb` 入口。日志在 `build/regression/{lite,full}/design_routes.py.log`。也可以在仓库根目录直接运行矩阵或复测单例。
+
+```bash
+python3 regression/tools/design_routes.py --jobs 4 --report build/design-routes.json
+python3 regression/tools/design_routes.py --case example/ooo_backend/test/MainWide.utb --compile
+python3 regression/tools/design_routes.py --case example/prodcon/Main.utb --case example/component_relay/Main.utb --run
+```
+
+每例使用独立临时目录。`vulcpp2ir` 退出后，脚本移走源码副本，逐后端启动 `vulbuild --ir`。接着分别启动两个 `vulserver` 进程，一个加载恢复的 VulCPP 工程，另一个在源码再次移走后加载 VULIR。每个进程只加载一次，依次生成 C++、原生 RTL、CIRCT RTL，并为每个目标导出快照。脚本核对快照 ID 和目标，在服务退出后只保留快照，删除生产端临时目录。每个快照都由新的 `vulbuild --snapshot` 进程从独立工作目录、HOME 和 TMPDIR 重放。单独运行时可设 `VUL_REGRESSION_CIRCT=0` 跳过 CIRCT。
+
+带 ROM 的工程通过文档中的资源槽绑定同目录的 `.hex` 文件。组件示例使用 `example-component` 的副本。`component_sim_only` 分两次运行。主矩阵给三个后端显式绑定[单文件实现](../example/component_v1/SimCounter.vul)。报告中的 `simulation_package` 单独使用[仅支持仿真的原包](../example-component/SimCounter/manifest.json)，要求直接构建和两种服务加载均在生成 RTL 时返回 `E_PROVIDER`，不产生输出。服务须在同一会话中继续完成仿真生成和快照导出。脚本还核对两个快照的离线仿真工程与直接构建的结果。
+
+脚本检查生成文件清单、执行位和内容。同一输入重放时，调试文件中的源码路径和流水线延迟配置的目录会变化，比较前只统一这些路径。跨 VulCPP 与 VULIR 比较时，交换文档未携带 `Environment.sources`，因此 `.dbgmap` 只核对表头，`.signals` 核对信号名和 RTL 行号。缺少源码坐标可能使 `pipeline` 变为 `source` 或 `source` 变为 `use`，同一输入的生成与重放仍要求这些标记和坐标一致。
+
+默认额外检查 prodcon 的服务错误恢复、输出目录保护和三路运行的 10 行预期输出。`--compile` 对每例从 VULIR 快照重放的各后端结果分别编译、链接一次。`--run` 包含编译，直接执行生成程序，单次限时 90 秒，比较标准输出并报告首个差异行。每例输出一行 JSON，按步骤标明 `PASS`、`FAIL` 或前置失败造成的 `BLOCKED`。运行记录包含退出码、统一输出目录路径后的字节数及 SHA-256。任一步未通过时脚本返回非零。`--report` 可另存以工程路径为键的 JSON 报告。`--jobs` 默认沿用 `VUL_REGRESSION_JOBS`，未设置时为 4。
+
 ### VULIR 跨进程重放与独立链接
 
 [编辑器基准](vulir_bench.cpp) 单独运行。用 `cmake --build build --parallel 4 --target vulir_bench` 构建，然后分别执行 `build/vulir_bench 1000` 和 `build/vulir_bench 10000`。每项预热一次后取 21 次中位数，峰值内存以 KiB 计。详见[工作区手册](../doc/vulir/09-workspace.md)。
@@ -205,6 +235,12 @@ cat "$work/cases/cases.tsv"
 | 12 | 2 | 7 | 7 | 9 | 两组请求合并到第 7 级，最后一次请求后再等 3 级写回 |
 
 默认工程使用 8 级配置，[请求专项](generator_pipeline_requests.py) 另外生成 1 级和 12 级配置。测试要求 `probe`、`reserve` 和 `mix` 覆盖全部 8 种执行组合。对同时尝试 `reserve` 和 `verify` 的输入，还要求两次握手的 4 种结果分别覆盖前后相邻输入有效或为空泡的 4 种组合。只有实际完成写回的输入计入这些覆盖检查。
+
+### 预制件创建向导
+
+[向导回归](generator_component_wizard.py)随 `lite` 和 `full` 运行。它使用 Python 标准库伪终端和 `curses`，需要 Linux 可用的 PTY 和 `xterm` 终端描述。构建后运行 `python3 regression/generator_component_wizard.py`，可检查 `build/` 和 `build/install/` 中新旧两个入口的启动、帮助、迁移提示与非终端诊断，并用构建目录的工具完成创建和更新测试。运行 `python3 regression/generator_component_wizard.py --bin-dir build/install` 可单独对安装目录执行全部检查。
+
+两份基线来自迁移前的 C++ 向导，分别为[仅仿真](component_wizard/sim)和[仿真加 RTL](component_wizard/sim-rtl)。测试通过键盘输入参数、结构体和五类端口，预览后返回修改，逐文件检查查看器收到的全文与落盘字节，包括隐藏文件 `.vulcomp-stubs.json`。测试只在临时副本上执行 `stub --check`、`--diff` 和 `--update`，核对手写行为保留和冲突保护。另测未使用的结构体成员校验、错误后修改重试、取消、已有目录、符号链接、写入失败清理和缺少 `curses` 时的普通命令。五种固定模板由[作者工具用例 A61](tools/component_author.py)验证。
 
 ### 泛型和预制件验收
 

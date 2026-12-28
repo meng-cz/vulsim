@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VULIR-Draft 1 / VULIR 0.1",
+  "description": "声明文档的存储结构。使用 decodeDraft 检查各 kind 的字段约束和 ID 唯一性，完整声明再用 checkSyntax 检查。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "document"],
+  "properties": {
+    "format": {"const": "VULIR-Draft"},
+    "version": {"type": "integer", "const": 1},
+    "document": {"$ref": "#/$defs/Document"}
+  },
+  "$defs": {
+    "Id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},
+    "Name": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+    "Strings": {"type": "array", "items": {"type": "string"}},
+    "Nodes": {"type": "array", "items": {"$ref": "#/$defs/Node"}},
+    "Document": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["format", "version", "dialect", "units", "imports", "origins"],
+      "properties": {
+        "format": {"const": "VULIR"},
+        "version": {"const": "0.1"},
+        "dialect": {"const": "vulcpp-0.1"},
+        "units": {"type": "array", "items": {"$ref": "#/$defs/Unit"}},
+        "entry": {"$ref": "#/$defs/Entry"},
+        "imports": {"type": "array", "items": {"$ref": "#/$defs/Import"}},
+        "origins": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/Id"},
+          "additionalProperties": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/Origin"}}
+        }
+      }
+    },
+    "Entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["top"],
+      "properties": {
+        "top": {"$ref": "#/$defs/Name"},
+        "harness": {"$ref": "#/$defs/Id"}
+      }
+    },
+    "Import": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "slot"],
+      "properties": {
+        "kind": {"enum": ["asset", "component", "library"]},
+        "slot": {"$ref": "#/$defs/Id"}
+      }
+    },
+    "Origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "uri", "start", "end", "object", "field"],
+      "properties": {
+        "kind": {"enum": ["text", "graph", "generated"]},
+        "uri": {"type": "string", "minLength": 1},
+        "start": {"$ref": "#/$defs/Position"},
+        "end": {"$ref": "#/$defs/Position"},
+        "object": {"type": "string"},
+        "field": {"type": "string", "pattern": "^(?:/(?:[^~]|~[01])*)?$"}
+      }
+    },
+    "Position": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["line", "column"],
+      "properties": {
+        "line": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "column": {"type": "integer", "minimum": 0, "maximum": 2147483647}
+      }
+    },
+    "Unit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "name", "decls", "dependencies", "actuals", "includes"],
+      "properties": {
+        "kind": {"enum": ["header", "module", "harness", "component_interface"]},
+        "id": {"$ref": "#/$defs/Id"},
+        "name": {"type": "string"},
+        "decls": {"$ref": "#/$defs/Nodes"},
+        "dependencies": {"type": "array", "items": {"$ref": "#/$defs/Id"}},
+        "actuals": {"type": "array", "items": {"$ref": "#/$defs/Actual"}},
+        "includes": {"$ref": "#/$defs/Strings"}
+      },
+      "if": {"properties": {"kind": {"enum": ["module", "component_interface"]}}},
+      "then": {"properties": {"name": {"$ref": "#/$defs/Name"}}},
+      "else": {"properties": {"name": {"const": ""}}}
+    },
+    "Node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "attrs", "fields", "bindings", "members", "enum_items",
+                   "items", "decls", "endpoints", "states"],
+      "properties": {
+        "kind": {
+          "enum": [
+            "config", "derived", "export_value", "export_type", "parameter", "bool_parameter",
+            "type_parameter", "option_parameter", "require", "alias", "struct", "enum", "when",
+            "interface", "use_version", "version", "module_alias", "instance", "register", "wire",
+            "bram", "rom", "queue", "async_queue", "async_enq", "async_deq", "connect_async", "set",
+            "map", "sync_set", "sync_map", "priority_queue", "priority_map", "id_pool", "linked_list",
+            "request", "service", "service_impl", "query", "query_impl", "use_child_service",
+            "use_child_query", "connect", "tick", "helper", "global", "simulation", "pipeline",
+            "staged_pipeline", "stage", "pipevar", "ireg", "oreg", "ivalid", "ovalid", "request_at", "state"
+          ]
+        },
+        "id": {"$ref": "#/$defs/Id"},
+        "attrs": {"type": "object", "additionalProperties": {"type": "string"}},
+        "handshake": {"type": "boolean"},
+        "debug": {"type": "boolean"},
+        "dims": {"$ref": "#/$defs/Strings"},
+        "fields": {"type": "array", "items": {"$ref": "#/$defs/Field"}},
+        "bindings": {"type": "array", "items": {"$ref": "#/$defs/Binding"}},
+        "members": {"type": "array", "items": {"$ref": "#/$defs/Member"}},
+        "enum_items": {"type": "array", "items": {"$ref": "#/$defs/EnumItem"}},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/Name"}},
+        "hash": {"$ref": "#/$defs/KeyHash"},
+        "child": {"$ref": "#/$defs/Child"},
+        "from": {"$ref": "#/$defs/Endpoint"},
+        "to": {"$ref": "#/$defs/Endpoint"},
+        "left": {"$ref": "#/$defs/AsyncRef"},
+        "right": {"$ref": "#/$defs/AsyncRef"},
+        "body": {"$ref": "#/$defs/Code"},
+        "reset": {"$ref": "#/$defs/Code"},
+        "init": {"$ref": "#/$defs/Code"},
+        "decls": {"$ref": "#/$defs/Nodes"},
+        "endpoints": {"$ref": "#/$defs/Nodes"},
+        "states": {"$ref": "#/$defs/Nodes"}
+      }
+    },
+    "Code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "lang"],
+      "properties": {
+        "text": {"type": "string"},
+        "lang": {"const": "vulcpp"}
+      }
+    },
+    "Field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "name", "type"],
+      "properties": {
+        "role": {"enum": ["arg", "resp"]},
+        "name": {"$ref": "#/$defs/Name"},
+        "type": {"type": "string"}
+      }
+    },
+    "Argument": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "form", "value"],
+      "properties": {
+        "name": {"$ref": "#/$defs/Name"},
+        "form": {"type": "string"},
+        "value": {"type": "string"}
+      }
+    },
+    "Actual": {
+      "$ref": "#/$defs/Argument",
+      "properties": {"form": {"enum": ["int", "bool", "type", "option"]}}
+    },
+    "Binding": {
+      "$ref": "#/$defs/Argument",
+      "properties": {"form": {"enum": ["param", "coord", "type", "option"]}}
+    },
+    "Member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "dims"],
+      "properties": {
+        "name": {"$ref": "#/$defs/Name"},
+        "type": {"type": "string"},
+        "dims": {"$ref": "#/$defs/Strings"}
+      }
+    },
+    "EnumItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"$ref": "#/$defs/Name"},
+        "value": {"type": "string"}
+      }
+    },
+    "KeyHash": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "expr"],
+      "properties": {
+        "type": {"type": "string"},
+        "expr": {"type": "string"}
+      }
+    },
+    "Child": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "indices"],
+      "properties": {
+        "name": {"$ref": "#/$defs/Name"},
+        "indices": {"$ref": "#/$defs/Strings"}
+      }
+    },
+    "Endpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port"],
+      "properties": {
+        "port": {"$ref": "#/$defs/Name"},
+        "child": {"$ref": "#/$defs/Child"}
+      }
+    },
+    "AsyncRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "queue", "side"],
+      "properties": {
+        "port": {"type": "string"},
+        "child": {"$ref": "#/$defs/Child"},
+        "queue": {"type": "string"},
+        "side": {"enum": ["", "enq", "deq"]}
+      }
+    }
+  }
+}

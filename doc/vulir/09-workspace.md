@@ -4,7 +4,7 @@
 
 ## 字段和能力发现
 
-只需包含 `vulir/operations.hpp` 并链接 `vulir_model`。在第一条命令执行前就可以读取 [describeKinds 和 describeOperations](../../src/vulir/schema.hpp)。前者包含 4 种单元与 57 种声明，提供作用域掩码、子列表、字段类型、读写权限、必填标记、语法条件、可选值、别名和诊断相对路径。后者列出 80 个内置命令的稳定名称、参数及默认值、结果分支和批处理权限。未登记描述的扩展命令标记为 `described=false`，仍能直接执行。
+只需包含 `vulir/operations.hpp` 并链接 `vulir_model`。在第一条命令执行前就可以读取 [describeKinds](../../src/vulir/document_schema.hpp) 和 [describeOperations](../../src/vulir/schema.hpp)。前者包含 4 种单元与 57 种声明，提供作用域掩码、子列表、字段类型、读写权限、必填标记、语法条件、可选值、别名和诊断相对路径。后者列出 80 个内置命令的稳定名称、参数及默认值、结果分支和批处理权限。未登记描述的扩展命令标记为 `described=false`，仍能直接执行。
 
 `describeCapabilities()` 按宿主链接的 CMake 目标报告能力。MODEL 只提供内存编辑。Core 分析和两个生成后端可能读取外部文件并调用组件生成器。独立综合检查标记为未实现。自行管理链接的宿主须按实际目标配置 `VULIR_LINK_CORE`、`VULIR_LINK_SIM`、`VULIR_LINK_RTL`。
 
@@ -58,7 +58,7 @@ if (plan.blockers().empty() && confirmChanges(plan.changes(), plan.gaps())) {
 
 包含 `vulir/draft.hpp`，用 `encodeDraft(p.document())` 生成 UTF-8 JSON，`decodeDraft(bytes)` 先解析到临时文档。两者均返回诊断和可选值。外层格式名为 `VULIR-Draft`，版本为整数 1。内层按模型成员名编码，保留列表顺序、表达式、未选择分支、空代码和来源，省略未设置的可选字段。未知字段、重复键、错误类型、原始零字节和非法 ID 都会被拒绝。合法 JSON 转义按解码后的字段规则检查。草稿中的 `path` 和 `related` 使用实际 JSON 字段名，例如 `/document/units/0/decls/0/attrs/name`。
 
-草稿只要求格式有效。宿主负责文件选择与原子落盘。成功解码后可用 `ReplaceDesign{Design{*decoded.value}}` 导入，再绑定环境和查找器。作为新工程打开时可显式 `clearHistory()`。草稿不保存环境、历史、分析结果或生成文件。需要可离线重放的成功构建时使用[构建快照](07-snapshot.md)。
+草稿只要求格式有效。宿主负责文件选择与原子落盘。[独立转换工具](10-exchange.md)沿用相同编码，另做语法检查。成功解码后可用 `ReplaceDesign{Design{*decoded.value}}` 导入，再绑定环境和查找器。作为新工程打开时可显式 `clearHistory()`。草稿不保存环境、历史、分析结果或生成文件。需要可离线重放的成功构建时使用[构建快照](07-snapshot.md)。
 
 `p.planLoadUnits({"Producer","Consumer"})` 使用独立查找器，只请求列出的模块并立即复制借用数据。先检查 `blockers()`，再用 `p.commit(plan)` 一次性合入。计划的 `loadedUnits()` 为每个来源分别返回对象 ID 与资源槽映射。名称冲突、查找失败或无法确定的 ROM 资源会阻止整批提交。提交不重新读取模块，保留原入口、工程目录和工厂。
 
@@ -75,3 +75,5 @@ build/vulir_bench 10000
 ```
 
 每次进程先预热，再记录 21 次末节点读取、反查、单改和批改十项的中位纳秒数，以及进程峰值驻留内存。测试源码见 [vulir_bench.cpp](../../regression/vulir_bench.cpp)。
+
+[目录](README.md) · [下一章](10-exchange.md)

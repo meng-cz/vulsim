@@ -6,6 +6,8 @@
 
 #include <array>
 
+TOP("SimpleCache.vul");
+
 GLOBAL() {
 
 bool should_hit = false;

@@ -1,0 +1,42 @@
+#include <cstdio>
+#include <cstdlib>
+#include <defhelper.hpp>
+#include <run.hpp>
+#include "header.uh"
+
+TOP("Top.vul");
+
+REQUEST(write_scalar, ARG(uint32_t) value);
+REQUEST(write_payload, ARG(Payload) next_payload);
+QUERY(summary, RegisterSummary);
+
+SIMULATION() {
+    auto check = [&](uint32_t scalar, uint32_t multi, uint16_t arr0, uint32_t data, bool valid) {
+        auto s = summary();
+        if (s.scalar != scalar || s.multi != multi || s.arr0 != arr0 ||
+            s.payload_data != data || s.payload_tag != 2 || s.payload_valid != valid) {
+            std::fprintf(stderr, "register mismatch: scalar=%u multi=%u arr0=%u data=%u tag=%u valid=%d\n",
+                         s.scalar, s.multi, s.arr0, s.payload_data, s.payload_tag, s.payload_valid);
+            std::exit(1);
+        }
+    };
+    check(1, 10, 0, 0, false);
+    Payload input{};
+    input.data = 42;
+    write_payload(input);
+    write_scalar(2);
+    check(1, 10, 0, 0, false);
+    sim_nextcycle();
+    check(2, 2, 0, 42, false);
+    write_scalar(3);
+    sim_nextcycle();
+    check(3, 3, 0, 44, true);
+    write_scalar(4);
+    sim_nextcycle();
+    check(4, 4, 3, 47, true);
+    sim_nextcycle();
+    check(4, 5, 7, 51, true);
+    sim_reset();
+    check(1, 10, 0, 0, false);
+    std::printf("register checks passed\n");
+}

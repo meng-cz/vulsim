@@ -1,0 +1,113 @@
+{
+  "format_version": 1,
+  "implementations": [
+    {
+      "backend": [
+        "sim"
+      ],
+      "id": "sim",
+      "kind": "vul",
+      "source": "sim/Bridge.vul"
+    },
+    {
+      "backend": [
+        "rtl"
+      ],
+      "dependencies": {
+        "calls": {
+          "tick": "*"
+        },
+        "combinational": {}
+      },
+      "id": "rtl",
+      "kind": "sv",
+      "module": "VulStub_Bridge",
+      "parameters": {
+        "VUL_LANES": "LANES"
+      },
+      "port_shapes": {
+        "__vul_async_port_pop_count": {
+          "input": true,
+          "width": "BITS___vul_async_port_pop_count"
+        },
+        "__vul_async_port_pop_data": {
+          "input": true,
+          "width": "BITS___vul_async_port_pop_data"
+        },
+        "__vul_async_port_push_count": {
+          "input": true,
+          "width": "BITS___vul_async_port_push_count"
+        },
+        "__vul_async_port_push_data": {
+          "input": false,
+          "width": "BITS___vul_async_port_push_data"
+        },
+        "__vul_async_port_push_mask": {
+          "input": false,
+          "width": "BITS___vul_async_port_push_mask"
+        },
+        "count__query__": {
+          "input": false,
+          "width": "BITS_count__query__"
+        },
+        "fetch__rdy__": {
+          "array": true,
+          "count": "LANES_fetch__rdy__",
+          "input": true
+        },
+        "fetch__vld__": {
+          "array": true,
+          "count": "LANES_fetch__vld__",
+          "input": false
+        },
+        "fetch_addr__": {
+          "array": true,
+          "count": "LANES_fetch_addr__",
+          "input": false,
+          "width": "BITS_fetch_addr__"
+        },
+        "fetch_mask__": {
+          "array": true,
+          "count": "LANES_fetch_mask__",
+          "input": false,
+          "width": "BITS_fetch_mask__"
+        },
+        "fetch_value__": {
+          "array": true,
+          "count": "LANES_fetch_value__",
+          "input": true,
+          "width": "BITS_fetch_value__"
+        },
+        "send__rdy__": {
+          "array": true,
+          "count": "LANES_send__rdy__",
+          "input": false
+        },
+        "send__vld__": {
+          "array": true,
+          "count": "LANES_send__vld__",
+          "input": true
+        },
+        "send_data__": {
+          "array": true,
+          "count": "LANES_send_data__",
+          "input": true,
+          "width": "BITS_send_data__"
+        },
+        "send_result__": {
+          "array": true,
+          "count": "LANES_send_result__",
+          "input": false,
+          "width": "BITS_send_result__"
+        }
+      },
+      "source": "rtl/Bridge.sv"
+    }
+  ],
+  "interface": "interface.vul",
+  "interface_headers": [
+    "header.uh"
+  ],
+  "module": "Bridge",
+  "version": "1.0.0"
+}

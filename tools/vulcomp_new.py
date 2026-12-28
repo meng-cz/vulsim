@@ -1,11 +1,146 @@
-"""Runnable component templates built on the same declaration tree as vulcomp stub."""
+"""Component drafts and runnable templates built on the vulcomp stub declaration tree."""
 import copy
+from dataclasses import dataclass, field
 import json
+import os
 from pathlib import Path
 import re
 import tempfile
 
 from vulcomp_stub import STATE, behavior, render, state_text
+
+
+@dataclass
+class Parameter:
+    name: str = ""
+    value: str = "0"
+
+
+@dataclass
+class Argument:
+    name: str = ""
+    type: str = "uint32_t"
+    response: bool = False
+
+
+@dataclass
+class Port:
+    kind: str
+    name: str = ""
+    type: str = "uint32_t"
+    handshake: bool = False
+    dimensions: str = ""
+    priority: str = ""
+    arguments: list[Argument] = field(default_factory=list)
+    width: str = "1"
+
+
+@dataclass
+class Draft:
+    module: str
+    header: str = ""
+    parameters: list[Parameter] = field(default_factory=list)
+    ports: list[Port] = field(default_factory=list)
+    rtl: bool = False
+
+
+def _identifier(text):
+    return re.fullmatch(r"[A-Za-z_]\w*", text, flags=re.ASCII) and not text.startswith("__vul_")
+
+
+def _name(text, label):
+    if not _identifier(text):
+        raise ValueError(f"Invalid {label}: '{text}'")
+    return text
+
+
+def _field(text, label):
+    if not text.strip() or any(token in text for token in (";", "{", "}", "\n", "\r", "//", "/*")):
+        raise ValueError(f"Invalid {label}: '{text}'")
+    return text
+
+
+def _port(port):
+    parts = [_name(port.name, "port name")]
+    if port.kind in ("ASYNCENQ", "ASYNCDEQ"):
+        if port.type:
+            parts.append("type=" + _field(port.type, "async element type"))
+        if port.width:
+            parts.append("width=" + _field(port.width, "async width"))
+    elif port.kind == "QUERY":
+        parts.append(_field(port.type, "query return type"))
+    elif port.kind in ("REQUEST", "SERVICE"):
+        if port.handshake:
+            parts.append("handshake=true")
+        if port.dimensions:
+            parts.append("dims=[" + _field(port.dimensions, "transaction dimensions") + "]")
+        if port.priority:
+            parts.append("priority=" + _field(port.priority, "service priority"))
+        names = set()
+        for arg in port.arguments:
+            name = _name(arg.name, "transaction argument name")
+            if name in names:
+                raise ValueError(f"Duplicate argument '{name}' in {port.name}")
+            names.add(name)
+            direction = "RESP" if arg.response else "ARG"
+            parts.append(f"{direction}({_field(arg.type, 'transaction argument type')}) {name}")
+    else:
+        raise ValueError(f"Invalid port kind: {port.kind}")
+    return f"{port.kind}({', '.join(parts)});\n"
+
+
+def preview(args, draft, core):
+    """Validate a scratch package. Only rendered files belong to the update baseline."""
+    name = _name(draft.module, "module name")
+    lines = []
+    for param in draft.parameters:
+        key = _name(param.name, "parameter name")
+        lines.append(f"PARAMETER({key}, {_field(param.value, 'parameter default')});\n")
+    interface = "".join(lines + [_port(port) for port in draft.ports])
+    manifest = {"format_version": 1, "module": name, "version": "1.0.0",
+                "interface": "interface.vul", "interface_headers": ["header.uh"]}
+    with tempfile.TemporaryDirectory(dir=args.work) as tmp:
+        stage = Path(tmp)
+        (stage / "header.uh").write_text(draft.header, encoding="utf-8")
+        (stage / "interface.vul").write_text(interface, encoding="utf-8")
+        (stage / "manifest.json").write_text(_manifest(manifest), encoding="utf-8")
+        probe = copy.copy(args)
+        probe.name = name
+        probe.component = [str(stage.resolve())]
+        description = core(probe, "preview-new")
+
+    backends = ["sim", "rtl"] if draft.rtl else ["sim"]
+    files = render(description, name, backends, active=True)
+    baseline = state_text(name, backends, files, active=True)
+    return {"manifest.json": files.pop("manifest.json"), "header.uh": draft.header,
+            "interface.vul": interface, STATE: baseline, **files}
+
+
+def _rename_new(stage, dest):
+    # Path.rename() can replace an empty directory created after our existence
+    # check. Linux renameat2 with RENAME_NOREPLACE makes the check atomic.
+    try:
+        import ctypes
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+    except (ImportError, AttributeError):
+        raise OSError("Atomic package creation requires Python ctypes and Linux renameat2") from None
+    at_fdcwd, no_replace = -100, 1
+    if rename(at_fdcwd, os.fsencode(stage), at_fdcwd, os.fsencode(dest), no_replace):
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(dest))
+
+
+def publish(dest, files):
+    """Publish exactly the approved preview on the destination filesystem."""
+    if dest.exists() or dest.is_symlink():
+        raise FileExistsError(f"Output directory already exists: {dest}")
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        stage = Path(tmp) / "package"
+        for name, text in files.items():
+            path = stage / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        _rename_new(stage, dest)
 
 
 INTERFACE = """TYPE_PARAMETER(T, {default});
@@ -118,7 +253,7 @@ def _files(description, name, template):
 
 def create(args, core, Failure):
     name = args.name
-    if not name or not re.fullmatch(r"[A-Za-z_]\w*", name, flags=re.ASCII) or name.startswith("__vul_"):
+    if not name or not _identifier(name):
         raise Failure("E_ARG", "new expects a VUL module name")
     dest = args.out or Path(name)
     single = args.single or dest.suffix == ".vul" or args.template == "single"

@@ -14,23 +14,10 @@
 
 #pragma once
 
+#include "convert.hpp"
 #include "vulir/operations.hpp"
 
-#include <filesystem>
-#include <set>
-
 namespace vulcpp {
-// Resolved project search boundaries. No backend, specialization state or
-// executable component providers are needed to read a project.
-struct Search {
-    std::map<std::string, std::vector<std::filesystem::path>> candidates;
-    std::set<std::filesystem::path> directories;
-    std::filesystem::path cache;
-    std::vector<std::string> headers;
-    std::vector<vulir::Import> imports;
-    std::function<void(const std::filesystem::path &)> validate_top;
-};
-
 using Project = vulir::Project;
 
 Project readProject(const std::string &project_dir, const std::string &top_file_path,

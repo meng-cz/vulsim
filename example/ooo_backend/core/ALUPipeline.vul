@@ -22,6 +22,24 @@ inline uint32_t alu_latency(const FuRequest &req) {
     return 1U;
 }
 
+// Unroll restoring division. Unsigned magnitudes also cover INT64_MIN / -1.
+inline uint64_t alu_divide(uint64_t a, uint64_t b) {
+    if (b == 0) return ~0ULL;
+    const bool neg_a = (a >> 63) != 0;
+    const bool neg_b = (b >> 63) != 0;
+    const uint64_t dividend = neg_a ? 0ULL - a : a;
+    const uint64_t divisor = neg_b ? 0ULL - b : b;
+    uint64_t quotient = 0;
+    uint64_t residue = 0;
+    for (uint32_t i = 0; i < 64; ++i) {
+        const uint64_t shifted = (residue << 1) | ((dividend >> (63U - i)) & 1ULL);
+        const bool take = shifted >= divisor;
+        residue = take ? shifted - divisor : shifted;
+        quotient = (quotient << 1) | static_cast<uint64_t>(take);
+    }
+    return neg_a != neg_b ? 0ULL - quotient : quotient;
+}
+
 inline uint64_t alu_execute(const FuRequest &req) {
     switch (req.opcode) {
         case OP_ADD:
@@ -39,15 +57,13 @@ inline uint64_t alu_execute(const FuRequest &req) {
         case OP_MUL:
             return req.src1_value * req.src2_value;
         case OP_DIV:
-            if (req.src2_value == 0) {
-                return ~0ULL;
-            }
-            return static_cast<uint64_t>(static_cast<int64_t>(req.src1_value) / static_cast<int64_t>(req.src2_value));
+            return alu_divide(req.src1_value, req.src2_value);
         case OP_HALT:
             return 0;
         default:
-            return 0;
+            break;
     }
+    return 0;
 }
 }
 
@@ -100,7 +116,7 @@ QUERY(status, UnitStatus) {
     UnitStatus s;
     s.inflight = 0;
     s.queued = issueq.deqvalid() ? 1U : 0U;
-    for (int i = 0; i < PIPE_SLOTS; ++i) {
+    for (uint32_t i = 0; i < PIPE_SLOTS; ++i) {
         if (slot_valid[i]) {
             s.inflight++;
         }
@@ -114,7 +130,7 @@ TICK_IMPL() {
     bool next_valid[PIPE_SLOTS];
     uint32_t next_remain[PIPE_SLOTS];
     FuRequest next_req[PIPE_SLOTS];
-    for (int i = 0; i < PIPE_SLOTS; ++i) {
+    for (uint32_t i = 0; i < PIPE_SLOTS; ++i) {
         next_valid[i] = slot_valid[i];
         next_remain[i] = slot_remain[i];
         next_req[i] = slot_req[i];
@@ -124,7 +140,7 @@ TICK_IMPL() {
     int ready_slot = -1;
     uint64_t ready_seq = 0;
 
-    for (int i = 0; i < PIPE_SLOTS; ++i) {
+    for (uint32_t i = 0; i < PIPE_SLOTS; ++i) {
         if (!next_valid[i] && free_slot < 0) {
             free_slot = i;
         }
@@ -172,7 +188,7 @@ TICK_IMPL() {
         next_req[free_slot] = req;
     }
 
-    for (int i = 0; i < PIPE_SLOTS; ++i) {
+    for (uint32_t i = 0; i < PIPE_SLOTS; ++i) {
         slot_valid.setnext<0>(i, next_valid[i]);
         slot_remain.setnext<0>(i, next_remain[i]);
         slot_req.setnext<0>(i, next_req[i]);

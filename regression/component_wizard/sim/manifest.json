@@ -1,0 +1,19 @@
+{
+  "format_version": 1,
+  "implementations": [
+    {
+      "backend": [
+        "sim"
+      ],
+      "id": "sim",
+      "kind": "vul",
+      "source": "sim/Bridge.vul"
+    }
+  ],
+  "interface": "interface.vul",
+  "interface_headers": [
+    "header.uh"
+  ],
+  "module": "Bridge",
+  "version": "1.0.0"
+}

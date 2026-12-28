@@ -28,6 +28,8 @@ struct Endpoint { string port; optional<Child> child; bool operator==(const Endp
 struct AsyncRef { string port; optional<Child> child; string queue, side; bool operator==(const AsyncRef &) const = default; };
 struct KeyHash { string type, expr; bool operator==(const KeyHash &) const = default; };
 
+enum class ChildList { Decls, Endpoints, States };
+
 struct Node {
     string kind, id;
     // Named string attributes from Appendix A (name, type, default, ...).
@@ -47,6 +49,7 @@ struct Node {
     optional<AsyncRef> left, right;
     optional<Code> body, reset, init;
     vector<Node> decls, endpoints, states;
+    bool operator==(const Node &) const = default;
 };
 
 struct Unit {
@@ -55,6 +58,7 @@ struct Unit {
     vector<string> dependencies; // header.requires
     vector<Binding> actuals;
     vector<string> includes;
+    bool operator==(const Unit &) const = default;
 };
 
 struct Position { int32_t line = 0, column = 0; bool operator==(const Position &) const = default; };
@@ -72,5 +76,6 @@ struct Document {
     vector<Import> imports;
     std::map<string, vector<Origin>> origins;
     string format = "VULIR", version = "0.1", dialect = "vulcpp-0.1";
+    bool operator==(const Document &) const = default;
 };
 } // namespace vulir

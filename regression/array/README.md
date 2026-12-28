@@ -59,7 +59,7 @@ build/array-rtl/run.sh
 
 ## 相邻节点与环绕连接
 
-[neighbors/Top.vul](neighbors/Top.vul) 将 12 个相同的 [Node](neighbors/Node.vul) 排成 3 行 4 列。顶行与底行、左列与右列分别相邻。每个节点同时支持 7 条出边，合计 84 条有向连接。
+[neighbors/NeighborTop.vul](neighbors/NeighborTop.vul) 将 12 个相同的 [Node](neighbors/Node.vul) 排成 3 行 4 列。顶行与底行、左列与右列分别相邻。每个节点同时支持 7 条出边，合计 84 条有向连接。
 
 | 请求 | 目标 | 检查内容 |
 | --- | --- | --- |

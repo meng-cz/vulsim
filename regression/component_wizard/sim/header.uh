@@ -1,0 +1,4 @@
+STRUCT(Packet) {
+    uint32_t data;
+    bool valid;
+};

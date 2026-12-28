@@ -12,23 +12,33 @@ if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE
     add_compile_options("$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-O2>")
 endif()
 
-set(VUL_BUILD_PROFILE "FULL" CACHE STRING "VUL build profile (MODEL, CORE or FULL)")
-set_property(CACHE VUL_BUILD_PROFILE PROPERTY STRINGS MODEL CORE FULL)
-if(NOT VUL_BUILD_PROFILE MATCHES "^(MODEL|CORE|FULL)$")
+set(VUL_BUILD_PROFILE "FULL" CACHE STRING "VUL build profile (FRONTEND, MODEL, CORE or FULL)")
+set_property(CACHE VUL_BUILD_PROFILE PROPERTY STRINGS FRONTEND MODEL CORE FULL)
+if(NOT VUL_BUILD_PROFILE MATCHES "^(FRONTEND|MODEL|CORE|FULL)$")
     message(FATAL_ERROR "Unknown VUL_BUILD_PROFILE: ${VUL_BUILD_PROFILE}")
 endif()
 
-# The text reader and Core both depend on the model and shared lexical
-# utilities. Neither target links the other. Only the drivers compose them.
+# Text conversion and editing share the document layer. Neither requires Core.
 add_library(vul_common STATIC src/errormsg.cpp src/type.cpp src/cppparse/source.cpp)
-add_library(vulir_model STATIC src/vulir/kinds.cpp src/vulir/schema.cpp src/vulir/edit_plan.cpp
-    src/vulir/draft.cpp src/vulir/load_units.cpp src/vulir/validate.cpp src/vulir/arguments.cpp
-    src/vulir/navigation.cpp src/vulir/operations.cpp src/vulir/queries.cpp
-    src/vulir/patch.cpp src/vulir/tree.cpp src/vulir/references.cpp src/vulir/hardware.cpp)
-target_link_libraries(vulir_model PUBLIC vul_common)
-target_include_directories(vulir_model PRIVATE third_party)
 target_include_directories(vul_common PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(vul_common PUBLIC cxx_std_20)
+
+add_library(vulir_document STATIC src/vulir/kinds.cpp src/vulir/document_schema.cpp
+    src/vulir/draft.cpp src/vulir/validate.cpp src/vulir/arguments.cpp src/vulir/navigation.cpp)
+target_link_libraries(vulir_document PUBLIC vul_common)
+target_include_directories(vulir_document PRIVATE third_party)
+
+if(VUL_BUILD_PROFILE STREQUAL "FRONTEND" OR VUL_BUILD_PROFILE STREQUAL "FULL")
+    add_subdirectory(src/vulcpp)
+endif()
+if(VUL_BUILD_PROFILE STREQUAL "FRONTEND")
+    return()
+endif()
+
+add_library(vulir_model STATIC src/vulir/schema.cpp src/vulir/edit_plan.cpp
+    src/vulir/load_units.cpp src/vulir/operations.cpp src/vulir/queries.cpp
+    src/vulir/patch.cpp src/vulir/tree.cpp src/vulir/references.cpp src/vulir/hardware.cpp)
+target_link_libraries(vulir_model PUBLIC vulir_document)
 add_executable(vulmodel_consumer regression/vulcore_consumer/model.cpp)
 target_link_libraries(vulmodel_consumer PRIVATE vulir_model)
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
@@ -175,19 +185,12 @@ if(VUL_BUILD_PROFILE STREQUAL "CORE")
     return()
 endif()
 
-set(CURSES_NEED_NCURSES TRUE)
-set(CURSES_NEED_WIDE TRUE)
-find_package(Curses REQUIRED)
 add_subdirectory(rtlzz EXCLUDE_FROM_ALL)
-add_library(vulcpp_frontend STATIC
-    src/cppparse/macro_entries.cpp src/cppparse/scanning.cpp
-    src/vulcpp/common.cpp src/vulcpp/declaration_args.cpp src/vulcpp/ir_fields.cpp
-    src/vulcpp/module_parser.cpp src/vulcpp/pipeline_reader.cpp src/vulcpp/reader.cpp
-    src/vulcpp/test_parser.cpp src/vulcpp/project_parser.cpp)
-target_link_libraries(vulcpp_frontend PUBLIC vulir_model)
+add_library(vulcpp_frontend STATIC src/vulcpp/project_parser.cpp src/vulcpp/reload.cpp)
+target_link_libraries(vulcpp_frontend PUBLIC vulcpp_to_vulir vulir_model)
 target_include_directories(vulcpp_frontend PRIVATE third_party)
 
-add_library(vuldriver STATIC src/vcpp.cpp src/component/creator.cpp)
+add_library(vuldriver STATIC src/vcpp.cpp)
 target_link_libraries(vuldriver PUBLIC vulcpp_frontend vulcore)
 
 # The simulator, component checker and Verilator driver share C++ declarations.
@@ -214,11 +217,14 @@ add_executable(vulsimgen tools/vulsimgen.cpp)
 target_link_libraries(vulsimgen PRIVATE vuldriver vulsim_backend)
 add_executable(vulrtlgen tools/vulrtlgen.cpp)
 target_link_libraries(vulrtlgen PRIVATE vuldriver vulrtl_backend)
+add_library(vul_build_host STATIC tools/build_host.cpp)
+target_link_libraries(vul_build_host PUBLIC vuldriver vulsim_backend vulrtl_backend)
+foreach(tool IN ITEMS vulbuild vulserver)
+    add_executable(${tool} tools/${tool}.cpp)
+    target_link_libraries(${tool} PRIVATE vul_build_host)
+endforeach()
 add_executable(vulcomp-core tools/vulcomp-core.cpp)
 target_link_libraries(vulcomp-core PRIVATE vuldriver vulsim_backend)
-add_executable(vul-comp-creater tools/vul-comp-creater.cpp)
-target_include_directories(vul-comp-creater PRIVATE ${CURSES_INCLUDE_DIRS})
-target_link_libraries(vul-comp-creater PRIVATE vuldriver ${CURSES_LIBRARIES})
 add_executable(vul-signal-tracer tools/vul-signal-tracer.cpp)
 
 # Frontend regression binaries stay out of the install tree.
@@ -241,6 +247,14 @@ endforeach()
 
 add_executable(vulir_reader regression/vulir_reader.cpp)
 target_link_libraries(vulir_reader PRIVATE vulcpp_frontend)
+# Independent processes verify the exchange file without linking the producer.
+add_executable(vulcpp_reference regression/vulcpp_reference.cpp)
+target_link_libraries(vulcpp_reference PRIVATE vulcpp_to_vulir)
+add_executable(vulir_document_reader regression/vulir_document_reader.cpp)
+target_link_libraries(vulir_document_reader PRIVATE vulir_document)
+add_executable(vulir_import regression/vulir_import.cpp)
+target_link_libraries(vulir_import PRIVATE vulsim_backend vulrtl_backend)
+
 add_executable(vulir_native regression/vulir_native.cpp regression/vulir_validation.cpp regression/vulir_specialize.cpp)
 target_link_libraries(vulir_native PRIVATE vulrtl_backend)
 add_executable(vulir_tests regression/vulir_tests.cpp regression/vulir_fields.cpp regression/vulir_pipelines.cpp)

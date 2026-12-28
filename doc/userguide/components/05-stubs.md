@@ -151,10 +151,20 @@ VUL 实现保留 `WHEN(ENABLE_FLUSH)`。SV 的端口列表在模块声明时固�
 
 ## 4. 用终端向导创建模板
 
-构建时安装 ncurses 开发库（含宽字符支持），然后在交互式终端运行 `build/vul-comp-creater`。工具默认在当前目录下创建与模块同名的包目录。可在界面中指定其他输出目录，父目录须已存在。
+在交互式终端运行以下任一命令。第一条从空白接口开始，第二条预填可编辑的模块名和输出目录。
 
-- 用方向键选择字段，按 Enter 编辑。主界面的 `p`、`r`、`s`、`q` 分别添加参数、REQUEST、SERVICE 和 QUERY，`d` 删除选中的条目。
-- 按 `e` 添加 ASYNCENQ，按 `x` 添加 ASYNCDEQ。选择元素类型和每次调用的通道数。可留空的字段由实际连接推导，RTL 的打包位宽由清单逐实例绑定。
-- 在事务表单中用 `a` 添加 ARG／RESP，用 `d` 删除选中的参数。数组维度填写逗号分隔的表达式，标量留空。可在 `Edit header.uh` 中编辑 CONFIG、STRUCT、ENUM 和 ALIAS 等声明。
-- 按 F2 接受表单编辑。主界面按 F2 校验并预览，预览中按 Enter 查看文件、按 F2 写入包目录。Esc 返回或取消。已存在的目标目录会报错，草稿会留在向导中。
-- 可通过 `Include RTL template` 开关附带 SystemVerilog 模板。向导复用 `vulcomp stub` 的泛型渲染和清单格式。请补全仿真与 RTL 中的 TODO，填写握手就绪条件和实际行为。接口变化后可在包内[增量更新骨架](#接口变更后的增量更新)。
+```bash
+build/vulcomp new --interactive
+build/vulcomp new Stage --interactive -o ./pkg
+```
+
+省略 `-o` 时，输出目录跟随模块名。父目录须已存在。向导只接受可选名称和输出目录，请在表单中设置参数和实现，不能同时使用 `--template`、`--param`、`--type`、`--backend` 或 `--json` 等选项。
+
+1. 用方向键选择字段，按 Enter 编辑。在 `Edit header.uh` 中输入多行 CONFIG、STRUCT、ENUM 或 ALIAS 声明。即便端口未使用某个结构体，向导也会检查成员类型和数组长度。先声明成员所引用的类型。
+2. 在主界面按 `p` 添加参数和默认表达式，按 `r`、`s`、`q` 分别添加 REQUEST、SERVICE 和 QUERY。事务可设置握手和数组维度，维度用逗号分隔，标量留空。服务还可设置优先级。用 `a` 依次添加 ARG 或 RESP，向导保留字段顺序。查询需填写返回类型。
+3. 按 `e` 添加 ASYNCENQ，按 `x` 添加 ASYNCDEQ。设置元素类型和每次调用的通道数，留空时由实际连接推导。按 `d` 删除选中的参数、端口或事务字段。按 F2 接受表单编辑。
+4. 默认只生成仿真实现。需要 SystemVerilog 时，打开 `Include RTL template`。在主界面按 F2 校验并预览，按 Enter 查看文件，按 Esc 返回修改或取消。再次在预览列表中按 F2 确认写入。若目标已存在或为符号链接，向导会拒绝覆盖，保留草稿供修改。
+
+确认后，包中包含 `header.uh`、`interface.vul`、正式清单 `manifest.json`、更新基线 `.vulcomp-stubs.json`、`sim/模块名.vul` 和可选的 `rtl/模块名.sv`。向导不生成测试台。请补全握手就绪条件和实际行为，并编写测试台。用 `build/vulcomp stub ./pkg --check` 检查第二个示例的骨架是否与接口同步。新旧向导创建的包都支持[增量更新](#接口变更后的增量更新)。
+
+只有交互模式需要 Python 的 `curses` 模块和终端。可以运行 `python3 -c 'import curses'` 检查模块。普通 `build/vulcomp new Stage` 始终直接创建默认模板。旧命令 `build/vul-comp-creater` 作为兼容脚本保留一个发布周期，无参运行会提示迁移并启动同目录的 `vulcomp new --interactive`。

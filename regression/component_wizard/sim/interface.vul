@@ -1,0 +1,6 @@
+PARAMETER(LANES, 1 + 1);
+REQUEST(fetch, handshake=true, dims=[LANES, 2], ARG(uint32_t) addr, RESP(uint32_t) value, ARG(uint32_t) mask);
+SERVICE(send, handshake=true, dims=[LANES], priority=-3, ARG(uint32_t) data, RESP(uint32_t) result);
+QUERY(count, uint16_t);
+ASYNCENQ(push, type=Packet, width=LANES);
+ASYNCDEQ(pop, type=Packet, width=LANES);

@@ -25,14 +25,19 @@ def check(generator):
 
         write("CMakeLists.txt", """cmake_minimum_required(VERSION 3.20)
 project(test_resources C)
-foreach(tool IN ITEMS vulsimgen vulrtlgen vulcomp-core vul-comp-creater vul-signal-tracer)
+foreach(tool IN ITEMS vulcpp2ir vulsimgen vulrtlgen vulbuild vulserver vulcomp-core vul-signal-tracer)
     add_executable(${tool} ${tool}.c)
 endforeach()
 include(cmake/stage_assets.cmake)
 """)
-        for tool in ("vulsimgen", "vulrtlgen", "vulcomp-core", "vul-comp-creater", "vul-signal-tracer"):
+        for tool in ("vulcpp2ir", "vulsimgen", "vulrtlgen", "vulbuild", "vulserver",
+                     "vulcomp-core", "vul-signal-tracer"):
             write(tool + ".c", "int main(void) { return 0; }\n")
-        write("tools/vulcomp", "#!/bin/sh\nexit 0\n").chmod(0o755)
+        write("tools/vulcomp", '#!/bin/sh\necho "$@"\n').chmod(0o755)
+        creator = "vul-comp-creater"
+        script = src / "tools" / creator
+        shutil.copy2(ROOT / "tools" / creator, script)
+        os.utime(script, (1, 1))  # Also ensure ordering on coarse timestamp filesystems.
         write("tools/vul_pipeline_profile.py", "pass\n")
         write("tools/vulcomp_helper.py", "pass\n")
         write("config/profile.json", "{}\n")
@@ -50,6 +55,13 @@ include(cmake/stage_assets.cmake)
         def build(*args):
             subprocess.run(["cmake", "--build", out, "--parallel", "1", *args], check=True)
 
+        def check_launcher(root):
+            launcher = root / creator
+            assert launcher.read_bytes() == script.read_bytes() and os.access(launcher, os.X_OK)
+            result = subprocess.run([launcher], cwd=src, capture_output=True, text=True, check=True)
+            assert result.stdout.strip() == "new --interactive"
+            assert "vulcomp new --interactive" in result.stderr
+
         configure()
         build("--target", "vulsimgen")
         assert (out / "vullib/runtime/main.cpp").exists()
@@ -58,8 +70,11 @@ include(cmake/stage_assets.cmake)
         assert (out / "vul_pipeline_profile.py").is_file()
         build("--target", "copy_install_dir")
         for root in (out, package):
+            check_launcher(root)
             assert not (root / "vullib/runtime/test.txt").exists()
             assert (root / "vul_pipeline_profile.py").read_text() == "pass\n"
+            for tool in ("vulcpp2ir", "vulbuild", "vulserver"):
+                assert os.access(root / tool, os.X_OK)
             assert os.access(root / "vulcomp", os.X_OK) and os.access(root / "vulsimgen", os.X_OK)
             assert (root / "userguide/nested/demo.md").read_text() == (
                 "[a](../../sdk/demo.py) [b](../../doc/component/index.md)")
@@ -67,9 +82,19 @@ include(cmake/stage_assets.cmake)
             assert (root / old.relative_to(src)).is_file()
             (root / "example/local.txt").write_text("keep me")
 
+        # Reconfigure a tree that previously built the legacy binary. Both
+        # old copies are newer than the script, so timestamps alone won't do.
+        for root in (out, package):
+            shutil.copyfile(root / "vulsimgen", root / creator)
+            assert (root / creator).stat().st_mtime_ns > script.stat().st_mtime_ns
+        configure()
+        build()
+        for root in (out, package):
+            check_launcher(root)
+
         # A normal regression invocation also runs cmake -S/-B before building.
         def timestamps():
-            return {p: p.stat().st_mtime_ns for p in package.rglob("*") if p.is_file()}
+            return {p: p.stat().st_mtime_ns for p in [*package.rglob("*"), out / creator] if p.is_file()}
 
         before = timestamps()
         configure()
@@ -81,8 +106,11 @@ include(cmake/stage_assets.cmake)
         write("vulrtlgen.c", "int main(void) { return 1; }\n")
         (out / "vullib/runtime/main.cpp").unlink()
         (package / "sdk/demo.py").unlink()
+        (out / creator).unlink()
+        (package / creator).unlink()
         build()
         for root in (out, package):
+            check_launcher(root)
             assert (root / "vullib/runtime/main.cpp").read_text() == "// runtime\n"
             assert (root / "vullib/extra/header.hpp").exists()
             assert (root / "sdk/demo.py").read_text() == "pass\n"

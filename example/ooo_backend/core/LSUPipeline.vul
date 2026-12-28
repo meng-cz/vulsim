@@ -65,7 +65,7 @@ QUERY(status, UnitStatus) {
     UnitStatus s;
     s.inflight = 0;
     s.queued = issueq.deqvalid() ? 1U : 0U;
-    for (int i = 0; i < PIPE_SLOTS; ++i) {
+    for (uint32_t i = 0; i < PIPE_SLOTS; ++i) {
         if (slot_state[i].valid) {
             s.inflight++;
         }
@@ -77,13 +77,13 @@ QUERY(status, UnitStatus) {
 
 TICK_IMPL() {
     LSUSlot next_state[PIPE_SLOTS];
-    for (int i = 0; i < PIPE_SLOTS; ++i) {
+    for (uint32_t i = 0; i < PIPE_SLOTS; ++i) {
         next_state[i] = slot_state[i];
     }
 
     int free_slot = -1;
 
-    for (int i = 0; i < PIPE_SLOTS; ++i) {
+    for (uint32_t i = 0; i < PIPE_SLOTS; ++i) {
         LSUSlot st = next_state[i];
         if (!st.valid && free_slot < 0) {
             free_slot = i;
@@ -164,7 +164,7 @@ TICK_IMPL() {
         next_state[free_slot] = st;
     }
 
-    for (int i = 0; i < PIPE_SLOTS; ++i) {
+    for (uint32_t i = 0; i < PIPE_SLOTS; ++i) {
         slot_state.setnext<0>(i, next_state[i]);
     }
 }

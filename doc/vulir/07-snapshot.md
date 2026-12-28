@@ -6,7 +6,7 @@
 
 ## 准备独立消费者
 
-在仓库根目录执行。MODEL 只需 CMake 3.20 和 C++20。CORE 另需 LLVM/Clang 18（消费者须与生产端使用相同 LLVM 版本）、OpenSSL、LibXml2 与项目随附的 JSON 头文件。FULL 默认启用，还需要主仓库 [README](../../README.md) 中列出的依赖和 RTLzz。运行 CIRCT 路线时由宿主提供 `circt-opt`，编译生成工程还需 C++ 工具链，RTL 仿真需要 Verilator 和 make。
+在仓库根目录执行。MODEL 和[独立前端 FRONTEND](10-exchange.md) 只需 CMake 3.20、C++20 和项目随附的 JSON 头文件。两者共享文档库，分别提供工程编辑和文本转换。CORE 在 MODEL 上增加分析和快照功能，另需 LLVM/Clang 18（消费者须与生产端使用相同 LLVM 版本）、OpenSSL 与 LibXml2。FULL 默认启用，还需要主仓库 [README](../../README.md) 中列出的依赖和 RTLzz。运行 CIRCT 路线时由宿主提供 `circt-opt`，编译生成工程还需 C++ 工具链，RTL 仿真需要 Verilator 和 make。
 
 ```bash
 set -euo pipefail
@@ -105,7 +105,7 @@ DesignView replay(const std::filesystem::path &path, std::ostream &log) {
 | A3 | `vulir_operations.cpp` 的 1000 节点批次一次测得 1775 微秒，整篇格式检查 1 次、修订递增 1 次，可一次撤销。本轮保留现有 ID 查找。 |
 | A4 | `vulir_generation.cpp` 的二进制、精确路径及缺失资源检查通过。重放区分 11 和 22，原始文件改为 33 后，旧快照仍生成 22。 |
 | A5、A6 | `VUL_REPLAY_CORE_BIN` 指向独立 CORE 的 14 组回归通过。覆盖六种输入的 SIM 和原生 RTL，另测发布 RTL 和 CIRCT。所有重放的组件 describe、generate、缓存命中均为 0。 |
-| A7 | MODEL 实际链接 `vulir_model` 和 `vul_common`。CORE 另链接 `vulcore`、Crypto、LibXml2、libclang、Clang 静态库和 LLVM。两个 FULL 消费者各自引入对应后端和 `vulgen_headers`，均未链接 `vuldriver` 或 `vulcpp_frontend`。裁剪源码的外部 CORE 与 FULL 的计数器摘要一致。 |
+| A7 | 当时 MODEL 链接 `vulir_model` 和 `vul_common`，现已将文档层拆成独立的 `vulir_document`，由 `vulir_model` 传递链接。CORE 另链接 `vulcore`、Crypto、LibXml2、libclang、Clang 静态库和 LLVM。两个 FULL 消费者各自引入对应后端和 `vulgen_headers`，均未链接 `vuldriver` 或 `vulcpp_frontend`。裁剪源码的外部 CORE 与 FULL 的计数器摘要一致。 |
 
 最终串行验收开启 CIRCT，R1 至 R7 均通过。lite 为 103/103，full 为 103/103（57 个回归入口）。首轮 lite 曾发现组件模板漏写维度，另有一次在生成器重链接时启动测试失败。补齐模板输出并在构建结束后重新执行了完整 lite。
 

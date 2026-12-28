@@ -7,7 +7,7 @@
 #include <run.hpp>
 #include "header.uh"
 
-TOP("./Top.vul");
+TOP("./NeighborTop.vul");
 PROJECT(".");
 REQUEST(load, dims=[ROWS, COLS], ARG(Command) cmd);
 QUERY(snapshot, Board);

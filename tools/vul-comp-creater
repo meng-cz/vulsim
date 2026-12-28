@@ -1,0 +1,14 @@
+#!/bin/sh
+# Compatibility entry point for one release.
+echo 'vul-comp-creater is deprecated. Use vulcomp new --interactive instead.' >&2
+if [ "$#" -eq 0 ]; then
+    exec "$(dirname -- "$0")/vulcomp" new --interactive
+fi
+if [ "$#" -eq 1 ] && { [ "$1" = "-h" ] || [ "$1" = "--help" ]; }; then
+    echo 'Usage: vul-comp-creater'
+    echo 'Create a VUL component template in an interactive terminal.'
+    echo 'Use vulcomp new --interactive instead.'
+    exit 0
+fi
+echo 'Usage: vul-comp-creater' >&2
+exit 1

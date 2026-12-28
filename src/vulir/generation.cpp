@@ -2,11 +2,32 @@
 #include "module/instance.hpp"
 #include "component/generator_detail.hpp"
 
+#include <cstring>
 #include <fstream>
 
 namespace vulir::detail {
 namespace fs = std::filesystem;
 namespace {
+// Compact retained spans in place. A large .dbg file may repeat the staging
+// path a million times, so shifting the entire suffix on each hit is costly.
+template<class Length>
+void removePaths(string &bytes, const string &prefix, Length length) {
+    size_t read = 0, write = 0;
+    auto retain = [&](size_t end) {
+        if (read != write && end != read)
+            std::memmove(bytes.data() + write, bytes.data() + read, end - read);
+        write += end - read;
+        read = end;
+    };
+    for (auto pos = bytes.find(prefix); pos != string::npos; pos = bytes.find(prefix, read)) {
+        const auto count = length(read, pos);
+        retain(pos + (count == 0));
+        read += count;
+    }
+    retain(bytes.size());
+    bytes.resize(write);
+}
+
 // Runtime and component data can contain arbitrary bytes. Only rewrite the
 // compiler's own debug references to its short-lived staging directory.
 void relocate(string &bytes, const string &name, const fs::path &root) {
@@ -16,17 +37,25 @@ void relocate(string &bytes, const string &name, const fs::path &root) {
     if (name.ends_with(".sv")) {
         // CIRCT includes its temporary MLIR input in source location comments.
         const string folder = fs::temp_directory_path().generic_string() + "/rtlzz-circt-";
-        for (auto pos = bytes.find(folder); pos != string::npos; pos = bytes.find(folder,pos + 1)) {
-            auto end = bytes.find_first_not_of("0123456789-",pos + folder.size());
-            auto comment = bytes.rfind("//",pos);
-            if (comment != string::npos && bytes.find('\n',comment) > pos && end != string::npos &&
-                bytes.compare(end,12,"/input.mlir:") == 0)
-                bytes.erase(pos,end + 1 - pos);
-        }
+        bool comment = false;
+        removePaths(bytes, folder, [&](size_t start, size_t pos) -> size_t {
+            for (size_t i = start; i < pos; ++i) {
+                if (bytes[i] == '\n') comment = false;
+                if (i + 1 < pos && bytes[i] == '/' && bytes[i + 1] == '/') comment = true;
+            }
+            // The first slash of the match can complete "//". If removed,
+            // that pair no longer starts a comment for subsequent matches.
+            if (!comment && (pos == start || bytes[pos - 1] != '/')) return 0;
+            const auto end = bytes.find_first_not_of("0123456789-", pos + folder.size());
+            if (end == string::npos || bytes.compare(end, 12, "/input.mlir:") != 0) {
+                comment = true;
+                return 0;
+            }
+            return end + 1 - pos;
+        });
     }
     const string prefix = root.generic_string() + "/";
-    for (auto at = bytes.find(prefix); at != string::npos; at = bytes.find(prefix, at))
-        bytes.erase(at, prefix.size());
+    removePaths(bytes, prefix, [&](size_t, size_t) { return prefix.size(); });
 }
 
 GeneratedFiles collect(const fs::path &root, const ProjectStatus &validated, bool directory) {

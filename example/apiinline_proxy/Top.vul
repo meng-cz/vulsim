@@ -18,11 +18,15 @@ REGISTER(addr_reg, uint32_t) {
     addr_reg = 0;
 }
 
+REGISTER(read_valid, bool);
+
 TICK_IMPL() {
     uint32_t addr = addr_reg & (PROXY_MEM_SIZE - 1);
 
+    // The synchronous memories return the preceding cycle's requests.
+    uint32_t coeff = addr_reg.get() == 0 ? 0U : coeff_rom.readdata<0>().template to<uint32_t>();
     ProxyPayload payload;
-    payload.data = addr_reg + coeff_rom.readdata<0>().template to<uint32_t>();
+    payload.data = addr_reg + coeff;
     payload.meta.tag = static_cast<uint8_t>(addr);
     payload.meta.valid = true;
 
@@ -44,14 +48,11 @@ TICK_IMPL() {
     PayloadPair pair;
     pair[0] = payload;
     pair[1] = payload;
-    pair[1].data = bank_mem.readdata<1>().data + coeff_rom.readdata<1>().template to<uint32_t>();
+    if (addr_reg.get() != 0) {
+        pair[1].data = bank_mem.readdata<1>().data + coeff_rom.readdata<1>().template to<uint32_t>();
+    }
     if (mp_q.enqreqdy() >= 2) {
         mp_q.enqnext(pair, 2);
-    }
-    if (mp_q.deqvalid() > 0) {
-        PayloadPair popped = mp_q.front(2);
-        rw_mem.req(addr, popped[0], true);
-        mp_q.deqnext(1);
     }
     if (addr == 3) {
         mp_q.clrnext();
@@ -60,12 +61,25 @@ TICK_IMPL() {
     bank_mem.readreq<0>(addr);
     bank_mem.readreq<1>((addr + 1) & (PROXY_MEM_SIZE - 1));
 
+    // A successful echo owns the shared port. Otherwise alternate queue
+    // writes and reads so that each address can be checked after a write.
     ProxyPayload echoed;
-    if (emit_payload(payload, echoed)) {
+    bool accepted = emit_payload(payload, echoed);
+    bool read = !accepted && addr_reg.get() != 0 && (addr & 1U) == 0;
+    if (accepted) {
         rw_mem.req((addr + 1) & (PROXY_MEM_SIZE - 1), echoed, true);
+    } else if (read) {
+        rw_mem.req(addr, payload, false);
+    } else if (mp_q.deqvalid() > 0) {
+        PayloadPair popped = mp_q.front(2);
+        rw_mem.req((addr + 1) & (PROXY_MEM_SIZE - 1), popped[0], true);
+        mp_q.deqnext(1);
     }
 
-    ProxyPayload rw_read = rw_mem.readdata();
-    done(rw_read.data + coeff_rom.readdata<0>().template to<uint32_t>());
+    if (read_valid.get()) {
+        ProxyPayload rw_read = rw_mem.readdata();
+        done(rw_read.data + coeff);
+    }
+    read_valid.setnext(read);
     addr_reg.setnext(addr_reg + 1);
 }

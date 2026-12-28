@@ -2,6 +2,8 @@
 #include <defhelper.hpp>
 #include <run.hpp>
 
+TOP("Top.vul");
+
 SERVICE(mixed,
     ARG(uint32_t) lhs,
     RESP(uint32_t) result,

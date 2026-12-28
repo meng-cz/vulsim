@@ -50,19 +50,19 @@ VULIDE、自动化测试、IP核库、更多示例项目等正在规划中。
 - [14. VulCPP 多端口编号池 IDPOOL](./doc/userguide/14-idpool.md)
 - [15. 分频时钟、独立时钟域与 ASYNCQUEUE](./doc/userguide/15-asyncqueue.md) · [嵌套分频示例](./example/asyncqueue/Top.vul) · [独立时钟 CDC 示例](./example/cdc/Main.utb)
 
-开发工具链或编辑器时，可查阅 [VULIR 工程接口](./doc/vulir/README.md)、[设计组件表](./doc/vulir/02-components.md)和[工程操作表](./doc/vulir/03-operations.md)。
+开发工具链或编辑器时，可查阅 [VULIR 工程接口](./doc/vulir/README.md)、[设计组件表](./doc/vulir/02-components.md)、[工程操作表](./doc/vulir/03-operations.md)和[声明交换格式](./doc/vulir/10-exchange.md)。
 
 介绍PPT：[Vul（泺源）项目介绍与工作整理](./doc/LuoYuan20260708-FULL.pdf)
 
 ## 依赖
 
-基于 CMake 构建系统，支持 Linux 平台，Windows 下仍需测试。依赖 CMake 3.20 及以上版本，LLVM/Clang 18、OpenSSL 和 libxml2 的开发包、Python 3.10 以上版本，以及预制件终端向导所用的 ncurses 宽字符开发库。
+基于 CMake 构建系统，支持 Linux 平台，Windows 下仍需测试。只转换 VulCPP 或编辑 VULIR 时，可以直接使用[独立构建](#独立转换-vulcpp)。默认完整构建依赖 CMake 3.20 及以上版本、C++20、LLVM/Clang 18、OpenSSL 和 libxml2 的开发包、Python 3.10 及以上版本。仅预制件终端向导需要 Python 的 `curses` 模块。
 
 安装环境（以 Ubuntu / apt 工具为例，如果发行版仓库已经提供 LLVM 18）：
 
 ```bash
 sudo apt update
-sudo apt install git gcc g++ make cmake libncurses-dev libxml2-dev libssl-dev python3 \
+sudo apt install git gcc g++ make cmake libxml2-dev libssl-dev python3 \
     llvm-18-dev clang-18 libclang-18-dev
 ```
 
@@ -74,7 +74,7 @@ sudo apt install wget gnupg software-properties-common
 wget https://apt.llvm.org/llvm.sh
 chmod +x llvm.sh
 sudo ./llvm.sh 18
-sudo apt install git gcc g++ make cmake libncurses-dev libxml2-dev libssl-dev python3 llvm-18-dev clang-18 libclang-18-dev
+sudo apt install git gcc g++ make cmake libxml2-dev libssl-dev python3 llvm-18-dev clang-18 libclang-18-dev
 ```
 
 安装后可检查版本：
@@ -124,6 +124,21 @@ circt-opt --help | grep -E -- 'comb-assume-two-valued|comb-int-range-narrowing|c
 
 ## 构建
 
+### 独立转换 VulCPP
+
+在主仓库根目录运行以下命令。独立前端只需 CMake 3.20 及以上版本、C++20 编译器和构建工具，使用仓库随附的 JSON 头文件，无需初始化子模块。
+
+```bash
+cmake -S . -B build-frontend -DVUL_BUILD_PROFILE=FRONTEND
+cmake --build build-frontend --target vulcpp2ir --parallel 4
+build-frontend/vulcpp2ir -m example/prodcon/Main.utb -o build-frontend/prodcon.vulir.json
+build-frontend/vulcpp2ir --unit example/prodcon/Consumer.vul -o build-frontend/consumer.vulir.json
+```
+
+第一条转换命令导出工程内全部本地模块，第二条仅导出 Consumer。文件保留未求值的声明、代码、来源和外部引用。独立读取程序链接 `vulir_document` 即可。见[命令行、JSON Schema 和读回示例](doc/vulir/10-exchange.md)。只做内存编辑可选 `MODEL`，需要展开和重放可选 [`CORE`](doc/vulir/07-snapshot.md)。
+
+### 完整构建（默认 FULL）
+
 初始化 git 目录与 submodule：
 
 ```bash
@@ -146,6 +161,8 @@ make -j8
 在 `build/` 目录下，可用 `cmake --build . --target vulsimgen --parallel 8` 单独构建仿真生成器，或将目标换成 `vulrtlgen` 单独构建 RTL 生成器。默认构建会按文件依赖更新运行库、示例、文档和 `install/` 下的安装包。只需更新安装包及其依赖时可指定 `--target copy_install_dir`。
 
 构建完成后会在 `build` 目录下生成如下文件：
+- `vulcpp2ir` 将 VulCPP 文件或工程转换为 `.vulir.json`。默认构建也将它复制到 `build/install/`。
+- [`vulbuild` 和 `vulserver`](doc/vulir/11-build.md) 从工程 VULIR 生成仿真或 RTL。服务还可直接装入 VulCPP，导出目标快照，交给独立进程离线重放。
 - `vulsimgen`：VulCPP 仿真代码生成工具，用于将 VulCPP 项目转换为可执行的仿真代码
 - `vulrtlgen`：VulCPP RTL 代码生成工具，用于将 VulCPP 项目转换为可综合的 RTL 代码
 - `vul-signal-tracer` 根据生成的模块名和信号名[反查 VUL 源码位置](doc/userguide/9-debugging.md#3-从-rtl-信号反查-vul-源码)。需要保留普通模式的 `*.sv.signals` 文件。
@@ -156,6 +173,7 @@ make -j8
 - `vulcomp` 与 `vulcomp-core` 用于组件预览、校验、生成、打包和独立测试。运行 `./vulcomp inspect FIFO -C example-component --param DEPTH=16 --json` 查看实例接口，生成器 SDK 位于 `sdk/`。[结构体 FIFO](example/component_v1/typed_fifo/Top.vul) 展示参数表达式、用户定义类型和[发布差分测试](doc/userguide/components/02-usage.md#表达式和自定义类型)。
 - 编写 Python 生成器时，推荐用 [SDK 对象](doc/userguide/components/09-protocol-v1.md#python-sdk) 返回公开接口 `VulInterface` 和行为实现 `VulModule`。可以从 [GeneratedCounter](example-component/GeneratedCounter/generate.py) 的动态查询开始，也可以用 `build/vulcomp new Stage --template generator` 创建带静态接口的模板。
 - 新建预制件可以运行 `build/vulcomp new Stage`，在生成的接口、行为和测试台里分别维护规格、方法体和预期值。运行 `build/vulcomp check Stage` 验证编译，运行 `build/vulcomp diff Stage` 对比三个后端。用 `build/vulcomp diff TaggedRegister -C example-component --matrix -j2` 体验[跨类型差分测试](example-component/TaggedRegister/README.md)。
+- 自定义参数和端口时，在交互式终端运行 `build/vulcomp new --interactive` 打开[创建向导](doc/userguide/components/05-stubs.md#4-用终端向导创建模板)。预览后确认写入仿真骨架和可选的 RTL 骨架。旧命令 `vul-comp-creater` 作为兼容脚本保留一个发布周期。
 - `example-component` 包含可通过 `-c` 或 `-C` 导入的预制件。[StepCounter 示例](example/component_variants/README.md) 展示同一个数组的不同元素如何选择独立的仿真和 RTL 实现。[AsyncRelay 示例](doc/userguide/components/06-implementations.md#异步时钟域预制件) 展示独立时钟域预制件的双向队列接口。
 
 ## 运行示例：
@@ -212,6 +230,8 @@ cd rtlout
 
 
 ## 回归测试
+
+完整构建后可在项目根目录运行 `python3 regression/vulcpp2ir.py`，检查裁剪构建、单元和工程导出、独立读回及 prodcon 的事务一致性。
 
 
 也可以在项目根目录运行回归脚本。脚本会先配置并构建工具。

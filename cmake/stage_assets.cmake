@@ -67,14 +67,22 @@ file(GLOB component_scripts CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_D
 list(FILTER examples EXCLUDE REGEX "/__pycache__/|[.]py[co]$")
 list(FILTER sdk_files EXCLUDE REGEX "/__pycache__/|[.]py[co]$")
 vul_stage_assets(copy_project_dirs ${examples})
-vul_stage_assets(component_tools tools/vul_pipeline_profile.py ${sdk_files} tools/vulcomp ${component_scripts})
+# The retired executable can be newer than the compatibility script. On
+# upgrade replace existing copies by content, leaving identical files untouched.
+foreach(dir IN ITEMS "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/install")
+    if(EXISTS "${dir}/vul-comp-creater")
+        configure_file(tools/vul-comp-creater "${dir}/vul-comp-creater" COPYONLY)
+    endif()
+endforeach()
+vul_stage_assets(component_tools tools/vul_pipeline_profile.py ${sdk_files}
+    tools/vulcomp tools/vul-comp-creater ${component_scripts})
 
-add_dependencies(vulsimgen copy_config copy_vullib component_tools)
-add_dependencies(vulrtlgen copy_config copy_vullib component_tools)
+foreach(tool IN ITEMS vulsimgen vulrtlgen vulbuild vulserver)
+    add_dependencies(${tool} copy_config copy_vullib component_tools)
+endforeach()
 add_dependencies(vulcomp-core component_tools copy_project_dirs copy_vullib)
-add_dependencies(vul-comp-creater vulcomp-core component_tools)
 
-foreach(tool IN ITEMS vulsimgen vulrtlgen vul-signal-tracer vul-comp-creater vulcomp-core)
+foreach(tool IN ITEMS vulcpp2ir vulsimgen vulrtlgen vulbuild vulserver vul-signal-tracer vulcomp-core)
     set(package "${CMAKE_CURRENT_BINARY_DIR}/install/${tool}${CMAKE_EXECUTABLE_SUFFIX}")
     add_custom_command(OUTPUT "${package}"
         COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${tool}>" "${package}"
