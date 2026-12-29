@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 
+namespace vulir::binding { struct Identity; }
 namespace vulcpp {
 // Resolved project search boundaries. No backend, specialization state or
 // executable component providers are needed to read a project.
@@ -33,6 +34,9 @@ struct ConversionResult {
 // Explicit roles must be Module, Interface, Header or Harness.
 ConversionResult convertUnit(const std::filesystem::path &file,
                              std::optional<vulir::FileRole> role = {});
+
+// A manifest supplies the name and read mode independently of the filename.
+ConversionResult convertPackageUnit(const std::filesystem::path &, const vulir::binding::Identity &);
 
 // Read the entry and every local module, without binding external imports.
 ConversionResult convertProject(const std::string &project_dir, const std::string &top_file_path,

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "emission/names.hpp"
 #include "detail.hpp"
 #include "common.hpp"
 #include "emission/headers.hpp"
@@ -28,7 +29,7 @@ void _procConstAndBundle(RTLGenContext &ctx, vector<string> &config_header) {
     // A per-module header keeps real int64_t constants in scope for helpers,
     // pipeline computations and resets without rewriting member identifiers.
     if (!ctx.local_configlib.empty()) {
-        const auto path = std::filesystem::path(ctx.module.rtlConcreteHlsPath()).filename().string();
+        const auto path = std::filesystem::path(emission::rtlConcreteHlsPath(ctx.module)).filename().string();
         vulDebugAppendLine(ctx.hls_header, ctx.hls_header_debug, "#include \"" + path + ".config.hpp\"\n");
         config_header = {"#pragma once\n", "#include <cstdint>\n"};
         for (const auto &[name, value] : ctx.local_configlib) {

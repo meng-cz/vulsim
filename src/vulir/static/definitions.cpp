@@ -71,8 +71,7 @@ Json captureImplementation(Writer &w, const Instance &m, bool sim, const Json &p
             pins.push_back({{"kind","tie"},{"physical",pin},{"value",mapping == "1'b1"}});
     for (const auto &[pin,shape] : def.inactive_pins)
         pins.push_back({{"kind","inactive"},{"physical",pin},{"input",shape.input},{"array",shape.array}});
-    bool legacy = m.component ? m.component->package->legacy : def.legacy;
-    return {{"kind","externalSV"},{"module",def.rtl_module},{"legacy",legacy},{"pins",pins},
+    return {{"kind","externalSV"},{"module",def.rtl_module},{"legacy",def.legacy},{"pins",pins},
             {"parameters",captureConfig(def.rtl_parameters)},{"dependencies",deps}};
 }
 } // namespace
@@ -98,7 +97,8 @@ void captureDefinitions(Json &root, const VulStaticProject &project, const Nodes
         d["implementation"] = captureImplementation(w,m,sim,d.at("ports"),table.types);
         // File owners are filled after D assignment. Include the associated
         // compilation unit's logical directory in the comparison here.
-        const string unit = m.component ? m.component->package->outputPath().generic_string() : "";
+        const auto component = project.selection(m);
+        const string unit = component ? component->package->outputPath().generic_string() : "";
         auto [it,fresh] = ids.try_emplace(std::make_pair(unit,d.dump()),"D" + std::to_string(definitions.size()));
         if (fresh) definitions.push_back(std::move(d));
         root.at("instances").at(i)["definition"] = it->second;

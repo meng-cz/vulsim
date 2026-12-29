@@ -213,15 +213,15 @@ PinShapes elaborate(const Package &pkg, const Implementation &impl, const fs::pa
 }
 } // namespace
 
-void validateSV(const Instance &m, const Definition &def, const Json &request) {
-    const auto &pkg = *m.component->package;
+void validateSV(const Instance &m, const Definition &def, const Json &request, const Selection &selected) {
+    const auto &pkg = *selected.package;
     if (pkg.legacy) return;
     auto dir = detail::temporaryDirectory(fs::temp_directory_path());
     auto top = "VulCheck" + std::to_string(def.id.value);
     const auto wrapper = *dir / "validate.sv";
     try {
         auto expected = writeWrapper(def,request.at("spec"),wrapper,top);
-        auto actual = elaborate(pkg,m.component->implementation,*dir,wrapper,top);
+        auto actual = elaborate(pkg,selected.implementation,*dir,wrapper,top);
         for (const auto &[name,direction] : expected) {
             auto it = actual.find(name);
             if (it == actual.end()) throw VulException("missing pin " + name);

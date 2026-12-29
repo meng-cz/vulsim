@@ -2,7 +2,7 @@
 
 [目录](README.md) · [上一章](10-exchange.md) · [快照格式和依赖](07-snapshot.md)
 
-`vulbuild` 从一份工程 VULIR 或一个构建快照生成工程。`vulserver` 在本地进程内保留当前设计，接受 VulCPP 和工程 VULIR，支持重复生成和导出快照。服务通过标准输入和输出通信，不监听网络端口。只使用可信的请求、设计、资源、预制件和快照。请求可以访问本地文件，生成工程可以包含用户代码。
+`vulbuild` 从工程 Draft、BuildSnapshot 或 [Static](12-static.md) 生成工程。`vulserver` 在本地进程内保留当前设计，接受 VulCPP 和工程 VULIR，支持重复生成和导出 BuildSnapshot。服务通过标准输入和输出通信，不监听网络端口。只使用可信的请求、设计、资源、预制件和快照。请求可以访问本地文件，生成工程可以包含用户代码。
 
 ## 安装与直接生成
 
@@ -25,9 +25,13 @@ work=$(mktemp -d)
 
 `--ir FILE` 读取[工程声明文档](10-exchange.md)，不从来源表重读工程或查找缺失模块。`--unit` 导出的独立单元缺少工程入口，不能直接构建。必须指定 `--backend sim|rtl|circt` 和 `-o/--out DIR`。仿真需要测试台，RTL 可以只指定顶层。CIRCT 需要 PATH 中的 `circt-opt`。生成与导出的目标目录须为新目录或空目录，不能与组件包重叠。命令失败返回非零退出码，诊断写入标准错误。
 
+加 `--emit-static` 可从 Draft [正式冻结](12-static.md#冻结与生成)，读回候选并试生成成功后发布。单独捕获 `Valid` 候选用 [`vulir2static`](13-staticizer.md)。两者都能用 `vulbuild --static DIR -o OUT` 继续生成。`--static` 和 `--snapshot` 互斥，均只能再指定输出目录。
+
 ## 绑定预制件和 ROM
 
 - `-c/--component PATH` 导入单个模块、包目录或归档，`-C/--component-lib DIR` 搜索预制件库。两者均可重复使用。工具不自动授权预制件生成器。
+- `vulbuild --ir` 普通生成和正式冻结默认用文本读取器加载包内单元。一旦给出任意一份 `--unit-binding FILE`，两种操作都只使用[预转换单元](13-staticizer.md#包单元绑定)，缺少匹配项即报错。独立 `vulir2static` 始终只用预转换单元，即使由 FULL 构建也一样。
+- `--trust DIR` 或 `--trust DIGEST` 授权已审查的生成器，`--cache DIR` 设置缓存，见[动态接口和生成实现](13-staticizer.md#动态接口和生成实现)。`--vullib DIR`、`--config-dir DIR` 覆盖运行库和配置目录。`--header NAME=FILE` 绑定[私有驱动头](12-static.md#测试驱动的私有头)。
 - `--asset SLOT=PATH` 为一个 ROM 资源槽指定文件，可重复指定不同槽。槽名见文档的 `document.imports` 中 `kind` 为 `asset` 的记录。只需为实际使用的 ROM 提供映射。显式文件在加载时复制到临时目录，输出沿用文件名。两个不同文件若同名会冲突，需要先为它们选择不同的文件名。
 
 以下示例从仓库根目录运行。[SimCounter 原包](../../example-component/SimCounter/manifest.json)只支持仿真，使用 `-C example-component` 生成 RTL 会报告缺少实现。需要双后端时可分别用 `-c example/component_v1/SimCounter.vul` 指定[单文件实现](../../example/component_sim_only/README.md)。

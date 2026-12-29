@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "vulir/static/names.hpp"
 #include "vulir/static/capture_bridge.hpp"
 #include "project.h"
 #include "component/package.hpp"
@@ -64,16 +65,17 @@ void checkSummary(const Instance &m, Definition &def, const Json &summary) {
 
 } // namespace
 
-void bindExternal(Instance &m, Definition &def, const Json &request, const vector<VulParameterSchema> &) {
-    const auto &pkg = *m.component->package;
-    const auto &impl = m.component->implementation;
+void bindExternal(Instance &m, Definition &def, const Json &request, const Selection &selected) {
+    const auto &pkg = *selected.package;
+    const auto &impl = selected.implementation;
     const auto &meta = impl.metadata->value;
     if (def.external()) {
         def.rtl_module = impl.rtl_module;
         def.pins = impl.ports;
         bindSVShapes(def,impl,request);
         if (pkg.legacy) def.rtl_parameters = m.bindings.parameters;
-        validateSV(m,def,request);
+        def.legacy = pkg.legacy;
+        validateSV(m,def,request,selected);
     } else {
         if (!m.async_ports.empty()) throw VulException("E_TIMING: use a VUL wrapper for model ASYNC ports");
         if (!meta.contains("class") || !isValidIdentifier(meta.at("class").get<string>()))
@@ -94,10 +96,10 @@ void bindExternal(Instance &m, Definition &def, const Json &request, const vecto
     }
 }
 
-void bindModel(Instance &m, const Definition &def, const Json &, const vector<VulParameterSchema> &schema) {
-    const auto &impl = m.component->implementation;
+void bindModel(Instance &m, const Definition &def, const Selection &selected, const vector<VulParameterSchema> &schema) {
+    const auto &impl = selected.implementation;
     const auto &meta = impl.metadata->value;
-    const auto &pkg = *m.component->package;
+    const auto &pkg = *selected.package;
     m.simulation_headers.push_back((pkg.outputPath()/impl.source).generic_string());
     auto model = meta.at("class").get<string>();
     if (!pkg.artifact_key.empty()) model = "::" + detail::modelScope(pkg) + "::" + model;
@@ -177,9 +179,10 @@ void checkExternalNames(const VulStaticProject &project) {
     const auto nodes = vulir::statics::preorder(project);
     for (const auto &node : nodes) {
         if (!node->definition->external()) continue;
-        const auto &impl = node->component->implementation;
-        auto file = node->component->package->root / impl.source;
-        if (!names.contains(impl.rtl_module) && !node->component->package->legacy)
+        const auto selected = project.selection(*node);
+        const auto &impl = selected->implementation;
+        auto file = selected->package->root / impl.source;
+        if (!names.contains(impl.rtl_module) && !selected->package->legacy)
             throw VulException("E_INTERFACE: missing SV module " + impl.rtl_module + " in " + file.string());
         declare(impl.rtl_module,file);
     }
@@ -197,10 +200,10 @@ void checkExternalNames(const VulStaticProject &project) {
     for (const auto &node : nodes) {
         const bool first = seen.emplace(node->normalizedInstancePath()).second;
         if (node->definition->external()) continue;
-        const auto base = node->simClassName();
+        const auto base = node->definitionBase();
         if (first) check(*node, base);
         else {
-            const auto prefix = base + "__v";
+            const auto prefix = base + vulir::statics::variantPrefix;
             auto it = names.lower_bound(prefix);
             possible |= it != names.end() && it->first.starts_with(prefix);
         }
@@ -220,7 +223,7 @@ void checkExternalNames(const VulStaticProject &project) {
     for (size_t i = 0; i < nodes.size(); ++i) {
         const auto variant = rows[i].at("variant").get<uint32_t>();
         if (variant && !nodes[i]->definition->external())
-            check(*nodes[i], nodes[i]->simClassName() + "__v" + std::to_string(variant));
+            check(*nodes[i], vulir::statics::variantName(nodes[i]->definitionBase(), variant));
     }
 }
 } // namespace vulcomponent

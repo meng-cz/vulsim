@@ -7,7 +7,7 @@
 
 #include "errormsg.hpp"
 #include "module/resources.hpp"
-#include "vulir/emission.hpp"
+#include "vulir/emit_options.hpp"
 #include <fstream>
 
 namespace vulresource {

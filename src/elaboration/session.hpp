@@ -37,11 +37,11 @@ struct Source {
 
 Json describeInterface(const Instance &, const VulStaticBundleLib &, const Package *);
 Json describeParameters(UnitView);
-void bindExternal(Instance &, Definition &, const Json &, const vector<VulParameterSchema> &);
-void bindModel(Instance &, const Definition &, const Json &, const vector<VulParameterSchema> &);
+void bindExternal(Instance &, Definition &, const Json &, const Selection &);
+void bindModel(Instance &, const Definition &, const Selection &, const vector<VulParameterSchema> &);
 Json svPins(const Json &spec);
 void bindSVShapes(Definition &, const Implementation &, const Json &);
-void validateSV(const Instance &, const Definition &, const Json &request);
+void validateSV(const Instance &, const Definition &, const Json &request, const Selection &);
 void checkExternalNames(const VulStaticProject &);
 void checkDependencies(const Instance &);
 
@@ -51,8 +51,9 @@ class BuildSession {
     vulir::UnitLookup lookup;
     PackageReader read_package;
     vulir::detail::Archive *archive;
-    std::map<std::tuple<string, fs::path, FileRole, string>, vulir::Design> package_units;
-    UnitView packageUnit(const string &, const fs::path &, FileRole, const Selection * = nullptr);
+    std::map<std::tuple<string, string, FileRole, string, string>, vulir::Design> package_units;
+    UnitView packageUnit(const string &, const fs::path &, FileRole, const Selection * = nullptr,
+                         const string &semanticKey = {});
     BuildTarget target;
     const InstanceSelector selector;
     Generators generators;
@@ -61,6 +62,7 @@ class BuildSession {
     struct Draft {
         fs::path public_file;
         VulBoundModule module;
+        string semanticKey;
     };
     using ParseKey = std::tuple<string, VulArguments, bool, string>;
     std::map<ParseKey, Draft> drafts;
@@ -94,7 +96,7 @@ class BuildSession {
 public:
     BuildSession(VulStaticProject &, const Imports &, VulComponentBackend,
                  vulir::UnitLookup lookup = {}, PackageReader reader = {}, vulir::detail::Archive *archive = nullptr);
-    UnitView publicUnit(const Package &, const fs::path & = {});
+    UnitView publicUnit(const Package &, const fs::path & = {}, const string &semanticKey = {});
     PackagePtr load(const string &);
     uint32_t elaborate(const shared_ptr<Instance> &, const VulArguments &, const string &library = {});
     void collect();

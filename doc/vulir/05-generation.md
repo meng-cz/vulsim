@@ -38,7 +38,7 @@
 [Core](../../src/vulir/project.cpp) 先检查完整文档，再根据入口绑定参数和展开实例。三个常见的依赖来源如下。
 
 - **模块**。优先在文档中按模块名查找。缺失时使用 `p.setLookup(lookup)` 配置的 [UnitLookup](../../src/vulir/input.hpp)。回调按逻辑名返回 `optional<UnitView>`，Core 在下次调用前复制读取结果。自定义提供者需保证借用在复制结束前有效。`p.lookup()` 可读取当前回调。
-- **头文件和预制件**。[头文件绑定](../../src/vulir/headers.cpp) 按依赖顺序进行，同一头文件先计算常量再求值类型。`options.imports` 提供组件和库，`options.packages` 提供包内单元读取器。文档中的 `component` 和 `library` 槽必须与 `imports.slots` 的名称和种类匹配。
+- **头文件和预制件**。[头文件绑定](../../src/vulir/headers.cpp) 按依赖顺序进行，同一头文件先计算常量再求值类型。`options.imports` 提供组件和库，`options.packages` 提供包内单元读取器。可用[预转换单元](13-staticizer.md#外部-cmake-工程)，或实现接收 [PackageRequest](../../src/component/package.hpp) 的回调，按逻辑路径、角色、实现和请求键返回 `Design`。文档中的 `component` 和 `library` 槽必须与 `imports.slots` 的名称和种类匹配。
 - **ROM 资源**。即使 ROM 位于未选中的分支，语法检查也要求 `attrs["init"]` 指向已声明的 `asset` 槽。只有展开到该 ROM 时才需要 `Environment.assets` 提供实际绑定。原生 VULIR 的路径相对工程目录精确读取。文本导入的裸文件名允许在工程目录递归发现，显式带目录的路径不回退。包内相对路径按所选实现或私有模块所在目录解析。绑定的字节同时供文件复制与发布 RTL 初始化使用。相同输出名对应不同内容会报错。
 
 Core 先选择 `VERSION`，再在特化时计算 `WHEN`。特化生成 `VulBoundModule`，随后创建静态实例。未选中的版本和分支不贡献实例，编辑操作仍作用于原始声明树。
@@ -47,7 +47,7 @@ Core 先选择 `VERSION`，再在特化时计算 `WHEN`。特化生成 `VulBound
 
 ## 配置生成器
 
-[BuildOptions](../../src/vulir/project.hpp) 继承 [EmitOptions](../../src/vulir/emission.hpp)。以下选项均作用于单次调用。
+[BuildOptions](../../src/vulir/project.hpp) 继承 [EmitOptions](../../src/vulir/emit_options.hpp)。以下选项均作用于单次调用。[独立捕获](13-staticizer.md#外部-cmake-工程)也使用这些选项。
 
 | 选项 | 缺省值 | 用途 |
 | --- | --- | --- |
@@ -76,6 +76,6 @@ Core 先选择 `VERSION`，再在特化时计算 `WHEN`。特化生成 `VulBound
 
 写回磁盘时，为每个相对路径创建父目录，以二进制方式按完整长度写入内容，再恢复 `executables` 中各文件的执行权限。资源可能含有零字节。[生成回归](../../regression/vulir_generation.cpp) 的 `materialize` 演示了完整步骤。
 
-[文件收集](../../src/vulir/generation.cpp) 使用独立临时目录，复用命令行的生成流程。收集普通文件时会去掉编译器调试信息中的临时路径前缀。返回或异常退出时释放临时目录。设置 `VULCOMP_FAILURE_DIR` 时，[临时目录管理器](../../src/component/package.cpp) 会尝试保留副本。内存接口无需输出目录，命令行仍写到 `-o` 指定的路径。
+[文件收集](../../src/vulir/delivery.cpp) 使用独立临时目录，复用命令行的生成流程。收集普通文件时会去掉编译器调试信息中的临时路径前缀。返回或异常退出时释放临时目录。设置 `VULCOMP_FAILURE_DIR` 时，[临时目录管理器](../../src/component/package.cpp) 会尝试保留副本。内存接口无需输出目录，命令行仍写到 `-o` 指定的路径。
 
 [目录](README.md) · [上一章](04-validation.md) · [下一章](06-example.md)

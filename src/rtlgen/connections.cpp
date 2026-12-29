@@ -12,9 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "emission/names.hpp"
 #include "detail.hpp"
+#include "apiinline/render.hpp"
 #include "common.hpp"
-#include "port_shape.h"
+#include "emission/ports.hpp"
 #include "module/definition.hpp"
 #include <map>
 #include <set>
@@ -134,7 +136,7 @@ void _procChildrenAndConnection(RTLGenContext &ctx) {
                                std::make_move_iterator(lines.end()));
             continue;
         }
-        ctx.rtl_inst.push_back(child.rtlConcreteClassName() + " " + instance + " (\n");
+        ctx.rtl_inst.push_back(emission::concreteClassName(child) + " " + instance + " (\n");
         for (size_t idx = 0; idx < bindings.size(); ++idx) ctx.rtl_inst.push_back("  " + bindings[idx] + (idx + 1 == bindings.size() ? "" : ",") + "\n");
         ctx.rtl_inst.push_back(");\n");
     }

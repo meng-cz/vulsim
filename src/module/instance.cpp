@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "instance.hpp"
+#include "vulir/static/names.hpp"
 #include "errormsg.hpp"
 #include <algorithm>
 
@@ -103,50 +104,6 @@ bool VulStaticModuleInstance::inArray() const {
     return p && p->inArray();
 }
 
-string VulStaticModuleInstance::definitionSuffix() const {
-    return definition_variant ? "__v" + std::to_string(definition_variant) : "";
-}
-
-string VulStaticModuleInstance::simClassName() const {
-    string name = module_name;
-    for (const auto &inst : normalizedInstancePath()) {
-        name += "_" + inst;
-    }
-    return name;
-}
-
-string VulStaticModuleInstance::simConcreteClassName() const {
-    return simClassName() + definitionSuffix();
-}
-
-string VulStaticModuleInstance::rtlConcreteClassName() const {
-    return simConcreteClassName();
-}
-
-namespace {
-string generatedPath(const VulStaticModuleInstance &module) {
-    string path;
-    for (const auto &name : module.normalizedInstancePath()) path += "/" + name;
-    return path.substr(1);
-}
-} // namespace
-
-string VulStaticModuleInstance::simDeclPath() const {
-    return generatedPath(*this) + ".decl.hpp";
-}
-
-string VulStaticModuleInstance::simImplPath() const {
-    return generatedPath(*this) + ".impl.hpp";
-}
-
-string VulStaticModuleInstance::rtlSvPath() const {
-    return generatedPath(*this) + ".sv";
-}
-
-string VulStaticModuleInstance::rtlConcreteHlsPath() const {
-    return generatedPath(*this) + definitionSuffix() + ".logic.cpp";
-}
-
-string VulStaticModuleInstance::rtlConcreteSvPath() const {
-    return generatedPath(*this) + definitionSuffix() + ".sv";
+string VulStaticModuleInstance::definitionBase() const {
+    return vulir::statics::definitionBase(module_name, normalizedInstancePath());
 }

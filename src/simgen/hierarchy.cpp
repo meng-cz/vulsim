@@ -12,14 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "emission/names.hpp"
 #include "detail.hpp"
-#include "port_shape.h"
+#include "emission/ports.hpp"
 #include <algorithm>
 
 namespace simgen::detail {
 
 string wrapperName(const VulStaticModuleInstance &node, const string &port) {
-    return "__wrapper_" + (node.inArray() ? node.simConcreteClassName() : node.instance_path.back()) + "_" + port;
+    return "__wrapper_" + (node.inArray() ? emission::concreteClassName(node) : node.instance_path.back()) + "_" + port;
 }
 
 namespace {

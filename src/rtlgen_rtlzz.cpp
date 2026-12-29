@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "emission/names.hpp"
 #include "rtlgen.h"
 #include "rtlgen/common.hpp"
 #include "type.h"
@@ -262,13 +263,13 @@ LogicRTLResult appendLogicRTL(
         if (!release) vulDebugWriteMapToFile(vulDebugBuildGeneratedMap(unit.debug), path + ".dbgmap");
         const string step = "pipeline " + unit.name + ": latency=" + std::to_string(unit.latency) + (use_circt ? ", CIRCT" : ", native RTLZZ");
         if (defaults.progress_callback) defaults.progress_callback(step);
-        else std::cerr << "[vulrtlgen] module " << module.rtlConcreteClassName() << ": " << step << "\n";
+        else std::cerr << "[vulrtlgen] module " << emission::concreteClassName(module) << ": " << step << "\n";
         auto compiled = generateLogicRTLWithRTLzz(path, unit.top_function, unit.bindings, config);
         if (!compiled.ok) {
             LogicRTLResult error;
             error.ok = false;
             error.error = sourceDiagnostic(compiled, unit.debug, module) +
-                          "Pipeline '" + unit.name + "' in " + module.rtlConcreteClassName() + ": " + compiled.error;
+                          "Pipeline '" + unit.name + "' in " + emission::concreteClassName(module) + ": " + compiled.error;
             error.error += "\nPipeline source: " + unit.declaration_loc.file + ":" + std::to_string(unit.declaration_loc.line);
             if (compiled.error_line) error.error += "\nGenerated source: " + generatedLocation(path, compiled);
             error.error_debug_codelines = std::move(compiled.error_debug_codelines);
@@ -319,8 +320,8 @@ LogicRTLResult appendLogicRTL(
         LogicRTLResult out; out.debug_codelines = std::move(pipeline_debug); out.output_reset_values = std::move(output_reset_values); return out;
     }
 
-    VulErrorContextGuard rtlzz_err("running RTLzz for logic submodule: " + module.rtlConcreteClassName());
-    const auto logic_module_name = LogicSubModuleName(module.rtlConcreteClassName());
+    VulErrorContextGuard rtlzz_err("running RTLzz for logic submodule: " + emission::concreteClassName(module));
+    const auto logic_module_name = LogicSubModuleName(emission::concreteClassName(module));
     auto logic_rtl = generateLogicRTLWithRTLzz(logic_hls_filepath, logic_module_name, result.logic_port_bindings, defaults);
     if (!logic_rtl.ok) {
         LogicRTLResult out;

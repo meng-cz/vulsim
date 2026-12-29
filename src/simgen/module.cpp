@@ -12,7 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "emission/names.hpp"
 #include "detail.hpp"
+#include "driver_contract.hpp"
 #include "module/stage_sites.hpp"
 #include "module/definition.hpp"
 #include "debugmap.hpp"
@@ -203,12 +205,8 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
 
     vector<string> decl = genHeaderPrelude();
     VulDebugLocs decl_debug;
-    decl.push_back("#include \"common.h\"\n");
-    decl.push_back("#include \"header.hpp\"\n");
-    decl.push_back("#include \"vullib.h\"\n");
     const bool array = mod.inArray();
     const bool mixed = ctx.parent_types.size() > 1;
-    if (mixed) decl.push_back("#include <variant>\n");
     const auto latency = mod.maxRequestPipelineLatency();
     const bool scheduled = latency > 1;
     const bool local_clock = scheduled && mod.clockBoundary();
@@ -217,12 +215,7 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
             std::to_string(latency) + "};\n");
         impl_sys_reset_field.push_back("__vul_tasks.reset();\n");
     }
-    if (scheduled) decl.push_back("#include \"runtime/pipeline.hpp\"\n");
-    decl.push_back("#include <stdexcept>\n");
-    decl.push_back("\n");
-
-    for (const auto &header : mod.simulation_headers)
-        decl.push_back("#include \"" + header + "\"\n");
+    vulir::driver::appendDeclarationIncludes(decl, mixed, scheduled, mod.simulation_headers);
 
     // include child module decls
     for (const auto &line : decl_include_field) {
@@ -240,7 +233,7 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
     decl.push_back("class " + mod_class_name + " {\n");
     auto harness = mod.requireParent();
     while (auto p = harness->parent.lock()) harness = std::move(p);
-    decl.push_back("friend class " + harness->simClassName() + ";\n");
+    decl.push_back("friend class " + harness->definitionBase() + ";\n");
     decl.push_back("private:\n");
     decl.push_back(CodeTab + parent_type + " __parent;\n");
     if (array) {
@@ -296,7 +289,7 @@ StaticModuleCodeHpp genStaticModuleCodeHpp(const ModuleDefinition &definition, c
     vector<string> impl = genHeaderPrelude();
     VulDebugLocs impl_debug;
 
-    impl.push_back("#include \"" + mod.simDeclPath() + "\"\n");
+    impl.push_back("#include \"" + emission::simDeclPath(mod) + "\"\n");
     if (scheduled) {
         const string clock = local_clock ? "__vul_tasks" : mixed
             ? "std::visit([](auto *p) -> auto& { return p->__vul_pipeline_clock(); }, __parent)"

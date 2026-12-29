@@ -5,6 +5,7 @@
 namespace vulcomponent::detail {
 void checkManifestFields(const Json &manifest);
 using Path = std::filesystem::path;
+Path defaultCacheDirectory();
 Path relativeFile(const std::string &name);
 std::shared_ptr<const Path> temporaryDirectory(const Path &base);
 std::vector<std::string> treeFiles(const Path &root, const Path &exclude, bool package = true);

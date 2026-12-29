@@ -93,7 +93,7 @@ string supportRole(const fs::path &path) {
 } // namespace
 
 void captureInputs(Json &root, Blobs &blobs, const VulStaticProject &project, const BuildOptions &options,
-                   const Nodes &nodes, const PipelineTimingConfig *hostTiming) {
+                   const Nodes &nodes, bool sealTiming) {
     const bool sim = root.at("target").at("route") == "sim";
     const bool driver = root.contains("driver");
     InputFiles files{blobs,{}};
@@ -105,7 +105,7 @@ void captureInputs(Json &root, Blobs &blobs, const VulStaticProject &project, co
     if (sim) {
         auto plan = resolveObservation(project, options);
         if (plan.enabled) inputs["trace"] = captureTrace(plan, nodes);
-    } else if (!hostTiming) {
+    } else if (sealTiming) {
         // Direct emitRtl callers supply a decoded model, whose source may
         // be empty or purely descriptive. Published snapshots always embed it.
         inputs["timing"] = "config/pipeline-delays.json";
@@ -122,13 +122,14 @@ void captureInputs(Json &root, Blobs &blobs, const VulStaticProject &project, co
         auto &assets = instance["assets"] = Json::object();
         for (const auto &rom : nodes[i]->roms) {
             const auto &res = *rom.resource;
-            if (readBytes(res.source) != res.bytes || executable(res.source) != res.executable)
+            if (!fs::is_regular_file(res.source) || readBytes(res.source) != res.bytes ||
+                executable(res.source) != res.executable)
                 raiseDiagnostic(failure(ErrorCode::IR_STALE, "ROM changed: " + res.output,
                                         "/instances/" + std::to_string(i) + "/assets"));
             files.add(res.output,"rom",res.bytes,res.executable);
             assets[rom.slot] = res.output;
         }
-        if (const auto &component = nodes[i]->component) {
+        if (const auto component = project.selection(*nodes[i])) {
             auto &list = owners[component->package->outputPath().generic_string()];
             auto def = instance.at("definition").get<string>();
             if (std::find(list.begin(), list.end(), def) == list.end()) list.push_back(def);
@@ -157,8 +158,11 @@ void captureInputs(Json &root, Blobs &blobs, const VulStaticProject &project, co
     for (const auto &[file,hash] : private_headers)
         if (vulcomponent::digest(readBytes(file)) != hash)
             raiseDiagnostic(failure(ErrorCode::IR_STALE, "Changed header " + file.string(), "/inputs/units"));
+    // Variants depend on the verified ROM paths and local evaluation order.
+    // Plan once before driver preprocessing and final file ID assignment.
+    captureTree(root, project, nodes);
     if (driver) {
-        const auto paths = captureDriverHeaders(project, options, *stage, sim, runtime);
+        const auto paths = captureDriverHeaders(project, options, *stage, sim, runtime, &root.at("instances"));
         if (!paths.empty()) inputs["driverHeaders"] = paths;
         for (const auto &name : paths) files.read(name, "header", *stage / name);
         auto &headers = root.at("driver")["headers"] = Json::array();

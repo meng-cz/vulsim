@@ -1,6 +1,6 @@
 # VULIR 0.1 工程接口
 
-VULIR 用一棵有序的声明树表示 VUL 设计。文本前端可单独导出 `.vulir.json`，也可以在生成器内把源码读入 `vulir::Project`。编辑器可用 C++ 命令从空工程创建同样的设计。Core 按选定的入口绑定参数、展开实例并检查连接。上层生成适配器再捕获静态模型和所需文件。仿真与 RTL 后端也可从 [VULIR-Static](12-static.md) 直接取得同一模型。
+VULIR 用一棵有序的声明树表示 VUL 设计。前端将源码导出为 [Draft](10-exchange.md)，编辑器也可用 C++ 命令从空工程创建同样的设计。[中间层](13-staticizer.md)用 Core 绑定参数、选择实现、展开实例并调度，将静态模型和所需文件封存为 [VULIR-Static](12-static.md)。仿真和 RTL 后端各自可直接读取并生成工程。三层可以分别构建，也可以在 FULL 中用内存传递数据。
 
 第一次使用可以从 [06 计数器示例](06-example.md) 开始。查某个组件的字段时，从 [02 设计组件](02-components.md) 找到 `kind`，再按 [03 工程操作](03-operations.md) 中的参数创建或修改节点。
 
@@ -20,6 +20,7 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端可单独导出
 | [10 VulCPP 转换与 VULIR 声明交换](10-exchange.md) | 独立构建 `vulcpp2ir`，按[格式规范](vulir.schema.json)导出并读回[声明文档](example.vulir.json) |
 | [11 命令行构建与本地服务](11-build.md) | 使用 `vulbuild` 和 `vulserver` 绑定资源、生成工程、导出和重放目标快照 |
 | [12 VULIR-Static 静态快照](12-static.md) | 固定一条路线，连同已展开的硬件、执行顺序和生成输入交付，在新进程中直接生成工程 |
+| [13 从 Draft 独立生成 Static 候选](13-staticizer.md) | 构建 `STATICIZER`，用 `vulir2static` 或 C++ 接口捕获候选，绑定组件单元与动态请求 |
 
 ## 选择链接目标
 
@@ -28,19 +29,20 @@ VULIR 用一棵有序的声明树表示 VUL 设计。文本前端可单独导出
 | 组件 | CMake 目标 | 常用入口 |
 | --- | --- | --- |
 | 声明树和文档编解码 | `vulir_document` | [数据结构](../../src/vulir/model.hpp)、[字段规范](../../src/vulir/document_schema.hpp)、[格式与语法检查](../../src/vulir/validate.hpp)、[encodeDraft、decodeDraft](../../src/vulir/draft.hpp) |
-| VulCPP 独立转换 | `vulcpp_to_vulir` | [convertUnit、convertProject](../../src/vulcpp/convert.hpp) |
+| VulCPP 独立转换 | `vulcpp_to_vulir` | [convertUnit、convertProject、convertPackageUnit](../../src/vulcpp/convert.hpp) |
 | 工程编辑 | `vulir_model` | [命令和历史](../../src/vulir/operations.hpp)、[EditPlan](../../src/vulir/edit_plan.hpp) |
 | 将文本工程装入编辑器 | `vulcpp_frontend` | [readProject、readHeaders](../../src/vulcpp/project_parser.hpp)、[matchReload](../../src/vulcpp/reader.hpp) |
 | 语义检查和实例展开 | `vulcore` | [Project::check、Project::analyze、elaborate](../../src/vulir/project.hpp) |
 | 快照捕获和独立重放 | `vulcore` | [captureSnapshot、saveSnapshot、loadSnapshot、analyzeSnapshot](../../src/vulir/snapshot.hpp) |
 | 静态清单格式检查与代码解码 | `vulstatic_format` | [checkStaticShape、normalizeStatic](../../src/vulir/static/codec.hpp) |
+| 独立捕获和校验候选 | `vul_staticizer` | [captureStatic](../../src/vulir/staticizer.hpp)、[bindPackageUnits](../../src/vulir/staticizer/bindings.hpp) |
 | 静态快照冻结与试生成 | `vulstatic_capture`（FULL） | [freezeStatic](../../src/vulir/static_capture.hpp) |
 | 读包与另存 | `vulstatic_reader` | [loadStatic、saveStatic](../../src/vulir/static/reader.hpp)、[只读表](../../src/vulir/static/model.hpp) |
 | 单后端离线生成 | `vulstatic_sim` 或 `vulstatic_rtl` | [emitStaticSim、emitStaticRtl](../../src/vulir/static.hpp) |
 | 按静态目标分派 | `vulstatic`（FULL） | [emitStatic](../../src/vulir/static.hpp) |
 | C++ 仿真生成 | `vulsim_backend` | [Project::simgen](../../src/simgen/project.cpp) |
 | SystemVerilog 生成 | `vulrtl_backend` | [Project::rtlgen](../../src/rtlgen/project.cpp) |
-| 按选项选择后端的状态检查 | `vulsim_backend` 和 `vulrtl_backend` | [Project::assess](../../src/vulir/project.hpp) |
+| 工程状态检查 | `vulcore`，请求 `Buildable` 时还需对应的 `vulsim_backend` 或 `vulrtl_backend` | [Project::assess](../../src/vulir/assess.cpp) |
 | 命令行工程查找与组件包读取 | `vuldriver` | [parseVcppStaticProject](../../src/vcpp.cpp) |
 
 只做内存编辑时，包含 `vulir/operations.hpp` 就能使用 `Project`、`execute`、`checkFormat` 和 `checkSyntax`。分析或生成时包含 `vulir/project.hpp`。只使用一个后端时，可直接从该后端的返回值读取工程状态。

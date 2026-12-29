@@ -1,4 +1,5 @@
 #include "tree.hpp"
+#include "names.hpp"
 
 namespace vulir::statics {
 namespace {
@@ -636,7 +637,7 @@ vector<uint32_t> planVariants(const Json &root) {
                     auto d = staticIndex<'D'>(rows.at(node.parent).at("definition"));
                     const auto &slots = root.at("definitions").at(d).at("childSlots");
                     auto reserved = [&] {
-                        auto name = node.slot + "__v" + std::to_string(next);
+                        auto name = variantName(node.slot, next);
                         return std::any_of(slots.begin(),slots.end(),[&](const Json &s) { return s.at("name") == name; });
                     };
                     while (reserved()) ++next;

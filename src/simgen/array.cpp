@@ -1,3 +1,4 @@
+#include "emission/names.hpp"
 #include "detail.hpp"
 
 namespace simgen::detail {
@@ -6,7 +7,7 @@ ChildLayout::ChildLayout(const VulStaticModuleInstance &mod) {
     std::map<string, size_t> by_type;
     for (const auto &child : mod.children) {
         const string &name = child->instance_path.back();
-        const string type = child->simConcreteClassName();
+        const string type = emission::concreteClassName(*child);
         auto [entry, inserted] = by_type.emplace(type, groups.size());
         if (inserted) {
             const string field = child->inArray() ? "__vul_cells_" + type : "__instptr_" + name;
@@ -51,10 +52,10 @@ void emitChildStorage(ModuleGenContext &ctx) {
     std::set<string> includes;
     for (const auto &group : ctx.children.groups) {
         const auto &first = *group.nodes.front();
-        const string type = first.simConcreteClassName();
+        const string type = emission::concreteClassName(first);
         const string &field = group.field;
-        if (includes.insert(first.simDeclPath()).second)
-            ctx.decl_include_field.push_back("#include \"" + first.simDeclPath() + "\"\n");
+        if (includes.insert(emission::simDeclPath(first)).second)
+            ctx.decl_include_field.push_back("#include \"" + emission::simDeclPath(first) + "\"\n");
         if (!group.indexed()) {
             ctx.decl_private_field.push_back("std::unique_ptr<" + type + "> " + field + ";\n");
             ctx.impl_init_field.push_back(field + " = std::make_unique<" + type + ">(this);\n");

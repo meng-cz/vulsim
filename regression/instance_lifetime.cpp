@@ -1,4 +1,5 @@
 // Exercise successful parsing and an interrupted expansion in one process.
+#include "emission/names.hpp"
 #include "elaboration/session.hpp"
 #include "vcpp.hpp"
 
@@ -25,15 +26,23 @@ static void successfulParse(const fs::path &dir, bool simulation) {
         child = dut->children.back();
         for (const auto &node : dut->children)
             check(node->parent.lock() == dut, "wrong parent on array element");
+        auto &lane = *dut->children.back();
+        lane.definition_variant = 2;
         if (simulation) {
             const auto &sim = project.sim_top;
             check(sim && sim->children.size() == 2 && dut->parent.lock() == sim, "missing simulation root");
             root = sim;
             main = sim->children.front();
             check(main.lock()->parent.lock() == sim && sim->children.back() == dut, "bad harness links");
-            check(dut->simDeclPath() == "sim/top.decl.hpp", "wrong simulation hierarchy");
+            check(emission::simDeclPath(*dut) == "sim/top.decl.hpp", "wrong simulation hierarchy");
+            check(emission::concreteClassName(lane) == "PE_sim_top_mesh__v2" &&
+                  emission::simDeclPath(lane) == "sim/top/mesh.decl.hpp" &&
+                  emission::simImplPath(lane) == "sim/top/mesh.impl.hpp", "wrong shared array headers");
         } else {
             check(!project.sim_top && dut->parent.expired(), "unexpected RTL harness");
+            check(emission::concreteClassName(lane) == "PE_top_mesh__v2" &&
+                  emission::rtlConcreteHlsPath(lane) == "top/mesh__v2.logic.cpp" &&
+                  emission::rtlConcreteSvPath(lane) == "top/mesh__v2.sv", "wrong RTL variant paths");
         }
     }
     check(root.expired() && main.expired() && top.expired() && child.expired(), "retained instance tree");

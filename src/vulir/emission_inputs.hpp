@@ -1,22 +1,9 @@
 #pragma once
 
-#include "breakpoint.hpp"
-#include "emission_project.hpp"
+#include "compilation_inputs.hpp"
 #include "resource_utils.hpp"
 
 namespace vulir {
-
-struct ObservationPlan {
-    bool enabled = false;
-    VulTraceTable table;
-    vector<VulBreakPointSpec> breaks;
-    uint64_t history = 0;
-};
-
-struct CompilationUnit {
-    vector<string> sources, support, include_dirs;
-};
-
 // No source package, generator or staging path is needed by a restored project.
 struct EmissionInputs {
     vector<CompilationUnit> units;

@@ -1,4 +1,5 @@
 // JSON entry point shared by the author CLI and editor integrations.
+#include "emission/names.hpp"
 #include "component_options.hpp"
 #include "bundlelib.h"
 #include "project.h"
@@ -86,8 +87,9 @@ static void validateDraftHeader(const VulStaticBundleLib &bundles) {
 // generated artifact. Only the parent (the provider of REQUESTs) is synthetic.
 static void validateCppModel(const Instance &m, const VulStaticProject &project, bool release) {
     auto work = detail::temporaryDirectory(fs::temp_directory_path());
-    const auto &pkg = *m.component->package;
-    const auto &impl = m.component->implementation;
+    const auto selected = project.selection(m);
+    const auto &pkg = *selected->package;
+    const auto &impl = selected->implementation;
     pkg.copyFiles(impl.files,*work);
     auto write = [&](const fs::path &path, const vector<string> &lines) {
         auto file = *work / path;
@@ -108,19 +110,19 @@ static void validateCppModel(const Instance &m, const VulStaticProject &project,
     check->instance_decl_name = "dut";
     check->instance_array_indices.clear();
     auto code = simgen::genStaticModuleCodeHpp(ModuleDefinition{{check}},{{check->instance_id,{}}});
-    write(check->simDeclPath(),code.decl);
-    write(check->simImplPath(),code.impl);
-    vector<string> probe = {"#include \"" + check->simDeclPath() + "\"\n",
-                            "class " + parent->simConcreteClassName() + " {\npublic:\n"};
+    write(emission::simDeclPath(*check),code.decl);
+    write(emission::simImplPath(*check),code.impl);
+    vector<string> probe = {"#include \"" + emission::simDeclPath(*check) + "\"\n",
+                            "class " + emission::concreteClassName(*parent) + " {\npublic:\n"};
     for (const auto &[name,port] : check->requests)
         probe.push_back(port.returnType() + " " + simgen::detail::wrapperName(*check,name) +
                         "(" + port.signatureArgOnly() + ");\n");
-    probe.push_back("};\n#include \"" + check->simImplPath() + "\"\n");
+    probe.push_back("};\n#include \"" + emission::simImplPath(*check) + "\"\n");
     // An array's adapter is templated. Force instantiation of the index
     // argument, including its handshake, without enumerating all elements.
     for (const auto &[name,port] : check->services)
         if (port.is_arrayed)
-            probe.push_back("template " + port.returnType() + " " + check->simConcreteClassName() +
+            probe.push_back("template " + port.returnType() + " " + emission::concreteClassName(*check) +
                             "::" + name + "<0>(" + port.signatureArgOnly() + ");\n");
     write("check.cpp",probe);
 

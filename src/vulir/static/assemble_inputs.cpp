@@ -1,3 +1,4 @@
+#include "bridge.hpp"
 #include "inputs.hpp"
 
 namespace vulir::statics {

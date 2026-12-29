@@ -1,14 +1,18 @@
 """Exercise public CMake targets from a checkout without tools or submodules."""
 from pathlib import Path
 import json
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "regression/vulir_static"))
+from profiles import checkout as copy_sources
 
 
-def run(profile, checkout, out):
+def run(profile, checkout, out, jobs):
     source = checkout / "regression/vulcore_consumer"
     build = out / profile
     with (out / f"{profile}.log").open("w") as log:
@@ -16,7 +20,7 @@ def run(profile, checkout, out):
                      "-DVUL_BUILD_PROFILE=" + profile, "-DCMAKE_DISABLE_FIND_PACKAGE_Curses=ON"]
         print(*configure, file=log, flush=True)
         subprocess.run(configure, stdout=log, stderr=subprocess.STDOUT, check=True)
-        subprocess.run(["cmake", "--build", build, "--parallel", "1", "--verbose"],
+        subprocess.run(["cmake", "--build", build, "--parallel", str(jobs), "--verbose"],
                        stdout=log, stderr=subprocess.STDOUT, check=True)
     subprocess.run([build / "external_model"], check=True)
     if profile == "MODEL":
@@ -38,19 +42,23 @@ def run(profile, checkout, out):
 
 
 if __name__ == "__main__":
+    jobs = int(os.getenv("VUL_REGRESSION_JOBS", "4"))
+    if jobs < 1:
+        raise ValueError("expected positive VUL_REGRESSION_JOBS")
     out = ROOT / "build/regression/profiles"
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="vul-profiles-") as tmp:
-        checkout = Path(tmp)
-        shutil.copy(ROOT / "CMakeLists.txt", checkout)
-        for directory in ("src", "third_party", "doc/component", "regression/vulcore_consumer"):
-            shutil.copytree(ROOT / directory, checkout / directory)
-        for directory in ("vulcpp", "simgen", "rtlgen"):
-            shutil.rmtree(checkout / "src" / directory)
         for profile in ("MODEL", "CORE"):
+            checkout = Path(tmp) / profile
+            files = copy_sources(checkout, profile)
+            (out / f"{profile}.sources.txt").write_text("\n".join(files) + "\n")
+            source = checkout / "regression/vulcore_consumer"
+            source.mkdir(parents=True)
+            for name in ("CMakeLists.txt", "model.cpp", "consumer.cpp"):
+                shutil.copy(Path(__file__).with_name(name), source)
             build = checkout / ("out-" + profile)
             build.mkdir()
             try:
-                run(profile, checkout, build)
+                run(profile, checkout, build, jobs)
             finally:
                 shutil.copy(build / f"{profile}.log", out)

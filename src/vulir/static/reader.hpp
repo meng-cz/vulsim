@@ -7,6 +7,7 @@
 #include <memory>
 
 namespace vulir {
+namespace statics { struct SnapshotBuilder; }
 
 // Owns an immutable decoded model and all of its input bytes. No files are
 // reopened on access or save. Disk-loaded snapshots retain the original wire
@@ -15,7 +16,7 @@ class StaticSnapshot {
     struct Data;
     std::shared_ptr<const Data> data_;
     explicit StaticSnapshot(std::shared_ptr<const Data> data) : data_(std::move(data)) {}
-    friend StaticSnapshot loadStatic(const std::filesystem::path &);
+    friend struct statics::SnapshotBuilder;
     friend void saveStatic(const StaticSnapshot &, const std::filesystem::path &);
 
 public:

@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "emission/names.hpp"
 #include "simgen.h"
 #include "module/instance.hpp"
 #include "instance_graph.h"
@@ -90,9 +91,9 @@ struct ModuleGenContext {
 
     ModuleGenContext(const ModuleDefinition &group, const VulTraceTable &table)
         : mod(*group.instances.front()), definition(group), trace_table(table),
-          mod_class_name(mod.simConcreteClassName()), children(mod) {
+          mod_class_name(emission::concreteClassName(mod)), children(mod) {
         for (const auto &node : group.instances)
-            parent_types.insert(node->requireParent()->simConcreteClassName());
+            parent_types.insert(emission::concreteClassName(*node->requireParent()));
     }
 };
 

@@ -7,4 +7,5 @@ target_include_directories(vulcpp_to_vulir PRIVATE ../../third_party)
 
 add_executable(vulcpp2ir ../../tools/vulcpp2ir.cpp)
 target_link_libraries(vulcpp2ir PRIVATE vulcpp_to_vulir)
+target_include_directories(vulcpp2ir PRIVATE ../../third_party)
 set_target_properties(vulcpp2ir PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}")

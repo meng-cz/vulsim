@@ -229,7 +229,7 @@ struct Planner {
     }
 
     void report(std::ostream &out, const vector<size_t> &plan, const vector<size_t> &logic) const {
-        out << "[schedule] clock domain " << domain.members.front()->simClassName() << '\n';
+        out << "[schedule] clock domain " << domain.members.front()->definitionBase() << '\n';
         size_t order = 0;
         for (auto i : plan) out << "action " << order++ << ' ' << describeRoot(i) << '\n';
         for (auto i : logic) {

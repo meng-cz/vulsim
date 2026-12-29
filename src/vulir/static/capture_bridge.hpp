@@ -1,6 +1,5 @@
 #pragma once
 
-#include "bridge.hpp"
 #include "capture_definitions.hpp"
 #include "vulir/project.hpp"
 
@@ -12,9 +11,9 @@ struct Records {
 
 Nodes preorder(const VulConcreteProject &);
 Records captureRecords(const VulStaticProject &, const BuildOptions &, const vulcomponent::BuildTarget &,
-                       const PipelineTimingConfig *hostTiming = nullptr);
+                       bool sealTiming = true);
 void captureDefinitions(Json &, const VulStaticProject &, const Nodes &);
 void captureTree(Json &, const VulStaticProject &, const Nodes &);
 void captureInputs(Json &, Blobs &, const VulStaticProject &, const BuildOptions &, const Nodes &,
-                   const PipelineTimingConfig *hostTiming);
+                   bool sealTiming);
 } // namespace vulir::statics

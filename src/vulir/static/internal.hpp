@@ -27,6 +27,10 @@ struct StaticSnapshot::Data {
 
 namespace statics {
 std::filesystem::path outputDirectory(const std::filesystem::path &);
-void writePackage(const std::filesystem::path &, const string &, const Blobs &, const std::optional<string> & = {});
+struct SnapshotBuilder {
+    static StaticSnapshot candidate(Json, Blobs);
+    static StaticSnapshot checked(string raw, std::optional<string> debug, Blobs,
+                                  const std::filesystem::path &blobDirectory);
+};
 } // namespace statics
 } // namespace vulir

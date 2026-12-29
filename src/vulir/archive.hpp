@@ -11,7 +11,6 @@ struct Archive {
     vulcomponent::Index packages;
     std::map<string, Design> units;
     std::map<string, string> generated;
-    std::map<std::filesystem::path, string> interfaces;
     std::map<string, std::filesystem::path> sources;
     std::map<string, string> resourceSources;
 };

@@ -57,7 +57,6 @@ struct VulClock {
 struct VulClockPlan {
     vector<VulClock> clocks{{0,0,1}};
     std::map<string, uint32_t> sources{{"root",0}};
-    vector<string> testConstants() const;
 };
 
 struct VulQueueClocks {

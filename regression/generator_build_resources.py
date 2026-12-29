@@ -25,12 +25,15 @@ def check(generator):
 
         write("CMakeLists.txt", """cmake_minimum_required(VERSION 3.20)
 project(test_resources C)
+add_executable(vulir2static vulir2static.c)
+if(NOT VUL_BUILD_PROFILE STREQUAL "STATICIZER")
 foreach(tool IN ITEMS vulcpp2ir vulsimgen vulrtlgen vulbuild vulserver vulcomp-core vul-signal-tracer)
     add_executable(${tool} ${tool}.c)
 endforeach()
+endif()
 include(cmake/stage_assets.cmake)
 """)
-        for tool in ("vulcpp2ir", "vulsimgen", "vulrtlgen", "vulbuild", "vulserver",
+        for tool in ("vulcpp2ir", "vulir2static", "vulsimgen", "vulrtlgen", "vulbuild", "vulserver",
                      "vulcomp-core", "vul-signal-tracer"):
             write(tool + ".c", "int main(void) { return 0; }\n")
         write("tools/vulcomp", '#!/bin/sh\necho "$@"\n').chmod(0o755)
@@ -73,7 +76,7 @@ include(cmake/stage_assets.cmake)
             check_launcher(root)
             assert not (root / "vullib/runtime/test.txt").exists()
             assert (root / "vul_pipeline_profile.py").read_text() == "pass\n"
-            for tool in ("vulcpp2ir", "vulbuild", "vulserver"):
+            for tool in ("vulcpp2ir", "vulir2static", "vulbuild", "vulserver"):
                 assert os.access(root / tool, os.X_OK)
             assert os.access(root / "vulcomp", os.X_OK) and os.access(root / "vulsimgen", os.X_OK)
             assert (root / "userguide/nested/demo.md").read_text() == (
@@ -120,6 +123,31 @@ include(cmake/stage_assets.cmake)
         assert subprocess.run([package / "vulrtlgen"]).returncode == 1
         for name in ("vulsimgen", "userguide/nested/demo.md", "vulcomp_helper.py"):
             assert before[package / name] == (package / name).stat().st_mtime_ns
+
+        # The standalone tool ships its own inputs without installing any
+        # generator executable, project, component tooling or documentation.
+        out = Path(tmp) / "standalone"
+        subprocess.run(["cmake", "-S", src, "-B", out, "-G", generator,
+                        "-DVUL_BUILD_PROFILE=STATICIZER"], check=True)
+        build("--target", "vulir2static")
+        assert (out / "vullib/runtime/main.cpp").exists()
+        assert (out / "config/profile.json").exists()
+        assert (out / "sdk/demo.py").exists()
+        build("--target", "copy_install_dir")
+        package = out / "install"
+        assert {item.name for item in package.iterdir()} == {"vulir2static", "vullib", "config", "sdk"}
+        assert os.access(package / "vulir2static", os.X_OK)
+        (package / "vullib/runtime/main.cpp").unlink()
+        (package / "vulir2static").unlink()
+        build()
+        assert (package / "vullib/runtime/main.cpp").is_file()
+        assert os.access(package / "vulir2static", os.X_OK)
+        # A minimal source copy for a pure VUL project can omit the SDK.
+        (src / "sdk/demo.py").unlink()
+        (src / "sdk").rmdir()
+        configure()
+        build()
+        assert not (package / "sdk/demo.py").exists()
 
 
 check("Unix Makefiles")

@@ -55,6 +55,8 @@ public:
           index(indexFiles()), libraryDigest(vulcomponent::detail::treeDigest(opts.library)) {
         if (options.backendFor(input.design.document) == VulComponentBackend::RTL)
             remember(options.config_dir/"pipeline-delays.json");
+        for (const auto &[_, path] : options.driver_headers)
+            if (fs::is_regular_file(fs::symlink_status(path))) remember(path);
         remember(options.trace_file);
         remember(options.break_file);
     }
@@ -81,6 +83,11 @@ public:
         require(libraryDigest == vulcomponent::detail::treeDigest(options.library), "runtime changed during capture");
         for (const auto &[key,pkg] : built.components) {
             if (!pkg->artifact_key.empty()) continue;
+            // The extracted tree remains stable even when the caller replaces the ZIP.
+            if (!pkg->archive_digest.empty())
+                require(fs::is_regular_file(fs::symlink_status(pkg->origin)) &&
+                        vulcomponent::detail::treeDigest(pkg->origin) == pkg->archive_digest,
+                        "changed component archive " + key + ": " + pkg->origin.string());
             auto path = pkg->single_file ? pkg->origin : pkg->root;
             require(vulcomponent::detail::treeDigest(path,options.imports.options.cache,true) == pkg->digest,
                     "changed component " + key);

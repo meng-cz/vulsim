@@ -17,8 +17,14 @@
 #include "bundle_cpp.hpp"
 
 struct VulStaticTestHarnessModule;
+struct VulClockPlan;
+
+namespace emission {
+vector<string> testConstants(const VulClockPlan &plan);
+} // namespace emission
 
 namespace simgen {
+using vulbundle::genStaticBundle;
 
 bool usesTestApi(const VulStaticTestHarnessModule &test);
 void appendTestApi(vector<string> &out, const VulStaticBundleLib &bundles);
@@ -36,6 +42,9 @@ vector<string> genStaticProjectHeaderCode(
 );
 
 namespace detail {
+using vulbundle::detail::CodeTab;
+using vulbundle::detail::_genStaticBundle;
+using vulbundle::detail::_genStaticMemberTypeStr;
 vector<string> genHeaderPrelude();
 } // namespace detail
 

@@ -188,44 +188,113 @@ def isolated(tool, cwd, *args, reject=False):
         return proc.stderr if reject else proc.stdout
 
 
-def linkage(binary, client, profile):
+def libraries_for(profile, program):
+    common = {"vul_common", "vulir_document"}
+    if profile == "FRONTEND":
+        return common | {"vulcpp_to_vulir"}
+    if profile == "MODEL":
+        return common | {"vulir_model"}
+    if profile in ("CORE", "STATICIZER"):
+        core = common | {"vulir_model", "vulcore", "vul_emission_model", "vulstatic_format"}
+        if profile == "CORE":
+            return core
+        libs = core | {"vulstatic_reader", "vul_staticizer"}
+        return libs | {"vul_draft_host"} if program == "vulir2static" else libs
+    libs = common | {"vulstatic_format", "vulstatic_reader"}
+    if profile != "READER":
+        libs.update({"vul_emission_model", "vulgen_headers", "vulstatic_assembly"})
+    if profile in ("FULL", "STATIC_SIM"):
+        libs.add("vulstatic_sim")
+    if profile in ("FULL", "STATIC_RTL"):
+        libs.add("vulstatic_rtl")
+    if profile == "FULL":
+        libs.add("vulstatic")
+    return libs
+
+
+def check_targets(binary, profile, libraries):
+    targets = set((binary / "targets.txt").read_text().splitlines())
+    actual = {t for t in targets if t.startswith(("vul", "predicate-expand"))}
+    extras = {
+        "FRONTEND": {"vulcpp2ir"},
+        "MODEL": {"vulstatic_format"},
+        "CORE": {"vul_staticizer_records"},
+        "STATICIZER": {"vul_staticizer_records", "vulir2static", "vul_draft_host"},
+        "STATIC_RTL": {"predicate-expand-objects"},
+    }
+    expected = libraries | extras.get(profile, set())
+    assert actual == expected, (profile, actual ^ expected)
+
+
+def linkage(binary, client, profile, evidence=None):
     """Verify real link inputs as well as symbols left in the executable."""
     from call_guards import GUARDS
 
-    link = binary / f"CMakeFiles/{client}.dir/link.txt"
-    if link.is_file():
-        command = link.read_text()
-    else:
+    tool = binary / client
+    if (binary / "build.ninja").exists():
         command = subprocess.check_output(["ninja", "-C", binary, "-t", "commands", client],
                                           text=True).splitlines()[-1]
-    libraries = {"vul_common", "vulir_document", "vulstatic_format", "vulstatic_reader"}
-    if profile != "READER":
-        libraries.update({"vul_emission_model", "vulgen_headers", "vulstatic_assembly"})
-    if profile in ("FULL", "STATIC_SIM"):
-        libraries.add("vulstatic_sim")
-    if profile in ("FULL", "STATIC_RTL"):
-        libraries.add("vulstatic_rtl")
-    if profile == "FULL":
-        libraries.add("vulstatic")
+    else:
+        link = binary / f"CMakeFiles/{tool.name}.dir/link.txt"
+        if not link.exists():
+            link, = binary.rglob(f"CMakeFiles/{tool.name}.dir/link.txt")
+        command = link.read_text()
+    libraries = libraries_for(profile, tool.name)
+    raw = subprocess.check_output(["nm", "-C", tool], text=True)
+    deps = subprocess.check_output(["ldd", tool], text=True)
+    if evidence is not None:
+        (evidence / f"{tool.name}.link.txt").write_text(command)
+        (evidence / f"{tool.name}.ldd.txt").write_text(deps)
+        # Save all strong text symbols and call guards. Check the complete nm
+        # output below, including weak definitions and unresolved references.
+        (evidence / f"{tool.name}.nm.txt").write_text("".join(
+            line for line in raw.splitlines(True) if " T " in line or "__wrap_" in line))
     actual = set(re.findall(r"(?:lib|-l)(vul\w+)(?:\.a|\.so|\s|$)", command))
     assert actual == libraries, (actual ^ libraries, command)
-    tool = binary / client
-    raw = subprocess.check_output(["nm", "-C", tool], text=True)
-    symbols = "\n".join(line for line in raw.splitlines() if "__wrap_" not in line)
-    for name in (*GUARDS, "vulcpp::readProject", "vulir::freezeStatic", "vulir::captureSnapshot",
-                 "vulir::resolveObservation", "vulir::statics::captureRecords", "vulir::detail::prepare"):
-        assert name + "(" not in symbols, name
-    for library, entry in (("vulstatic_reader", "loadStatic"), ("vulstatic", "emitStatic"),
-                           ("vulstatic_sim", "emitSim"), ("vulstatic_rtl", "emitRtl"),
-                           ("vulstatic_sim", "emitStaticSim"), ("vulstatic_rtl", "emitStaticRtl")):
-        assert (f"vulir::{entry}(" in symbols) == (library in libraries), entry
-    if profile == "READER":
-        assert "vulir::saveStatic(" in symbols
-        deps = subprocess.check_output(["ldd", tool], text=True)
+    if profile != "FULL":
+        check_targets(binary, profile, libraries)
+    if profile in ("FRONTEND", "MODEL", "READER"):
         assert not re.search(r"lib(?:LLVM|clang)", command + deps), deps
         cache = (binary / "CMakeCache.txt").read_text()
         assert all(key not in cache for key in ("LLVM_DIR:", "Clang_DIR:", "LIBCLANG_LIBRARY:"))
+        if profile != "READER":
+            assert "OPENSSL_CRYPTO_LIBRARY:" not in cache and "libcrypto" not in command + deps
+    if profile == "FRONTEND":
+        libs = {Path(arg).name for arg in command.split() if arg.endswith(".a") or arg.startswith("-l")}
+        assert libs == {f"lib{name}.a" for name in libraries}, libs
+    symbols = "\n".join(line for line in raw.splitlines() if "__wrap_" not in line)
+    if profile != "FRONTEND":
+        assert "vulcpp::" not in symbols
+    if profile not in ("FULL", "STATIC_RTL"):
+        assert "predicate-expand" not in command and "generateLogicRTLWithRTLzz(" not in symbols
+    if profile in ("FRONTEND", "MODEL", "CORE", "STATICIZER"):
+        for name in ("vulir::statics::assemble", "vulir::statics::assembleTree", "vulir::statics::replay",
+                     "vulir::statics::deliver", "vulir::statics::generateSim", "vulir::statics::generateRtl",
+                     "vulir::Project::simgen", "vulir::Project::rtlgen", "vulir::freezeStatic"):
+            assert name + "(" not in symbols, name
+        assert ("vulir::captureStatic(" in symbols) == (profile == "STATICIZER")
+        if profile == "CORE":
+            assert "vulir::Project::assess(" in symbols
+    else:
+        for name in (*GUARDS, "vulir::checkSyntax", "vulir::validateSourceUnit", "vulcpp::readProject", "vulir::freezeStatic", "vulir::captureSnapshot",
+                     "vulir::captureStatic", "vulir::resolveObservation", "vulir::statics::captureRecords",
+                     "vulir::detail::prepare"):
+            assert name + "(" not in symbols, name
+    for library, entry in (("vulstatic", "emitStatic"),
+                           ("vulstatic_sim", "emitSim"), ("vulstatic_rtl", "emitRtl"),
+                           ("vulstatic_sim", "emitStaticSim"), ("vulstatic_rtl", "emitStaticRtl")):
+        assert (f"vulir::{entry}(" in symbols) == (library in libraries), entry
+    if tool.name != "vulir2static":
+        assert ("vulir::loadStatic(" in symbols) == ("vulstatic_reader" in libraries)
+    if profile in ("READER", "STATICIZER"):
+        assert "vulir::saveStatic(" in symbols
     if profile == "FULL":
+        for mode in ("sim", "rtl", "both"):
+            program = binary / f"vulassess_{mode}"
+            output = subprocess.check_output([program], cwd=Path(__file__).resolve().parents[2], text=True)
+            if evidence is not None:
+                (evidence / f"{program.name}.log").write_text(output)
+            print(f"A03 {mode} static adapter PASS", flush=True)
         assert "static_guards.rsp" in command, command
         guards = (binary / "static_guards.rsp").read_text().splitlines()
         assert len(set(guards)) == len(guards) == 22

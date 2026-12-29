@@ -141,7 +141,7 @@ std::unique_ptr<ASTUnit> parseStages(const StagedContext &ctx, vector<Scope> &sc
     };
     for (const auto &[name, value] : ctx.local_config_lib)
         source += "constexpr int64_t " + name + " = " + to_string(value) + ";\n";
-    for (const auto &bundle : ctx.bundle_scope) append(simgen::genStaticBundle(bundle));
+    for (const auto &bundle : ctx.bundle_scope) append(vulbundle::genStaticBundle(bundle));
     append(ctx.global_helpers);
     append(ctx.instance.helper_codes);
 

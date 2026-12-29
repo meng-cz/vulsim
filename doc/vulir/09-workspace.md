@@ -6,7 +6,18 @@
 
 只需包含 `vulir/operations.hpp` 并链接 `vulir_model`。在第一条命令执行前就可以读取 [describeKinds](../../src/vulir/document_schema.hpp) 和 [describeOperations](../../src/vulir/schema.hpp)。前者包含 4 种单元与 57 种声明，提供作用域掩码、子列表、字段类型、读写权限、必填标记、语法条件、可选值、别名和诊断相对路径。后者列出 80 个内置命令的稳定名称、参数及默认值、结果分支和批处理权限。未登记描述的扩展命令标记为 `described=false`，仍能直接执行。
 
-`describeCapabilities()` 按宿主链接的 CMake 目标报告能力。MODEL 只提供内存编辑。Core 分析和两个生成后端可能读取外部文件并调用组件生成器。独立综合检查标记为未实现。自行管理链接的宿主须按实际目标配置 `VULIR_LINK_CORE`、`VULIR_LINK_SIM`、`VULIR_LINK_RTL`。
+[`describeCapabilities()`](../../src/vulir/schema.hpp) 按当前编译单元可见的定义报告能力。MODEL 只提供内存编辑。Core 分析以及经 Core 的构建和捕获可能读取外部文件并调用组件生成器。[独立后端](12-static.md)只使用封存的输入，不再选型或运行组件生成器。独立综合检查标记为未实现。
+
+使用 CMake 目标时，`vulcore` 提供 [`Project::assess`](04-validation.md)，`vulsim_backend` 和 `vulrtl_backend` 各自提供对应的生成能力。可同时链接两者，也可只链接其一。外部静态库以 `PRIVATE` 或 `PUBLIC` 链接时都能在库内调用 `assess`。`PRIVATE` 不向上层源码传播编译定义，需要上层直接查询能力时用 `PUBLIC`。
+
+手动链接时，为调用 `describeCapabilities()` 的源码按实际能力定义 `VULIR_LINK_CORE`、`VULIR_LINK_SIM`、`VULIR_LINK_RTL`。无需另编 `assess.cpp`。仅链接 Core 时，库内的两个生成器指针均为空。要让 `assess(Buildable)` 调用生成器，还须按下表将所选能力各编译一次，并把目标文件直接放在静态库之前链接。
+
+| 工程生成库 | 能力源文件 | 编译选项 |
+| --- | --- | --- |
+| `vulsim_backend` | [src/vulir/assess_sim.cpp](../../src/vulir/assess_sim.cpp) | `-DVULIR_LINK_SIM` |
+| `vulrtl_backend` | [src/vulir/assess_rtl.cpp](../../src/vulir/assess_rtl.cpp) | `-DVULIR_LINK_RTL` |
+
+仅在没有链接上述能力对象时，才可对 `libvulcore.a` 使用 `--whole-archive`。否则会同时引入库内的同名指针，导致重复定义。
 
 `p.readNodes(ids)` 返回完整声明的副本。`p.projectFieldsStrict(ids, keys)` 可同时投影单元和声明。两者均返回 `status`、`revision` 和可选的 `value`，保持请求顺序及重复 ID。未知键使整次严格投影返回 `IR_SCHEMA`，失败无值。已知键逐行返回 `NotApplicable`、`Unset` 或 `Present`。显式空列表、空代码、false 和字符串 `"0"` 均为有值。子列表投影返回直接子节点 ID。旧 `GetFields` 和 `GetNodes` 仍保持宽松读取。
 

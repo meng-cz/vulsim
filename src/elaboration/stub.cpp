@@ -130,7 +130,7 @@ Json BuildSession::stub(const string &name) {
     if (dynamic) {
         // Only this invocation's describe result is known. Preserve the
         // original describe entry and constrain both providers to its inputs.
-        result = stubDeclarations(package, publicUnit(package, draft.public_file));
+        result = stubDeclarations(package, publicUnit(package, draft.public_file, draft.semanticKey));
         for (const auto *field : {"parameters","types","options"})
             result["specialization"][field] = std::move(preview[field]);
     }

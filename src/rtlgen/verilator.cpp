@@ -13,14 +13,15 @@
 // limitations under the License.
 
 #include "rtlgen.h"
+#include "driver_contract.hpp"
 #include "transaction_journal.hpp"
 #include "module/instance.hpp"
 #include "emission_project.hpp"
 #include "debugmap.hpp"
 #include "common.hpp"
 #include "emission/headers.hpp"
-#include "port_shape.h"
-#include "apiinline/utils.hpp"
+#include "emission/ports.hpp"
+#include "apiinline/render.hpp"
 #include <algorithm>
 
 namespace rtlgen {
@@ -122,7 +123,7 @@ vector<string> genVerilatorTestMainCpp(
         }
     }
 
-    const string top_class_name = top_verilator_class_name.empty() ? ("V" + top_module.simClassName()) : top_verilator_class_name;
+    const string top_class_name = top_verilator_class_name.empty() ? vulir::driver::rtlClass(top_module.definitionBase()) : top_verilator_class_name;
     vector<string> out;
     VulDebugLocs debug;
     auto emitUserCode = [&](const vector<string> &lines, const VulDebugLocs &locations, string indent) {
@@ -133,17 +134,7 @@ vector<string> genVerilatorTestMainCpp(
         }
     };
 
-    out.push_back("#include <array>\n");
-    out.push_back("#include <cassert>\n");
-    out.push_back("#include <cstddef>\n");
-    out.push_back("#include <cstdint>\n");
-    out.push_back("#include <cstdlib>\n");
-    out.push_back("#include <type_traits>\n");
-    out.push_back("\n");
-    out.push_back("#include \"fixint.hpp\"\n");
-    out.push_back("#include \"verilated.h\"\n");
-    out.push_back("#include \"" + top_class_name + ".h\"\n");
-    out.push_back("\n");
+    vulir::driver::appendRtlPrelude(out, top_class_name);
     out.push_back("using std::array;\n");
     out.push_back("using int8 = int8_t;\n");
     out.push_back("using uint8 = uint8_t;\n");
@@ -176,9 +167,7 @@ vector<string> genVerilatorTestMainCpp(
     if (!project.global_helper_codes.empty()) {
         out.push_back("\n");
     }
-    for (const auto &include : test.includedHeaders) {
-        out.push_back("#include <" + include + ">\n");
-    }
+    vulir::driver::appendPrivateIncludes(out, test.includedHeaders);
     if (!test.includedHeaders.empty()) {
         out.push_back("\n");
     }
@@ -392,7 +381,7 @@ vector<string> genVerilatorTestMainCpp(
     out.push_back("\n");
 
     if (multi) {
-        for (const auto &line : clocks.testConstants()) out.push_back(line);
+        for (const auto &line : emission::testConstants(clocks)) out.push_back(line);
         out.push_back("  uint64_t __vul_edges = ~0ULL;\n");
     }
     auto drive = [&](bool rising, bool reset) {

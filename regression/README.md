@@ -98,29 +98,53 @@ python3 regression/tools/design_routes.py --case example/prodcon/Main.utb --case
 
 ### VULIR-Static 独立生成
 
-[静态快照专项](vulir_static.py)使用 FULL 构建，随 `lite` 和 `full` 自动运行。单独运行默认检查全部工程和扩展用例。建议在仓库根目录执行以下命令。
+[静态快照专项](vulir_static.py)使用 FULL 构建，随 `lite` 和 `full` 自动运行。单独运行默认检查全部工程和扩展用例，物理隔离另行执行。从仓库根目录按需逐项运行。
 
 ```bash
-python3 regression/vulir_static.py --report build/vulir-static.json
+python3 regression/vulir_static.py --run --report build/vulir-static.json
 python3 regression/vulir_static.py --case example/component_variants/Main.utb --run
 python3 regression/vulir_static.py --checks-only
 VUL_REGRESSION_LEVEL=lite python3 regression/vulir_static.py
 ```
 
-矩阵递归收集 `example` 和 `regression` 下所有 `*.utb`。同一份工程 VULIR 先直接生成，再按路线执行 `vulbuild --emit-static`。脚本删除含草稿、包、ROM、配置和运行库的临时工程。新进程在空工作目录加载快照，移除快照副本后才调用后端。逐文件检查输出路径、执行位和内容，沿用多路线回归对源码位置和临时路径的归一化规则，排除可选的 `component-debug/` 源码副本。锁文件、组件编译顺序、时序和 ROM 参与比较。
+矩阵递归收集 `example` 和 `regression` 下所有 `*.utb`。从同一份 Draft 按路线执行直接生成、`vulbuild --ir … --emit-static` 正式冻结和 [`vulir2static` 独立捕获](../doc/vulir/13-staticizer.md)。前两者默认读取包内文本，独立捕获显式绑定预转换单元。候选与正式包逐项核对 ID、清单、所有文件字节和执行位，不归一化。
 
-默认编译运行 prodcon、array1d、typed_fifo、component_variants、cdc 和 pipeline_requests，核对三路标准输出及 prodcon 的十行预期结果。`--run` 扩大到每个选中工程。`--matrix-only` 只跑矩阵，重复 `--case` 可筛选矩阵。`--checks-only` 单跑扩展用例。`lite` 缩到 prodcon、apiinline_proxy、typed_fifo 的矩阵，编译运行 prodcon，另检查规范样本、最小集合、私有 ROM、驱动头、反例、编解码和仿真观测。`--jobs` 默认沿用 `VUL_REGRESSION_JOBS`，未指定时为 4。设置 `VUL_REGRESSION_CIRCT=0` 时跳过 CIRCT。
+脚本删除含草稿、绑定、包、ROM、配置和运行库的临时工程。新进程在空工作目录加载候选，移除快照副本后才调用后端。对照直接生成的工程逐文件检查输出路径、执行位和内容，沿用多路线回归对源码位置和临时路径的归一化规则，排除可选的 `component-debug/` 源码副本。锁文件、组件编译顺序、时序和 ROM 参与比较。
 
-报告按后端汇总 `PASS`、`FAIL`、`N/A`、`SKIP`。每行记录快照 ID、禁用入口计数、执行过的运行结果或异常。`component_sim_only` 主矩阵与多路线回归一样显式绑定单文件实现，原包结果另列在 `simulation_package`，两种 RTL 路线须在直接构建和冻结时均拒绝并报告 `E_PROVIDER`，才记为不适用。失败时可查看 `build/regression/{lite,full}/vulir_static.py.log`，用 `--case` 或 `--checks-only` 复测。
+单独运行默认编译运行 prodcon、array1d、typed_fifo、component_variants、cdc 和 pipeline_requests，核对三路标准输出及 prodcon 的十行预期结果。`--run` 扩大到每个选中工程。`--matrix-only` 或 `--case` 只跑矩阵，可重复 `--case` 筛选工程。`--checks-only` 单跑扩展用例。`--jobs` 默认沿用 `VUL_REGRESSION_JOBS`，未指定时为 4。设置 `VUL_REGRESSION_CIRCT=0` 时跳过 CIRCT。
+
+- `lite` 检查 prodcon、apiinline_proxy、typed_fifo，编译运行 prodcon，另测样本、私有资源、反例、观测、FIFO 绑定和正式发布。
+- `full` 自动对全部工程执行相当于 `--run` 的检查，还覆盖私有模块、动态请求和 A01–A04 物理隔离。单独加 `--run` 不启动物理隔离。
+
+报告按后端汇总 `PASS`、`FAIL`、`N/A`、`SKIP`。每行记录 `candidateId`、`publishedId`、禁用入口计数、执行过的运行结果或异常。`component_sim_only` 主矩阵与多路线回归一样显式绑定单文件实现，原包结果另列在 `simulation_package`，两种 RTL 路线须在直接构建、冻结和独立捕获时均拒绝并报告 `E_PROVIDER`，才记为不适用。失败时可查看 `build/regression/{lite,full}/vulir_static.py.log`，用 `--case` 或 `--checks-only` 复测。
 
 | 验收 | 检查内容 |
 | --- | --- |
 | S01–S04 | [规范样本](vulir_static/sample.py)和[原生内存工程](vulir_static/producer.cpp)的 Counter、未选分支、数组状态、特化、组件文件、端口、流水线动作、回调和异步时钟。具体断言见[清单检查](vulir_static/static_checks.py)。 |
-| S05–S06 | [独立消费者](vulir_static/consumer.cpp)以相同内存快照重复生成，核对两种 sink、输出保护和临时目录。[扩展用例](vulir_static/static_fixtures.py)检查 release、驱动开关、私有资源、生成器授权、冷热缓存与跨目录 ID。[驱动头用例](vulir_static/driver_headers.py)对照源码、Draft 同目录查找、显式 `--header` 和离线输出，验证条件、宏和嵌套包含，移走原文件后编译运行。 |
+| S05–S06 | [独立消费者](vulir_static/consumer.cpp)以相同内存快照重复生成，核对两种 sink、输出保护和临时目录。[扩展用例](vulir_static/static_fixtures.py)检查 release、驱动开关、私有资源、生成器授权、冷热缓存与跨目录 ID。[驱动头用例](vulir_static/driver_headers.py)对照源码、Draft、显式绑定和离线输出，验证 `__has_include` 对仿真头和 Verilator 模型头的探测、宏、嵌套包含、可选头封存及未用绑定拒绝，移走原文件后编译运行。 |
 | S06–S08 | [损坏与编解码](vulir_static/negative.py)检查重算 ID 后的结构错误和诊断位置。[观测用例](vulir_static/observations.py)对照普通构建和独立消费的事务记录、波形、断点及复位。 |
 | S09–S10 | 检查 CLI 参数互斥。组合消费者只链接 `vulstatic`，核对链接命令中的 VUL 库集合，用 `nm -C` 排除包装符号后检查前端、分析和捕获入口。[链接器包装](vulir_static/call_guards.py)覆盖 22 个跨目标文件调用点，任一命中即失败。Linux 构建此目标需要 `nm`、`c++filt` 和支持 `--wrap` 的链接器。 |
+| A05 | [组件绑定](vulir_static/units.py)检查五种角色、缺失或过期的绑定、错误实现和私有 ROM。扩展用例通过 [`--export-missing-unit`](../doc/vulir/13-staticizer.md#动态接口和生成实现) 从零份绑定开始转换动态单元，核对请求键、冷热缓存及授权，另用 FULL 对照正式包。 |
+| A06–A07 | [发布检查](vulir_static/publication.py)核对一次分析、候选零生成、正式发布一次读回和试生成、普通构建一次生成。注入生成失败并检查目录保护，另测版本选择、过期资源和结构错误。 |
 
-**独立构建检查** 可在 FULL 构建后单独运行。此项需要从源码构建三次，未纳入日常矩阵。
+**三层物理隔离（A01–A04 及 A05 动态组件）** 可在 FULL 构建后单独运行。下面将 `DIR` 设为证据目录的父目录。
+
+```bash
+DIR=build/regression/static-isolation
+python3 regression/vulir_static/isolation.py --jobs 16 --work "$DIR"
+```
+
+[isolation.py](vulir_static/isolation.py) 按[源码清单](vulir_static/profiles.py)分别构造 FRONTEND、MODEL、CORE、STATICIZER、READER、STATIC_SIM 和 STATIC_RTL 的独立源码树，以 `-O0` 构建并核对目标、编译清单、链接、动态依赖和符号。两个单后端均禁用 LibXml2 包查找。读包和离线生成客户端的符号表不得出现 Draft 的 `checkSyntax` 或 `validateSourceUnit`。
+
+外部 [Core 客户端](vulir_static/assess.cpp)检查 `Editable`、`Valid` 和无后端时的 `IR_UNSUPPORTED`。CORE 和 STATICIZER 都通过 [`PRIVATE`、`PUBLIC` 静态库封装](vulir_static/CMakeLists.txt)复测。FULL 另验只链接仿真、只链接 RTL 及同时链接两者时的状态分派。[中间层客户端](vulir_static/capture.cpp)只链接 `vul_staticizer`，移走输入与首次保存的目录后再次另存。
+
+GeneratedCounter 仿真由测试脚本在独立前端和中间层之间传递请求与绑定。前五次捕获均须报告缺失单元并返回非零，补齐后第六次捕获成功。移走输入及两个工具后，`STATIC_SIM` 客户端生成的工程须编译运行并输出 `GeneratedCounter PASS`。
+
+prodcon 和 typed_fifo 导出后移走本地源码和前端，捕获时拦截前端、生成后端和 `circt-opt` 等子进程调用。再移走 Draft、绑定、组件、运行库、配置及中间层，只交接候选。两例各跑 sim、rtl、circt，对照普通构建生成、编译、运行，逐条比较周期输出。另验错路线无输出和离线消费者 22 个禁用调用计数均为零。`VUL_REGRESSION_CIRCT=0` 时明确跳过 CIRCT。
+
+查看 `$DIR/run-*/` 下各配置的 `sources.txt`、`targets.txt`、`compile_commands.json`、`build.log`、`*.link.txt`、`*.ldd.txt` 和 `*.nm.txt`。各工程路线目录含 `ids.json`、`capture.log`、`guards.log`、`*.stdout` 和 `run.json`。异常回溯写入本次运行目录的 `failure.log`。
+
+**只复测读包和单后端（S09）** 可另行运行以下命令。
 
 ```bash
 VUL_REGRESSION_JOBS=4 python3 regression/vulir_static/profiles.py

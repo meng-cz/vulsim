@@ -3,6 +3,7 @@
 #include "reader.hpp"
 #include "source_files.hpp"
 #include "vulir/validate.hpp"
+#include "vulir/unit_binding.hpp"
 
 #include <tuple>
 
@@ -72,6 +73,24 @@ ConversionResult convertUnit(const fs::path &file, std::optional<FileRole> role)
         return {{}, std::move(design)};
     } catch (const std::exception &e) {
         return error(design, e);
+    }
+}
+
+ConversionResult convertPackageUnit(const fs::path &file, const binding::Identity &id) {
+    Design design;
+    try {
+        id.validate();
+        const bool model = !id.implementation.empty() && id.role != FileRole::Preview;
+        readUnit(design, id.name, file, id.role, model);
+        id.validateUnit(design.document);
+        for (const auto &[slot,name] : design.environment.assets)
+            id.check(id.resourcePath(name),"/assets/" + slot,"Invalid package ROM path");
+        for (const auto &[_,headers] : design.environment.simulation_headers)
+            for (const auto &name : headers)
+                id.check(id.resourcePath(name),"/simulationHeaders","Invalid package header path");
+        return {{}, std::move(design)};
+    } catch (const std::exception &e) {
+        return error(design,e);
     }
 }
 

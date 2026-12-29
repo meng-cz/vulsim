@@ -375,8 +375,9 @@ void prodcon() {
 
 void components(const fs::path &dir) {
     vulcomponent::Imports imports({}, {(dir / "library").string()});
-    auto read = [](const string &name, const fs::path &file, FileRole role, const vulcomponent::Selection *model) {
-        auto unit = vulcpp::readPackage(name, file, role, model);
+    vulcomponent::PackageReader legacy = vulcpp::readPackage;
+    auto read = [legacy](const string &name, const fs::path &file, FileRole role, const vulcomponent::Selection *model) {
+        auto unit = legacy(name, file, role, model);
         detach(unit);
         return unit;
     };
@@ -396,7 +397,7 @@ void components(const fs::path &dir) {
             check(lane.bindings.parameters.at("STEP") == i && lane.bindings.parameters.at("DELTA") == i * 2,
                   "StepCounter coordinate");
             const bool rtl = backend == Backend::RTL;
-            check(lane.definition->external() == rtl && lane.component->implementation.source ==
+            check(lane.definition->external() == rtl && result.selection(lane)->implementation.source ==
                   (rtl ? (i ? "rtl/Active.sv" : "rtl/Zero.sv") : (i ? "sim/Counting.vul" : "sim/Constant.vul")),
                   "StepCounter provider");
             if (!rtl && i) {

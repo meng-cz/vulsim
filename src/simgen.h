@@ -16,11 +16,11 @@
 
 #include "module/common.hpp"
 #include "emission/headers.hpp"
+#include "emission/groups.hpp"
 #include "trace.hpp"
 
 struct VulBreakPointSpec;
 struct VulStaticModuleInstance;
-struct ModuleDefinition;
 
 namespace simgen {
 

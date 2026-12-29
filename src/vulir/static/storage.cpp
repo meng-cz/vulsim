@@ -118,29 +118,31 @@ void validateDebug(const Json &debug, const Json &manifest) {
     }
 }
 
-Blobs readBlobs(const fs::path &dir, const Json &manifest) {
-    check(fs::is_directory(fs::symlink_status(dir)),"/files","Missing blobs directory",ErrorCode::IR_IO);
+void checkBlobs(Blobs &blobs, const fs::path &dir, const Json &manifest) {
+    if (!dir.empty())
+        check(fs::is_directory(fs::symlink_status(dir)),"/files","Missing blobs directory",ErrorCode::IR_IO);
     check(manifest.contains("files") && manifest.at("files").is_array(),"/files","Expected file table");
-    Blobs blobs;
+    std::set<string> used;
     size_t i = 0;
     for (const auto &file : manifest.at("files")) {
         const string path = "/files/" + std::to_string(i++);
         const auto &hash = text(file,"digest",path);
         check(hash.size() == 64 && hash.find_first_not_of("0123456789abcdef") == string::npos,
               path + "/digest","Expected SHA-256 digest");
-        auto [it,added] = blobs.try_emplace(hash);
-        if (added) {
-            it->second = readFile(dir/hash,path + "/digest");
-            check(statics::digest(it->second) == hash,path + "/digest",
+        if (used.insert(hash).second) {
+            if (!dir.empty()) blobs.emplace(hash,readFile(dir/hash,path + "/digest"));
+            check(blobs.contains(hash),path + "/digest","Missing blob " + hash,ErrorCode::IR_NOT_FOUND);
+            check(statics::digest(blobs.at(hash)) == hash,path + "/digest",
                   "Damaged blob " + hash,ErrorCode::IR_IO);
         }
-        check(text(file,"size",path) == std::to_string(it->second.size()),path + "/size",
+        check(text(file,"size",path) == std::to_string(blobs.at(hash).size()),path + "/size",
               "Incorrect blob size for " + hash,ErrorCode::IR_IO);
     }
+    check(used.size() == blobs.size(),"/files","Unexpected unreferenced blob",ErrorCode::IR_IO);
+    if (dir.empty()) return;
     for (const auto &entry : fs::directory_iterator(dir))
         check(blobs.contains(entry.path().filename().string()),"/files",
               "Unexpected blob " + entry.path().string(),ErrorCode::IR_IO);
-    return blobs;
 }
 
 fs::path directory(fs::path path) {
@@ -178,10 +180,21 @@ StaticSnapshot loadStatic(const fs::path &source) try {
         else check(name == "static.json" || name == "blobs",{},
                    "Unexpected snapshot entry " + name.string(),ErrorCode::IR_IO);
     }
-    auto raw = readFile(root/"static.json",{});
+    return statics::SnapshotBuilder::checked(readFile(root/"static.json",{}),std::move(debug),{},root/"blobs");
+} catch (const fs::filesystem_error &error) {
+    raiseDiagnostic(failure(ErrorCode::IR_IO,error.what()));
+}
+
+StaticSnapshot statics::SnapshotBuilder::candidate(Json manifest, Blobs blobs) {
+    manifest["snapshotId"] = digest(manifest.dump());
+    return checked(manifest.dump(),{},std::move(blobs),{});
+}
+
+StaticSnapshot statics::SnapshotBuilder::checked(string raw, std::optional<string> debug, Blobs blobs,
+                                                const fs::path &blobDirectory) try {
     auto model = parseStrictJson(raw);
     verifyIdentity(model);
-    auto blobs = readBlobs(root/"blobs",model);
+    checkBlobs(blobs,blobDirectory,model);
     if (debug) validateDebug(parseStrictJson(*debug),model);
 
     // Never rewrite raw: another valid encoding of the same Code changes the ID.
@@ -191,13 +204,11 @@ StaticSnapshot loadStatic(const fs::path &source) try {
     statics::validateInputs(project.records(),blobs);
     return StaticSnapshot(std::make_shared<StaticSnapshot::Data>(
         std::move(raw),std::move(debug),std::move(blobs),std::move(project)));
-} catch (const fs::filesystem_error &error) {
-    raiseDiagnostic(failure(ErrorCode::IR_IO,error.what()));
 } catch (const Json::exception &error) {
     raiseDiagnostic(failure(ErrorCode::IR_SCHEMA,error.what()));
 }
 
-void statics::writePackage(const fs::path &root, const string &raw, const Blobs &blobs,
+static void writePackage(const fs::path &root, const string &raw, const Blobs &blobs,
                            const std::optional<string> &debug) {
     fs::create_directories(root/"blobs");
     for (const auto &[hash,bytes] : blobs) writeFile(root/"blobs"/hash,bytes);
@@ -222,7 +233,7 @@ void saveStatic(const StaticSnapshot &snapshot, const fs::path &destination) try
     fs::create_directories(dest.parent_path());
     const auto stage = statics::temporaryDirectory(dest.parent_path());
     const auto &data = *snapshot.data_;
-    statics::writePackage(*stage/"snapshot",data.serialized,data.blobs,data.debug);
+    writePackage(*stage/"snapshot",data.serialized,data.blobs,data.debug);
     fs::rename(*stage/"snapshot",dest);
 } catch (const std::exception &error) {
     raiseDiagnostic(diagnose({},error,ErrorCode::IR_IO));

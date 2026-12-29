@@ -15,7 +15,7 @@
 #include "apiinline/register.hpp"
 #include "module/instance.hpp"
 
-#include "apiinline/utils.hpp"
+#include "apiinline/render.hpp"
 
 #include <sstream>
 #include <unordered_map>

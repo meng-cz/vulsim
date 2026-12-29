@@ -125,7 +125,7 @@ VulStaticProject elaborate(const Design &design, const vulcomponent::Imports &im
 
         if (events) {
             *events << string(depth, ' ') << node->concatInstancePath("::",true) << " [" << node->module_name << "]";
-            if (node->component) *events << " " << node->component->implementation.source.string();
+            if (auto selected = project.selection(*node)) *events << " " << selected->implementation.source.string();
             *events << '\n';
         }
         for (size_t i = node->children.size(); i > 0; --i) {
@@ -253,7 +253,7 @@ Analysis Project::analyze(const BuildOptions &options) const {
         while (!stack.empty()) {
             const auto *instance = stack.back();
             stack.pop_back();
-            if (!instance->component) reached.insert(instance->module_name);
+            if (!result.project.selection(*instance)) reached.insert(instance->module_name);
             for (const auto &child : instance->children) stack.push_back(child.get());
         }
         for (const auto &unit : doc.units) {

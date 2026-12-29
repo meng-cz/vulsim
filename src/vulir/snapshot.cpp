@@ -142,6 +142,11 @@ BuildSnapshot captureSnapshot(Revision input, BuildOptions options) {
     if ((data->request.test_driver || target.backend == "sim") && !built.test_harness.includedHeaders.empty()) {
         auto stage = vulcomponent::detail::temporaryDirectory(fs::temp_directory_path());
         const bool sim = target.backend == "sim";
+        // Model headers precede private driver includes. Mirror their macro
+        // context, while keeping the model bytes in the package archive.
+        if (sim)
+            for (const auto &[name, files] : built.used_components)
+                built.components.at(name)->copyFiles(files, *stage);
         const auto runtime = statics::runtimeFiles(sim, options.journal, statics::harnessUsesTestApi(built.test_harness));
         for (const auto &name : statics::captureDriverHeaders(built, options, *stage, sim, runtime))
             addFile(*data, "driver-headers/" + name, *stage / name);

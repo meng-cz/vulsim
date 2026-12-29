@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include "headers.hpp"
+#include "driver_contract.hpp"
 #include "vulir/static/markers.hpp"
 #include "module/harness.hpp"
 #include "toposort.hpp"
@@ -25,7 +26,7 @@ bool usesTestApi(const VulStaticTestHarnessModule &test) {
 }
 
 void appendTestApi(vector<string> &out, const VulStaticBundleLib &bundles) {
-    out.push_back("#include \"vul_test.hpp\"\n");
+    out.push_back(vulir::driver::testApi);
     for (const auto &bundle : bundles) {
         if (bundle.is_alias) continue;
         const auto &type = bundle.name;
@@ -106,10 +107,7 @@ vector<string> genStaticProjectHeaderCode(
     const vector<string> &helper_codes
 ) {
     vector<string> out_lines = genHeaderPrelude();
-
-    out_lines.push_back("#include \"common.h\"\n");
-    out_lines.push_back("#include \"fixint.hpp\"\n");
-    out_lines.push_back("\n");
+    vulir::driver::appendProjectIncludes(out_lines);
 
     out_lines.push_back("// Configuration Items\n");
     out_lines.push_back("\n");

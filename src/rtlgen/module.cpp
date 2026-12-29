@@ -12,11 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "emission/names.hpp"
 #include "detail.hpp"
 #include "common.hpp"
 #include "apiinline/apiinline.hpp"
 #include "apiinline/request.hpp"
-#include "apiinline/utils.hpp"
+#include "apiinline/render.hpp"
 #include "debugmap.hpp"
 #include <algorithm>
 #include <cctype>
@@ -184,7 +185,7 @@ RTLGenResult genModuleRTL(
             connection.substr(open + 1, connection.size() - open - 2));
     }
 
-    const string module_name = module.rtlConcreteClassName();
+    const string module_name = emission::concreteClassName(module);
     const string logic_module_name = LogicSubModuleName(module_name);
 
     auto append_lines = [](vector<string> &dst, VulDebugLocs &dst_debug, vector<string> &src, VulDebugLocs &src_debug) {

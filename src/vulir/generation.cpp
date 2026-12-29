@@ -87,8 +87,8 @@ ProjectStatus generateInto(const Analysis &built, const BuildOptions &options, s
 }
 
 statics::Emission prepareInputs(const VulStaticProject &source, const BuildOptions &options,
-                                const vulcomponent::BuildTarget &target, const PipelineTimingConfig *hostTiming) {
-    auto [manifest, blobs] = statics::captureRecords(source, options, target, hostTiming);
+                                const vulcomponent::BuildTarget &target, bool sealTiming) {
+    auto [manifest, blobs] = statics::captureRecords(source, options, target, sealTiming);
     const auto model = statics::decodeProject(std::move(manifest));
     auto input = statics::assemble(model, blobs, {{}, options.events});
     input.options.processes = options.processes;
@@ -99,7 +99,7 @@ statics::Emission prepareInputs(const VulStaticProject &source, const BuildOptio
 
 statics::Emission prepare(const VulStaticProject &source, const BuildOptions &options,
                           const vulcomponent::BuildTarget &target) {
-    return prepareInputs(source, options, target, nullptr);
+    return prepareInputs(source, options, target, true);
 }
 
 statics::Emission prepareDirect(const VulStaticProject &source, const EmitOptions &options,
@@ -114,7 +114,7 @@ statics::Emission prepareDirect(const VulStaticProject &source, const EmitOption
         build.test_driver = true;
     }
     target.release = options.release;
-    return prepareInputs(source, build, target, hostTiming);
+    return prepareInputs(source, build, target, !hostTiming);
 }
 
 GeneratedFiles generate(const Project &input, BuildOptions options, VulComponentBackend backend, statics::Emitter emit) {

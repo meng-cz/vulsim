@@ -15,7 +15,7 @@
 #include "bundle_cpp.hpp"
 
 // Keep the bindings used by Clang analysis, SIM and the RTL logic units identical.
-namespace simgen {
+namespace vulbundle {
 namespace detail {
 
 string _genStaticMemberTypeStr(const VulStaticBundleMember &member) {
@@ -71,4 +71,4 @@ vector<string> genStaticBundle(const VulStaticBundle &bundle) {
     return detail::_genStaticBundle(bundle);
 }
 
-} // namespace simgen
+} // namespace vulbundle

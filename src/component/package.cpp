@@ -1,7 +1,7 @@
 #include "generator_detail.hpp"
 #include "errormsg.hpp"
 #include "toposort.hpp"
-#include "vulir/emission.hpp"
+#include "vulir/emit_options.hpp"
 
 #include <miniz/miniz.h>
 
@@ -530,6 +530,7 @@ std::shared_ptr<Package> readPackage(const fs::path &path, Extractions &extracti
     }
     package.root = path;
     if (!fs::is_directory(path)) {
+        package.archive_digest = detail::treeDigest(path);
         auto root = extract(path);
         package.root = *root;
         extractions.push_back(std::move(root));

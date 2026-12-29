@@ -12,13 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "emission/names.hpp"
 #include "vulir/emission.hpp"
 
 #include "vulir/emission_inputs.hpp"
 #include "component_debug.hpp"
 #include "cxx_compiler.hpp"
+#include "driver_contract.hpp"
 #include "debugmap.hpp"
-#include "instance_graph.h"
+#include "emission/groups.hpp"
 #include "module/instance.hpp"
 #include "emission_project.hpp"
 #include "resource_utils.hpp"
@@ -113,7 +115,7 @@ set -euo pipefail
 )SH"
            << "cache=.vulsim-build/" << mode << "\n"
            << "target=" << shellSingleQuote("./" + target) << "\n"
-           << "flags=(-std=c++20 " << flags << " -I.)\n"
+           << "flags=(" << driver::standard << " " << flags << " -I.)\n"
            << "sources=(" << sources << ")\n"
            << cxxCompilerScript
            << R"SH(cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
@@ -182,7 +184,7 @@ void emitSim(const VulEmissionProject &project, const std::filesystem::path &out
             project.global_configlib, project.global_bundlelib, project.global_helper_codes);
         if (uses_test_api)
             simgen::appendTestApi(header, project.global_bundlelib);
-        writeLinesToFile(header, outputPath(out_path, "header.hpp"));
+        writeLinesToFile(header, outputPath(out_path, driver::projectHeader));
     }
 
     const auto &plan = project.emission_inputs->observation;
@@ -193,8 +195,8 @@ void emitSim(const VulEmissionProject &project, const std::filesystem::path &out
     std::unordered_set<std::string> copied_resources;
     for (const auto &definition : groupModuleDefinitions(project.top_module_instance)) {
         const auto &mod_instance = definition.instances.front();
-        const std::string decl_path = mod_instance->simDeclPath();
-        VulErrorContextGuard _err("generating code for module instance: " + mod_instance->simConcreteClassName());
+        const std::string decl_path = emission::simDeclPath(*mod_instance);
+        VulErrorContextGuard _err("generating code for module instance: " + emission::concreteClassName(*mod_instance));
 
         auto codes = simgen::genStaticModuleCodeHpp(definition, plan.table);
         debug_sources.remap(codes.decl_debug);
@@ -204,7 +206,7 @@ void emitSim(const VulEmissionProject &project, const std::filesystem::path &out
         group.decl_debug.insert(group.decl_debug.end(), codes.decl_debug.begin(), codes.decl_debug.end());
         group.impl.insert(group.impl.end(), codes.impl.begin(), codes.impl.end());
         group.impl_debug.insert(group.impl_debug.end(), codes.impl_debug.begin(), codes.impl_debug.end());
-        grouped_impl_paths[decl_path] = mod_instance->simImplPath();
+        grouped_impl_paths[decl_path] = emission::simImplPath(*mod_instance);
         for (const auto &res_file : codes.resource_files) {
             if (copied_resources.insert(res_file).second)
                 vulresource::write(*project.resources.at(res_file), out_path);
@@ -227,7 +229,7 @@ void emitSim(const VulEmissionProject &project, const std::filesystem::path &out
             project.test_harness, *project.top_module_instance,
             plan.enabled, plan.breaks, plan.history, options.journal ? &project.global_bundlelib : nullptr
         );
-        const auto harness_path = project.sim_top->simDeclPath();
+        const auto harness_path = emission::simDeclPath(*project.sim_top);
         writeLinesToFile(testharness_code.codes, outputPath(out_path, harness_path));
         vulDebugWriteMapToFile(testharness_code.debug_lines, outputPath(out_path, harness_path + ".dbgmap").string());
     }
@@ -237,7 +239,7 @@ void emitSim(const VulEmissionProject &project, const std::filesystem::path &out
         VulErrorContextGuard _err("generating VulTestMain.hpp");
 
         vector<string> testmain_code = simgen::genStaticTestMainHpp(project.top_module_instance);
-        writeLinesToFile(testmain_code, outputPath(out_path, "VulTestMain.hpp"));
+        writeLinesToFile(testmain_code, outputPath(out_path, driver::simMain));
     }
 
     // copy vullib runtime files to output directory
@@ -259,8 +261,9 @@ void emitSim(const VulEmissionProject &project, const std::filesystem::path &out
 
     const auto &projname = options.program;
     // Release tests use the optimized model but keep TestMain assertions live.
-    writeBuildScript(out_path, "build", projname, options.release ? "-O3" : "-g -O2", source_args);
-    writeBuildScript(out_path, "release", projname + "_O3", "-O3", source_args);
+    const string flags = string(options.release ? "" : "-g ") + driver::simOptimization(options.release);
+    writeBuildScript(out_path, "build", projname, flags, source_args);
+    writeBuildScript(out_path, "release", projname + "_O3", driver::simOptimization(true), source_args);
     // Generated adapters shadow fields, may ignore ports, and convert between
     // fixed widths. Keep these diagnostics as warnings.
     writeBuildScript(out_path, "debug", projname + "_debug",

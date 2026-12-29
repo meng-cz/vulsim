@@ -4,7 +4,9 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from negative import seal
+from negative import contents, seal
+from publication import CAPTURE, probe
+import archive_changes
 import static_checks as checks
 import static_fixtures as fixtures
 from tools.design_routes import BACKENDS, BIN, check_reply, compile_replay, environment, exchange, invoke, simulate
@@ -35,6 +37,24 @@ HEADERS = {
 #else
 # include <sim_only.hpp>
 #endif
+#if __has_include("header.hpp")
+#include "only_after_emit.hpp"
+#endif
+#if __has_include("sim/top.decl.hpp") && __has_include(<sim/top.impl.hpp>)
+# include "after_decl.hpp"
+#endif
+#if __has_include("VTopModule_sim_top.h")
+#include "only_after_verilate.hpp"
+#endif
+#ifdef VERILATED_VTOPMODULE_SIM_TOP_H_
+# include "after_guard.hpp"
+#endif
+#if __has_include(<optional.hpp>) && defined(ONLY_AT_COMPILE_TIME)
+# include <optional.hpp>
+#endif
+#if defined(__OPTIMIZE__) && (!defined(VM_TRACE) || defined(__OPTIMIZE_SIZE__))
+# include <optimized.hpp>
+#endif
 """,
     "nested_test.hpp": "#define PRIVATE_FLAG 1\n",
     "detail/angle.hpp": '#include "sibling.hpp"\n',
@@ -42,12 +62,25 @@ HEADERS = {
     "macro.hpp": "#include <algorithm>\nstatic_assert(SIBLING_VALUE == 42);\n",
     "rtl_only.hpp": "static_assert(VM_TRACE == 0);\n",
     "sim_only.hpp": "static_assert(true);\n",
+    "only_after_emit.hpp": "static_assert(true);\n",
+    "after_decl.hpp": """#if !__has_include("sim.decl.hpp") || !__has_include("VulTestMain.hpp")
+# error missing simulation driver
+#endif
+""",
+    "only_after_verilate.hpp": "static_assert(true);\n",
+    "after_guard.hpp": """#if !__has_include("obj_dir/VTopModule_sim_top.h")
+# error missing Verilator output
+#endif
+""",
+    "optional.hpp": "static_assert(true);\n",
+    "optimized.hpp": "static_assert(true);\n",
 }
 
 
 def active(route):
-    excluded = "rtl_only.hpp" if route == "sim" else "sim_only.hpp"
-    return sorted(HEADERS.keys() - {excluded})
+    sim = {"sim_only.hpp", "only_after_emit.hpp", "after_decl.hpp"}
+    rtl = {"rtl_only.hpp", "only_after_verilate.hpp", "after_guard.hpp"}
+    return sorted(HEADERS.keys() - (rtl if route == "sim" else sim))
 
 
 def check_manifest(package):
@@ -75,16 +108,67 @@ def export_snapshots(work, source, path, outputs):
         assert sorted(captured) == active(route), captured
 
 
-def reject(work, args, *diagnostics):
+def reject(work, args, *diagnostics, tool="vulbuild"):
     output = work / "rejected"
-    proc = subprocess.run([BIN / "vulbuild", *args, "-o", output], cwd=work, env=environment(work),
+    proc = subprocess.run([BIN / tool, *args, "-o", output], cwd=work, env=environment(work),
                           capture_output=True, text=True)
     assert proc.returncode > 0 and not output.exists(), proc
     assert all(word in proc.stderr for word in diagnostics), proc.stderr
 
 
+def default_run(out, route):
+    # compile_replay overrides optimization. Also exercise the actual build
+    # defaults that define the driver preprocessing environment.
+    (out / "tmp").mkdir()
+    env = dict(environment(out), MAKEFLAGS="-j1")
+    env.pop("VULCOMP_DRIVER_MODE")
+    command = ["bash", "build.sh"] if route == "sim" else [out / "run.sh"]
+    proc = subprocess.run(command, cwd=out, env=env, capture_output=True, timeout=180)
+    assert proc.returncode == 0, (proc.stdout[-2000:], proc.stderr[-2000:])
+    return simulate(out / "Main", out, {}) if route == "sim" else (out / "simulation.log").read_bytes()
+
+
+def mixed_parents(work):
+    # The same leaf definition is shared by two distinct parent variants.
+    source = work / "mixed"
+    source.mkdir()
+    (source / "Main.utb").write_text(
+        '#include <leaf_test.hpp>\nTOP("Top.vul");\nQUERY(result, uint32_t);\n'
+        'SIMULATION() { sim_reset(); assert(result() == 99); }\n')
+    (source / "Top.vul").write_text(
+        "CHILD_INSTANCE(PE, a, dims=[2], PARAM(ROW)=COORD(0));\n"
+        "USE_CHILD_QUERY(a[1], result, child, uint32_t);\nQUERY(result, uint32_t) { return child(); }\n")
+    (source / "PE.vul").write_text(
+        "INTERFACE() { PARAMETER(ROW, 0); QUERY(result, uint32_t); }\n"
+        "CHILD_INSTANCE(Leaf, leaf);\nUSE_CHILD_QUERY(leaf, result, child, uint32_t);\n"
+        "QUERY(result, uint32_t) { return child(); }\n")
+    (source / "Leaf.vul").write_text("QUERY(result, uint32_t) { return 99; }\n")
+    (source / "leaf_test.hpp").write_text(
+        '#if defined(__cpp_lib_variant) && __has_include("sim/top/a/leaf.decl.hpp")\n'
+        '# include "mixed_parent.hpp"\n#else\n# error missing shared leaf declaration\n#endif\n')
+    (source / "mixed_parent.hpp").write_text("static_assert(true);\n")
+    draft = source / "mixed.json"
+    invoke(work, BIN / "vulcpp2ir", "-m", source / "Main.utb", "-o", draft)
+    package, snapshot = work / "mixed-static", work / "mixed-snapshot"
+    invoke(work, BIN / "vulir2static", "--ir", draft, "--backend", "sim", "-o", package)
+    for reply in exchange(work, [{"op": "load", "ir": str(draft)},
+                                 {"op": "export", "backend": "sim", "out": str(snapshot)}]):
+        check_reply(reply)
+    shutil.rmtree(source)
+    generated, replay = work / "mixed-out", work / "mixed-replay"
+    checks.isolated(BIN / "vulbuild", work, "--static", package, "-o", generated)
+    checks.isolated(BIN / "vulbuild", work, "--snapshot", snapshot, "-o", replay)
+    checks.compare(generated, replay, "sim")
+    assert "#include <variant>" in (generated / "sim/top/a/leaf.decl.hpp").read_text()
+    assert (generated / "mixed_parent.hpp").is_file()
+    assert simulate(compile_replay(generated, "sim"), generated, {}) == b""
+    print("S05 private driver headers sim mixed parent variants PASS", flush=True)
+
+
 def run(work: Path, lite: bool):
+    archive_changes.run(work / "archive-changes")
     (work / "tmp").mkdir()
+    mixed_parents(work)
     source = fixtures.setup(work, "prodcon")
     design = source / "design"
     main = design / "Main.utb"
@@ -96,6 +180,10 @@ def run(work: Path, lite: bool):
     (design / "unused.hpp").write_text("#error inactive include\n")
     draft = design / "project.json"
     invoke(work, BIN / "vulcpp2ir", "-m", main, "-o", draft)
+    changing = design / "changing.hpp"
+    changing.write_text(HEADERS["local_test.hpp"])
+    probe(work, "stale-header", "sim", draft, work / "stale", CAPTURE, "IR_STALE", (changing,))
+    assert changing.read_text().endswith("// concurrent edit\n") and not (work / "stale").exists()
     outputs = {}
     for route in BACKENDS:
         result = fixtures.produce(source, route)
@@ -105,6 +193,19 @@ def run(work: Path, lite: bool):
         invoke(work, *args, "-o", direct)
         invoke(work, *args, "--emit-static", "-o", saved)
         assert check_manifest(saved) == snapshot_id
+        candidate = result / "draft-candidate"
+        invoke(work, BIN / "vulir2static", *args[1:], "-o", candidate)
+        assert contents(candidate) == contents(saved)
+        # A quoted include first finds the original sibling of local_test.hpp.
+        # Binding just that sibling to the same file must be idempotent.
+        nested = "only_after_emit.hpp" if route == "sim" else "only_after_verilate.hpp"
+        binding = ["--header", f"{nested}={design / nested}"]
+        for tool, flags in (("vulir2static", []), ("vulbuild", ["--emit-static"])):
+            rebound = result / ("sibling-" + tool)
+            invoke(work, BIN / tool, *args[1:], *binding, *flags, "-o", rebound)
+            assert contents(rebound) == contents(saved)
+        reject(work, [*args[1:], "--header", f"{nested}={design / 'macro.hpp'}"],
+               "Conflicting driver header", nested)
         checks.compare(result / "reference", direct, route)
         outputs[route] = result
     export_snapshots(work, "main", main, outputs)
@@ -129,6 +230,18 @@ def run(work: Path, lite: bool):
         assert result.returncode == 1 and f"{code} at /driver/headers/{root_index}/name:" in result.stderr, result
 
     # Exercise missing inputs on both live paths before moving the inputs.
+    for route in BACKENDS:
+        name = "only_after_emit.hpp" if route == "sim" else "only_after_verilate.hpp"
+        (design / name).unlink()
+        args = ["--ir", draft, "--backend", route]
+        for tool, flags in (("vulbuild", ["--emit-static"]), ("vulir2static", [])):
+            reject(work, args + flags, "IR_NOT_FOUND", "local_test.hpp", name, tool=tool)
+        (design / name).write_text(HEADERS[name])
+        conflicts = (("header.hpp", "sim/top.decl.hpp") if route == "sim" else
+                     ("obj_dir/VTopModule_sim_top.h", "VTopModule_sim_top.h"))
+        for conflict in conflicts:
+            reject(work, args + ["--header", f"{conflict}={design / name}"], "Conflicting driver header", conflict)
+    assert not (design / "header.hpp").exists() and not (design / "obj_dir").exists()
     nested = design / "detail/sibling.hpp"
     nested.unlink()
     fixtures.expect_failure(source, "sim", "sibling.hpp")
@@ -167,13 +280,22 @@ def run(work: Path, lite: bool):
     reject(work, sim + bindings + ["--header", f"fixint.hpp={macro}"], "Conflicting driver header")
     reject(work, sim + ["--header", f"../escape.hpp={root}"], "Invalid header path")
     reject(work, sim + ["--header", f"local_test.hpp={source / 'missing'}"], "Missing driver header")
-    reject(work, sim + bindings + ["--header", f"unused.hpp={macro}"], "Unused driver header")
+    reject(work, sim + bindings + ["--header", f"unused.hpp={macro}"],
+           "Unused driver header", "__has_include(<unused.hpp>)")
     reject(work, ["--static", outputs["sim"] / "snapshot", *bindings], "only accepts")
     reject(work, ["--snapshot", outputs["sim"] / "snapshot", *bindings], "only accepts")
+    renamed = {name: (bound / name).rename(source / ("physical-" + name))
+               for name in ("only_after_emit.hpp", "only_after_verilate.hpp", "optional.hpp")}
     for route, result in outputs.items():
         args = [BIN / "vulbuild", "--ir", draft, "--backend", route, *bindings]
+        for name, file in renamed.items():
+            if name in active(route):
+                args.extend(["--header", f"{name}={file}"])
         invoke(work, *args, "-o", result / "bound")
         invoke(work, *args, "--emit-static", "-o", result / "bound-snapshot")
+        candidate = result / "bound-candidate"
+        invoke(work, BIN / "vulir2static", *args[1:], "-o", candidate)
+        assert contents(candidate) == contents(result / "bound-snapshot")
         assert check_manifest(result / "bound-snapshot") == check_manifest(result / "snapshot")
         checks.compare(result / "reference", result / "bound", route)
 
@@ -190,11 +312,15 @@ def run(work: Path, lite: bool):
             offline = result / (name + "-out")
             checks.isolated(BIN / "vulbuild", work, "--static", result / (name + "-snapshot"), "-o", offline)
             checks.compare(result / "reference", offline, route)
+        candidate = result / "candidate-out"
+        checks.isolated(BIN / "vulbuild", work, "--static", result / "draft-candidate", "-o", candidate)
+        checks.compare(result / "reference", candidate, route)
         # The lite matrix compiles the byte-compared offline output once.
-        for name in (("bound-out",) if lite else ("reference", "draft", "bound-out")):
+        for name in (("bound-out",) if lite else ("reference", "draft", "candidate-out", "bound-out")):
             out = result / name
             for path in active(route):
                 assert (out / path).read_text() == HEADERS[path]
             assert not (out / "unused.hpp").exists()
-            assert simulate(compile_replay(out, route), out, {}) == expected
+            actual = default_run(out, route) if name.endswith("-out") else simulate(compile_replay(out, route), out, {})
+            assert actual == expected, actual
             print(f"S05 private driver headers {route} {name} PASS", flush=True)

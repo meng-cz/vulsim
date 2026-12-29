@@ -14,6 +14,7 @@ from tools import design_routes as routes
 
 sys.path.insert(0, str(Path(__file__).with_suffix("")))
 import static_checks as checks
+import units
 
 ROOT, BIN = routes.ROOT, routes.BIN
 ALL = ("sim", "rtl", "circt")
@@ -26,6 +27,7 @@ def produce(live, case, work, rows, original):
     sources, bindings = routes.prepare(live, case, original)
     draft = live / "design.json"
     assets = routes.convert(live, case, draft)
+    package_args = units.arguments(units.prepare(live, case, original))
     shutil.rmtree(sources)
     args = ["--ir", draft]
     for file in bindings.get("components", []):
@@ -35,21 +37,23 @@ def produce(live, case, work, rows, original):
     for slot, path in assets.items():
         args.extend(["--asset", f"{slot}={path}"])
     # The executable resolves config and vullib beside /proc/self/exe.
-    tool = live / "vulbuild"
-    try:
-        os.link(BIN / tool.name, tool)
-    except OSError:
-        shutil.copy(BIN / tool.name, tool)
+    tool, middle = live / "vulbuild", live / "vulir2static"
+    for executable in (tool, middle):
+        try:
+            os.link(BIN / executable.name, executable)
+        except OSError:
+            shutil.copy(BIN / executable.name, executable)
     for tree in ("config", "vullib"):
         shutil.copytree(BIN / tree, live / tree)
     for route in routes.BACKENDS:
         row = rows[route]
         try:
             opts = [tool, *args, "--backend", route]
+            standalone = [middle, *args, "--backend", route, *package_args]
             snapshot = work / route
             if original and route != "sim":
-                for flags in ([], ["--emit-static"]):
-                    result = checks.start_tool(subprocess.run, [*opts, *flags, "-o", snapshot], cwd=live,
+                for command in (opts, [*opts, "--emit-static"], standalone):
+                    result = checks.start_tool(subprocess.run, [*command, "-o", snapshot], cwd=live,
                                                env=routes.environment(live), text=True, capture_output=True)
                     routes.check_provider_failure(result.returncode > 0, result.stderr, snapshot)
                 row.update(status="N/A", reason="SimCounter is simulation-only (E_PROVIDER verified)")
@@ -57,10 +61,13 @@ def produce(live, case, work, rows, original):
             reference = live / route
             checks.start_tool(routes.invoke, live, *opts, "-o", reference)
             row["reference"] = checks.files(reference, route)
-            checks.start_tool(routes.invoke, live, *opts, "--emit-static", "-o", snapshot)
-            doc = checks.manifest(snapshot)
+            published = live / ("published-" + route)
+            checks.start_tool(routes.invoke, live, *opts, "--emit-static", "-o", published)
+            row["publishedId"] = checks.manifest(published)["snapshotId"]
+            stdout = checks.start_tool(routes.invoke, live, *standalone, "-o", snapshot)
+            row["id"] = row["candidateId"] = checks.manifest(snapshot)["snapshotId"]
+            doc = units.compare(snapshot, published, route, stdout)
             checks.check(case, doc, route)
-            row["id"] = doc["snapshotId"]
         except Exception:
             row.update(status="FAIL", error=traceback.format_exc())
 
@@ -129,6 +136,7 @@ def main():
     if args.jobs < 1 or args.checks_only and args.case:
         parser.error("expected positive --jobs and compatible case filters")
     lite = os.getenv("VUL_REGRESSION_LEVEL") == "lite"
+    full = os.getenv("VUL_REGRESSION_LEVEL") == "full"
     found = {f.relative_to(ROOT).as_posix() for tree in ("example", "regression")
              for f in (ROOT / tree).rglob("*.utb") if f.is_file()}
     cases = set(args.case or (routes.SMOKE if lite else found))
@@ -141,7 +149,7 @@ def main():
         # remaining worker slots. Reports still use sorted project paths.
         queue = [case for case in LONG_CASES if case in cases] + sorted(cases.difference(LONG_CASES))
         with ThreadPoolExecutor(args.jobs) as pool:
-            pending = {pool.submit(matrix, case, args.run, lite): case for case in queue}
+            pending = {pool.submit(matrix, case, args.run or full, lite): case for case in queue}
             for task in as_completed(pending):
                 case, rows = pending[task], task.result()
                 result["matrix"][case] = rows
@@ -158,11 +166,23 @@ def main():
         import driver_headers
         import negative
         import observations
+        import publication
         for name, test in (("S01-S06,S09", static_fixtures.run), ("S05 driver headers", driver_headers.run),
-                           ("S06-S07", negative.run), ("S08", observations.run)):
+                           ("S06-S07", negative.run), ("S08", observations.run),
+                           ("A05 package units", units.run), ("A06 publication", publication.run)):
             try:
                 with tempfile.TemporaryDirectory(prefix="vul-static-") as folder:
                     test(Path(folder), lite)
+                result["checks"][name] = "PASS"
+            except Exception:
+                result["checks"][name] = "FAIL " + traceback.format_exc()
+                failed = True
+            print(name, result["checks"][name], flush=True)
+        if full:
+            name = "A01-A04 isolation"
+            try:
+                subprocess.run([sys.executable, "regression/vulir_static/isolation.py", "--jobs", str(args.jobs)],
+                               cwd=ROOT, check=True)
                 result["checks"][name] = "PASS"
             except Exception:
                 result["checks"][name] = "FAIL " + traceback.format_exc()

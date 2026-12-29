@@ -12,13 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "emission/names.hpp"
+#include "vulir/emission.hpp"
 #include "vulir/emission_inputs.hpp"
 
 #include "component_debug.hpp"
 #include "cxx_compiler.hpp"
+#include "driver_contract.hpp"
 #include "debugmap.hpp"
 #include "module/definition.hpp"
-#include "instance_graph.h"
+#include "emission/groups.hpp"
 #include "module/instance.hpp"
 #include "emission_project.hpp"
 #include "resource_utils.hpp"
@@ -334,8 +337,8 @@ int emitModule(rtlgen::RTLGenResult &codes, const VulStaticModuleInstance &modul
                const std::filesystem::path &out_path, const vulir::EmitOptions &options,
                const PipelineTimingConfig &timing, TaskReporter &reporter) {
     const bool release = options.release;
-    const auto hls_out_path = vulir::outputPath(out_path, module.rtlConcreteHlsPath());
-    const auto sv_out_path = vulir::outputPath(out_path, module.rtlConcreteSvPath());
+    const auto hls_out_path = vulir::outputPath(out_path, emission::rtlConcreteHlsPath(module));
+    const auto sv_out_path = vulir::outputPath(out_path, emission::rtlConcreteSvPath(module));
     // RTLzz needs a source file. Remove it on every exit in release mode.
     struct IntermediateCleanup {
         std::filesystem::path path;
@@ -388,7 +391,7 @@ int emitModule(rtlgen::RTLGenResult &codes, const VulStaticModuleInstance &modul
     if (!release) {
         const auto path = sv_out_path.string() + ".signals";
         std::ofstream index(path);
-        index << "VUL-SIGNALS 1 " << module.rtlConcreteClassName() << '\n';
+        index << "VUL-SIGNALS 1 " << emission::concreteClassName(module) << '\n';
         for (const auto &[name, trace] : codes.signal_traces) {
             index << name << ' ' << trace.rtl_line << ' ' << trace.relation;
             for (const auto &loc : trace.locations)
@@ -405,6 +408,7 @@ int emitModule(rtlgen::RTLGenResult &codes, const VulStaticModuleInstance &modul
 }
 
 void writeVerilatorScript(const std::filesystem::path &script_path, const std::string &top_module_name, bool driver_files) {
+    namespace driver = vulir::driver;
     std::ofstream script(script_path);
     if (!script.is_open()) {
         throw VulException("Failed to create Verilator run script.");
@@ -446,7 +450,15 @@ void writeVerilatorScript(const std::filesystem::path &script_path, const std::s
 flags='CXX="$$$$VUL_CXX" LINK="$$$$VUL_CXX" CFG_CXXFLAGS_COROUTINES=-std=c++20'
 stamp=obj_dir/.vul-cxx
 signature=$(stat -Lc '%d %i %s %y %z' -- "$compiler" && printf '%q' "$compiler") || exit 1
-make_flags=${GNUMAKEFLAGS:-}
+make_flags=)sh";
+    // Supply the defaults used to collect private includes. Explicit make
+    // overrides are still read last, as in a standalone Verilator build.
+    if (driver_files) {
+        script << "\" OPT_FAST=" << driver::rtlOptimization;
+        for (const auto *macro : driver::rtlMacros) script << " " << macro;
+        script << " ${GNUMAKEFLAGS:-}\"";
+    } else script << "${GNUMAKEFLAGS:-}";
+    script << R"sh(
 if [[ -d obj_dir && ( ! -f $stamp || $(<"$stamp") != "$signature" ) ]]; then
   # A failed compiler switch must not leave the previous stamp valid.
   : > "$stamp" || exit 1
@@ -455,7 +467,8 @@ if [[ -d obj_dir && ( ! -f $stamp || $(<"$stamp") != "$signature" ) ]]; then
 fi
 if VUL_CXX="$compiler" GNUMAKEFLAGS="$make_flags" MAKEFLAGS="${MAKEFLAGS:-} $flags" \
    verilator --cc --exe --build --top-module )sh" << top_module_name
-           << " --Mdir obj_dir -CFLAGS '-std=c++20" << (driver_files ? " -I.." : "") << "' \"${COMPONENT_ARGS[@]}\" \"${RTL_FILES[@]}\" \"$DRIVER_SOURCE\" >\"$BUILD_LOG\" 2>&1; then\n"
+           << " --Mdir " << driver::rtlObjects << " -CFLAGS '" << driver::standard
+           << (driver_files ? " -I.." : "") << "' \"${COMPONENT_ARGS[@]}\" \"${RTL_FILES[@]}\" \"$DRIVER_SOURCE\" >\"$BUILD_LOG\" 2>&1; then\n"
               "  printf '%s\\n' \"$signature\" > \"$stamp\" || exit 1\n"
               "else\n"
               "  status=$?\n"
@@ -466,7 +479,7 @@ if VUL_CXX="$compiler" GNUMAKEFLAGS="$make_flags" MAKEFLAGS="${MAKEFLAGS:-} $fla
               "fi\n"
               "if [[ \"${VULCOMP_DRIVER_MODE:-}\" == build ]]; then exit 0; fi\n"
               "echo \"Running simulation; log: $RUN_LOG\"\n"
-              "if \"$SCRIPT_DIR/obj_dir/V" << top_module_name
+              "if \"$SCRIPT_DIR/" << driver::rtlObjects << "/" << driver::rtlClass(top_module_name)
            << "\" \"$@\" >\"$RUN_LOG\" 2>&1; then\n"
               "  status=0\n"
               "else\n"
@@ -505,23 +518,6 @@ if VUL_CXX="$compiler" GNUMAKEFLAGS="$make_flags" MAKEFLAGS="${MAKEFLAGS:-} $fla
 } // namespace
 
 namespace vulir {
-
-void validateRtlDriver(const VulConcreteProject &project, const EmitOptions &options) {
-    if (!project.top_module_instance)
-        raiseDiagnostic(failure(ErrorCode::IR_ENTRY, "RTL generation requires a top module", "/entry/top"));
-    if (options.test_driver && !project.sim_top)
-        raiseDiagnostic(failure(ErrorCode::IR_ENTRY, "Verilator driver requires a test harness", "/entry/harness"));
-    if (options.journal && !options.test_driver)
-        throw VulException("E_ARG: Journaling requires a TestMain driver");
-    if (!options.processes) throw VulException("E_ARG: RTL process count must be positive");
-    if (options.release && options.test_driver) {
-        for (const auto &[name, query] : project.test_harness.queries) {
-            auto port = project.top_module_instance->queries.find(name);
-            if (port != project.top_module_instance->queries.end() && port->second.debug)
-                throw VulException("E_INTERFACE: release RTL omits debug query " + name + " used by TestMain");
-        }
-    }
-}
 
 void emitRtl(const VulEmissionProject &project, const std::filesystem::path &out_path,
              const EmitOptions &options, const PipelineTimingConfig &timing) try {
@@ -562,10 +558,10 @@ void emitRtl(const VulEmissionProject &project, const std::filesystem::path &out
 
     ModuleTasks tasks(options.processes, static_cast<unsigned>(modules.size()));
     for (const auto &mod_instance : modules) {
-        VulErrorContextGuard _err("generating code for module instance: " + mod_instance->rtlConcreteClassName());
+        VulErrorContextGuard _err("generating code for module instance: " + emission::concreteClassName(*mod_instance));
 
         if (options.processes == 1 && events) {
-            *events << "[vulrtlgen] module " << mod_instance->rtlConcreteClassName()
+            *events << "[vulrtlgen] module " << emission::concreteClassName(*mod_instance)
                       << ": generating RTL skeleton and API-inline logic\n";
         }
         auto codes = rtlgen::genModuleRTL(
@@ -592,7 +588,7 @@ void emitRtl(const VulEmissionProject &project, const std::filesystem::path &out
             if (!copied_resources.insert(resource).second) continue;
             vulresource::write(*project.resources.at(resource), out_path);
         }
-        tasks.launch(mod_instance->rtlConcreteClassName(), [&](TaskReporter &reporter) {
+        tasks.launch(emission::concreteClassName(*mod_instance), [&](TaskReporter &reporter) {
             return emitModule(codes, *mod_instance, out_path, options, timing, reporter);
         });
     }
@@ -607,7 +603,7 @@ void emitRtl(const VulEmissionProject &project, const std::filesystem::path &out
 
     if (release && !project.component_lock.empty()) {
         // Keep release trees consumable by HDL-only file collectors.
-        std::ofstream rtl(outputPath(out_path, project.top_module_instance->rtlSvPath()), std::ios::app);
+        std::ofstream rtl(outputPath(out_path, emission::rtlSvPath(*project.top_module_instance)), std::ios::app);
         rtl << "\n// VULCOMP_LOCK " << project.component_lock << "\n";
         rtl.close();
         if (!rtl) throw VulException("Cannot append component resolution to release RTL");
@@ -619,7 +615,7 @@ void emitRtl(const VulEmissionProject &project, const std::filesystem::path &out
         VulDebugLines driver_map;
         auto testmain_code = rtlgen::genVerilatorTestMainCpp(project, "", &driver_map, options.journal);
         if (!release) vulDebugWriteMapToFile(driver_map, (out_path / "VulTestMain.cpp.dbgmap").string());
-        writeLinesToFile(testmain_code, (out_path / "VulTestMain.cpp").string());
+        writeLinesToFile(testmain_code, (out_path / driver::rtlMain).string());
     }
 
     // copy vullib files to output directory
@@ -638,18 +634,18 @@ void emitRtl(const VulEmissionProject &project, const std::filesystem::path &out
 
     if (test_driver) {
         VulErrorContextGuard _err("generating Verilator run script");
-        writeVerilatorScript(out_path / "run.sh", project.top_module_instance->simClassName(),
+        writeVerilatorScript(out_path / "run.sh", project.top_module_instance->definitionBase(),
                              project.emission_inputs->driver_files);
     }
 
     const std::filesystem::path absolute_out_path =
         std::filesystem::absolute(out_path).lexically_normal();
     const std::filesystem::path top_rtl_path =
-        outputPath(absolute_out_path, project.top_module_instance->rtlSvPath());
+        outputPath(absolute_out_path, emission::rtlSvPath(*project.top_module_instance));
     if (events) *events << "[vulrtlgen] generation complete: output=\""
               << absolute_out_path.string() << "\"; top file=\""
               << top_rtl_path.string() << "\"; top module="
-              << project.top_module_instance->simClassName() << std::endl;
+              << project.top_module_instance->definitionBase() << std::endl;
 } catch (const std::filesystem::filesystem_error &error) {
     raiseDiagnostic(failure(ErrorCode::IR_IO, error.what()));
 }

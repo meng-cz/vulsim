@@ -16,7 +16,11 @@
 
 状态是**单次请求的结果**。修改设计、撤销、重做、切换 Top 或更改外部依赖后，重新调用接口才能得到新结论。`entry` 和 `target` 记录本次的入口和目标信息。`assess(Editable)` 只检查存储的文档，返回已保存的入口，`target` 为空。
 
-`assess(Buildable)` 会真正调用后端，只返回状态信息。需要静态实例或生成文件时，直接调用 [analyze、simgen 或 rtlgen](05-generation.md) 可以避免重复展开。它们的结果都含有上述状态字段。`Buildable` 的保证到生成器完成为止，生成工程的外部编译、运行及硬件综合需要另行验证。
+[`Project::assess`](../../src/vulir/assess.cpp) 由 `vulcore` 提供。直接链接 `vulcore`、`vul_staticizer` 或通过静态库封装它们（`PRIVATE` 和 `PUBLIC` 均可），就能检查 `Editable` 和 `Valid`。请求 `Buildable` 时，按目标调用已链接的 `vulsim_backend` 或 `vulrtl_backend`，缺少对应能力则返回 `IR_UNSUPPORTED`。详见[能力发现与手动链接](09-workspace.md#字段和能力发现)。
+
+`assess(Buildable)` 实际生成后只返回状态信息。需要静态实例或生成文件时，直接调用 [analyze、simgen 或 rtlgen](05-generation.md) 可以避免重复展开。它们的结果都含有上述状态字段。
+
+[`captureStatic`](13-staticizer.md) 成功表示已分析并完整校验候选，达到 `Valid`。[`freezeStatic`](12-static.md) 还会读回候选并试生成，成功才达到 `Buildable`。两种操作使用同一包格式，状态不写入包。`Buildable` 的保证到生成器完成为止，编译、运行及硬件综合需要另行验证。
 
 ## 选择检查级别
 

@@ -1,21 +1,8 @@
 #pragma once
-#include "vulir/project.hpp"
+#include "draft_host.hpp"
 
 namespace vulhost {
-struct Input {
-    std::string ir, main, top, project;
-    std::vector<std::string> components, libraries;
-    std::map<std::string, std::string> assets, headers;
-};
-
-class Session {
-    vulir::Project project_;
-    vulcomponent::Imports imports_;
-    std::filesystem::path bin_, header_root_;
-    std::map<std::string, std::filesystem::path> headers_;
-    std::shared_ptr<const std::filesystem::path> resources_;
-
-    vulir::BuildOptions options(const std::string &backend, const std::filesystem::path &out) const;
+class Session : private DraftHost {
 public:
     explicit Session(const Input &input);
     void generate(const std::string &backend, const std::filesystem::path &out) const;

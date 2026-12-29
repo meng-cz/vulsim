@@ -16,7 +16,7 @@
 
 #include "bundlelib.h"
 #include "module/resources.hpp"
-#include "apiinline/utils.hpp"
+#include "apiinline/render.hpp"
 
 struct VulStaticModuleInstance;
 

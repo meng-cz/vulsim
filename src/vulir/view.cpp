@@ -38,15 +38,16 @@ DesignView Analysis::view() const {
                                    {"request",actual.request},{"harness",actual.harness}};
     auto &instances = result["instances"] = Json::array();
     auto visit = [&](auto &&self, const VulStaticModuleInstance &m) -> void {
+        const auto component = project.selection(m);
         auto row = vulcomponent::describeInterface(m, project.global_bundlelib,
-                                                  m.component ? m.component->package.get() : nullptr);
+                                                  component ? component->package.get() : nullptr);
         row["path"] = m.instance_path;
         row["module"] = m.module_name;
         row["indices"] = m.instance_array_indices;
         row["clock"] = {m.clock_id, m.clock_domain, m.clock_div, m.clock_phase};
         row["provider"] = m.definition->provider;
         row["update_seq"] = m.update_seq;
-        if (m.component) row["implementation"] = m.component->implementation.source;
+        if (component) row["implementation"] = component->implementation.source;
         for (const auto &c : m.concrete_connections)
             row["connections"].push_back({c.req_instance,c.req_name,c.req_port_index,
                                           c.serv_instance,c.serv_name,c.serv_port_index});

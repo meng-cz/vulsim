@@ -56,7 +56,7 @@ VULIDE、自动化测试、IP核库、更多示例项目等正在规划中。
 
 ## 依赖
 
-基于 CMake 构建系统，支持 Linux 平台，Windows 下仍需测试。只转换 VulCPP 或编辑 VULIR 时，可以直接使用[独立构建](#独立转换-vulcpp)。默认完整构建依赖 CMake 3.20 及以上版本、C++20、LLVM/Clang 18、OpenSSL 和 libxml2 的开发包、Python 3.10 及以上版本。仅预制件终端向导需要 Python 的 `curses` 模块。
+基于 CMake 构建系统，支持 Linux 平台，Windows 下仍需测试。可按需[独立构建前端](#独立转换-vulcpp)、[中间层和单个后端](doc/vulir/13-staticizer.md#三层构建)。默认完整构建依赖 CMake 3.20 及以上版本、C++20、LLVM/Clang 18、OpenSSL 和 libxml2 的开发包、Python 3.10 及以上版本。仅预制件终端向导需要 Python 的 `curses` 模块。
 
 安装环境（以 Ubuntu / apt 工具为例，如果发行版仓库已经提供 LLVM 18）：
 
@@ -150,6 +150,21 @@ build-frontend/vulcpp2ir --unit example/prodcon/Consumer.vul -o build-frontend/c
 
 第一条转换命令导出工程内全部本地模块，第二条仅导出 Consumer。文件保留未求值的声明、代码、来源和外部引用。独立读取程序链接 `vulir_document` 即可。见[命令行、JSON Schema 和读回示例](doc/vulir/10-exchange.md)。只做内存编辑可选 `MODEL`，需要展开和重放可选 [`CORE`](doc/vulir/07-snapshot.md)。
 
+### 独立生成 VULIR-Static
+
+接上例，使用 `STATICIZER` 从 prodcon 的工程 Draft 生成仿真候选。中间层需要 LLVM/Clang 18、OpenSSL Crypto 和 libxml2 开发包，无需 VulCPP 解析器、生成后端或 RTLzz 源码。
+
+```bash
+cmake -S . -B build-mid -DVUL_BUILD_PROFILE=STATICIZER
+cmake --build build-mid --target vulir2static --parallel 4
+work=$(mktemp -d)
+build-mid/vulir2static --ir build-frontend/prodcon.vulir.json --backend sim -o "$work/candidate"
+```
+
+成功输出 `Valid sim` 和候选 ID。将整个目录交给[对应路线的独立后端](doc/vulir/12-static.md#选择构建配置)，本例用 `STATIC_SIM`。正式发布用 FULL 的 `vulbuild --ir … --emit-static`，读回并试生成成功才达到 `Buildable`。
+
+使用预制件时还需导出[包单元绑定](doc/vulir/13-staticizer.md#导出工程与-fifo-接口)。动态接口和生成实现可用 [`--export-missing-unit DIR`](doc/vulir/13-staticizer.md#动态接口和生成实现) 逐次取得缺失单元，再交给前端转换。测试驱动有条件包含时，请核对[私有头的查找和显式封存](doc/vulir/12-static.md#测试驱动的私有头)。
+
 ### 完整构建（默认 FULL）
 
 初始化 git 目录与 submodule：
@@ -174,7 +189,7 @@ make -j8
 在 `build/` 目录下，可用 `cmake --build . --target vulsimgen --parallel 8` 单独构建仿真生成器，或将目标换成 `vulrtlgen` 单独构建 RTL 生成器。默认构建会按文件依赖更新运行库、示例、文档和 `install/` 下的安装包。只需更新安装包及其依赖时可指定 `--target copy_install_dir`。
 
 构建完成后会在 `build` 目录下生成如下文件：
-- `vulcpp2ir` 将 VulCPP 文件或工程转换为 `.vulir.json`。默认构建也将它复制到 `build/install/`。
+- `vulcpp2ir` 将 VulCPP 文件或工程转换为 `.vulir.json`，`vulir2static` 将工程 Draft 与依赖封存为 [Static 候选](doc/vulir/13-staticizer.md)。默认构建将两者复制到 `build/install/`。
 - [`vulbuild` 和 `vulserver`](doc/vulir/11-build.md) 从工程 VULIR 生成仿真或 RTL。服务还可直接装入 VulCPP，导出目标快照，交给独立进程离线重放。
 - `vulsimgen`：VulCPP 仿真代码生成工具，用于将 VulCPP 项目转换为可执行的仿真代码
 - `vulrtlgen`：VulCPP RTL 代码生成工具，用于将 VulCPP 项目转换为可综合的 RTL 代码
@@ -244,7 +259,7 @@ cd rtlout
 
 ## 回归测试
 
-完整构建后可在项目根目录运行 `python3 regression/vulcpp2ir.py`，检查裁剪构建、单元和工程导出、独立读回及 prodcon 的事务一致性。
+完整构建后可在项目根目录运行 `python3 regression/vulcpp2ir.py`，检查裁剪构建、单元和工程导出、独立读回及 prodcon 的事务一致性。用 `python3 regression/vulir_static.py --run` 核对候选、正式发布和离线生成的三路线运行结果。另见[三层物理隔离检查](regression/README.md#vulir-static-独立生成)。
 
 
 也可以在项目根目录运行回归脚本。脚本会先配置并构建工具。

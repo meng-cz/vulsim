@@ -1,5 +1,6 @@
-"""S09: build three external clients in physically separate source trees."""
+"""Build external clients from separate source allowlists (S09 and DEV-016)."""
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -13,100 +14,158 @@ from tools.cxx import compiler
 import static_checks as checks
 
 ROOT = routes.ROOT
+HERE = Path(__file__).resolve().parent
 TARGETS = {"READER": "vulstatic_reader", "STATIC_SIM": "vulstatic_sim", "STATIC_RTL": "vulstatic_rtl"}
+
+# These groups describe the files an independent developer can actually have.
+# Never derive them from the CMake targets or compiler dependency output.
+DOCUMENT = """
+CMakeLists.txt third_party/json/json.hpp
+src/cppparse/source.* src/errormsg.* src/stringop.hpp src/type.*
+src/vulir/arguments.* src/vulir/code_codec.* src/vulir/diagnostic.* src/vulir/identifiers.cpp src/vulir/validation_error.hpp
+src/vulir/document_* src/vulir/draft.* src/vulir/kinds.* src/vulir/location_error.hpp
+src/vulir/model.hpp src/vulir/navigation.* src/vulir/source_ref.hpp src/vulir/validate.*
+"""
+FRONTEND = """
+tools/vulcpp2ir.cpp src/cppparse.hpp src/cppparse/macro_entries.cpp src/cppparse/scanning.cpp
+src/toposort.hpp src/vullib.hpp src/vulir/input.hpp src/vulir/unit_binding.hpp
+src/vulcpp/CMakeLists.txt src/vulcpp/common.* src/vulcpp/convert.* src/vulcpp/declaration_args.*
+src/vulcpp/discovery.* src/vulcpp/ir_fields.* src/vulcpp/module_parser.* src/vulcpp/pipeline_reader.*
+src/vulcpp/reader.* src/vulcpp/source_files.hpp src/vulcpp/test_parser.*
+"""
+FORMAT = """
+src/vullib.hpp src/vulir/static/reader.cmake src/vulir/static/codec.* src/vulir/static/files.cpp
+src/vulir/static/names.hpp src/vulir/static/markers.hpp src/vulir/static/model.hpp src/vulir/static/pins.hpp
+src/vulir/static/ports.hpp src/vulir/static/records.hpp src/vulir/static/runtime.hpp
+src/vulir/static/topology.cpp src/vulir/static/tree.hpp src/vulir/static/validation*
+"""
+READER = """
+src/vulir/static/internal.hpp src/vulir/static/reader.hpp src/vulir/static/storage.* src/vulir/target.hpp
+"""
+MODEL = """
+src/vulir/artifacts.hpp src/vulir/commands.hpp src/vulir/edit_plan.* src/vulir/editor_internal.hpp
+src/vulir/hardware.cpp src/vulir/input.hpp src/vulir/load_units.* src/vulir/operations.*
+src/vulir/patch.cpp src/vulir/queries.cpp src/vulir/references.cpp src/vulir/schema.*
+src/vulir/target.hpp src/vulir/tree.cpp
+"""
+CONCRETE = """
+src/apiinline/utils.* src/bundle_cpp.* src/bundlelib.* src/concrete_children.cpp src/configexpr.*
+src/configlib.* src/driver_contract.hpp src/driver_validation.cpp src/emission_project.hpp src/instance_graph.h
+src/module/common.* src/module/connections.hpp src/module/definition.hpp src/module/harness.hpp
+src/module/instance.* src/module/resources.hpp src/module/schedule.hpp src/module/signatures.cpp
+src/module/staged.hpp src/module/transactions.hpp src/port_shape.* src/rtl_ports.*
+src/types/argument_expressions.hpp src/types/array_aliases.hpp src/types/binding*.hpp src/types/layout.*
+src/vulir/emit_options.hpp src/cxx_compiler.hpp src/debugmap.hpp src/resource_utils.hpp src/toposort.hpp
+"""
+CORE = """
+doc/component/manifest.schema.json third_party/miniz/miniz.* src/component/* src/elaboration/*
+src/instance_graph.cpp src/module/*.cpp src/module/*.hpp src/project.h src/types/bundle_declarations.cpp
+src/types/canonicalize_ports.cpp src/types/specialize.* src/validate.*
+src/vulir/archive.hpp src/vulir/assess.* src/vulir/assess_sim.cpp src/vulir/assess_rtl.cpp src/vulir/bind.* src/vulir/capture_checks.hpp
+src/vulir/declaration.* src/vulir/fields.cpp src/vulir/frozen.hpp src/vulir/harness.cpp
+src/vulir/headers.cpp src/vulir/project.* src/vulir/snapshot.* src/vulir/view.cpp
+src/vulir/static/capture_bridge.hpp src/vulir/static/capture_definitions.hpp
+src/vulir/static/concrete.hpp src/vulir/static/definitions.cpp src/vulir/static/driver_headers.*
+src/vulir/static/logic.cpp src/vulir/static/objects.cpp src/vulir/static/tree.cpp src/vulir/static/types.cpp
+"""
+INPUTS = """
+src/breakpoint.hpp src/trace.hpp src/vulir/compilation_inputs.hpp src/vulir/static/inputs.hpp
+"""
+STATICIZER = """
+src/trace.cpp src/vulir/static/capture_inputs.hpp src/vulir/static/capture_records.cpp
+src/vulir/static/inputs.cpp src/vulir/static/observation.cpp src/vulir/static/trace.cpp
+src/vulir/staticizer.hpp src/vulir/staticizer/* src/vulir/unit_binding.hpp
+tools/draft_host.* tools/vulir2static.cpp cmake/stage_assets.cmake cmake/copy_vullib.cmake
+config/* vullib/**/* sdk/**/*.py
+"""
+ASSEMBLY = """
+src/emission/* src/emission_groups.cpp src/module/stage_sites.hpp src/transaction_journal.hpp
+src/vulir/artifacts.hpp src/vulir/delivery.cpp src/vulir/emission.hpp src/vulir/emission_inputs.hpp
+src/vulir/static.hpp src/vulir/static/CMakeLists.txt src/vulir/static/assemble_*.cpp
+src/vulir/static/bridge.hpp src/vulir/static/concrete.hpp src/vulir/static/definitions.hpp
+src/vulir/static/emission.hpp src/vulir/static/emit.cpp tools/component_debug.hpp
+"""
+SIM = "src/simgen.h src/simgen/* src/vulir/static/emit_sim.cpp"
+RTL = """
+rtlzz/CMakeLists.txt rtlzz/src/**/* src/apiinline/* src/pipeline_config.* src/rtlgen.h
+src/rtlgen/* src/rtlgen_rtlzz.cpp src/rtlzz_bridge.* src/vulir/static/emit_rtl.cpp
+"""
+GROUPS = {
+    "FRONTEND": FRONTEND,
+    "MODEL": FORMAT + MODEL,
+    "CORE": FORMAT + MODEL + CONCRETE + CORE,
+    "STATICIZER": FORMAT + MODEL + CONCRETE + CORE + READER + INPUTS + STATICIZER,
+    "READER": FORMAT + READER,
+    "STATIC_SIM": FORMAT + READER + CONCRETE + INPUTS + ASSEMBLY + SIM,
+    "STATIC_RTL": FORMAT + READER + CONCRETE + INPUTS + ASSEMBLY + RTL,
+}
+
+
+def checkout(vul, profile):
+    files = set()
+    for pattern in (DOCUMENT + GROUPS[profile]).split():
+        matched = {p.relative_to(ROOT) for p in ROOT.glob(pattern) if p.is_file()}
+        assert matched, pattern
+        files.update(matched)
+    files.difference_update({Path("src/simgen/project.cpp"), Path("src/rtlgen/project.cpp")})
+    for file in sorted(files):
+        (vul / file.parent).mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / file, vul / file)
+    return sorted(file.as_posix() for file in files)
 
 
 def sources(folder, profile):
-    # Exclude the producer files before CMake runs. Missing dependencies must
-    # break these builds even when the complete checkout is available nearby.
-    vul = folder / "vul"
-    vul.mkdir(parents=True)
-    shutil.copy(ROOT / "CMakeLists.txt", vul)
-    shutil.copytree(ROOT / "third_party", vul / "third_party")
-    exclude = {
-        "src": {"project.h", "elaboration", "vulcpp", "component", "vcpp.*", "instance_graph.cpp",
-                "validate.cpp", "trace.cpp"},
-        "src/vulir": {"project.*", "snapshot*", "generation.*", "static_capture.hpp", "capture_checks.hpp",
-                      "view.cpp", "bind.cpp", "harness.cpp", "fields.cpp", "headers.cpp", "declaration.cpp"},
-        "src/vulir/static": {"capture*", "definitions.cpp", "types.cpp", "logic.cpp", "objects.cpp",
-                             "tree.cpp", "inputs.cpp", "trace.cpp", "driver_headers.*", "observation.cpp",
-                             "dispatch.cpp"},
-        "src/simgen": {"project.cpp"},
-        "src/rtlgen": {"project.cpp"},
-    }
-    if profile != "STATIC_RTL":
-        exclude["src"].update({"rtlgen*", "rtlzz_bridge.*", "pipeline_config.*"})
-        exclude["src/vulir/static"].add("emit_rtl.cpp")
-    else:
-        shutil.copytree(ROOT / "rtlzz/src", vul / "rtlzz/src")
-        shutil.copy(ROOT / "rtlzz/CMakeLists.txt", vul / "rtlzz")
-    if profile != "STATIC_SIM":
-        exclude["src"].update({"simgen", "simgen.h"})
-        exclude["src/vulir/static"].add("emit_sim.cpp")
-    if profile == "READER":
-        exclude["src"].update({"emission*", "apiinline", "module", "types"})
-        exclude["src/vulir/static"].update({"assemble*", "emit.cpp"})
-    else:
-        (vul / "tools").mkdir()
-        shutil.copy(ROOT / "tools/component_debug.hpp", vul / "tools")
-
-    # Retain only the shared concrete-model and document implementations.
-    shared = {
-        "src/module": {"instance.cpp", "common.cpp", "signatures.cpp"},
-        "src/types": {"layout.cpp"},
-        "src/vulir": {"kinds.cpp", "document_schema.cpp", "code_codec.cpp", "document_json.cpp",
-                      "draft.cpp", "validate.cpp", "arguments.cpp", "navigation.cpp", "delivery.cpp"},
-    }
-    if profile == "STATIC_SIM":
-        shared["src/apiinline"] = {"utils.cpp"}
-
-    def ignore(path, names):
-        directory = Path(path).relative_to(ROOT).as_posix()
-        omitted = shutil.ignore_patterns(*exclude.get(directory, ()))(path, names)
-        if directory in shared:
-            omitted.update(n for n in names if n.endswith(".cpp") and n not in shared[directory])
-        return omitted
-
-    shutil.copytree(ROOT / "src", vul / "src", ignore=ignore)
-    client = "reader.cpp" if profile == "READER" else "profile_consumer.cpp"
-    shutil.copy(Path(__file__).with_name(client), folder / "main.cpp")
-    banned = {"vulcore", "vulcpp_frontend", "vuldriver", "vulcpp_to_vulir", "vulir_model",
-              "vulstatic", "vulstatic_prepare", "vulstatic_capture", "vulsim_backend", "vulrtl_backend"}
-    if profile != "STATIC_RTL":
-        banned.update({"vulstatic_rtl", "predicate-expand-objects"})
-    if profile != "STATIC_SIM":
-        banned.add("vulstatic_sim")
-    if profile == "READER":
-        banned.update({"vulstatic_assembly", "vul_emission_model", "vulgen_headers"})
-    (folder / "CMakeLists.txt").write_text(f"""cmake_minimum_required(VERSION 3.20)
-project(OfflineClient LANGUAGES CXX)
-add_subdirectory(vul)
-foreach(name IN ITEMS {' '.join(sorted(banned))})
-    if(TARGET ${{name}})
-        message(FATAL_ERROR "Unexpected target ${{name}} in {profile}")
-    endif()
-endforeach()
-add_executable(client main.cpp)
-target_compile_definitions(client PRIVATE {profile})
-target_link_libraries(client PRIVATE {TARGETS[profile]})
-""")
+    files = checkout(folder / "vul", profile)
+    (folder / "sources.txt").write_text("\n".join(files) + "\n")
+    shutil.copy(HERE / "CMakeLists.txt", folder)
+    allowed = {folder.resolve() / "vul" / name for name in files}
+    if profile != "FRONTEND":
+        client = {"READER": "reader.cpp", "MODEL": "../vulcore_consumer/model.cpp",
+                  "CORE": "assess.cpp", "STATICIZER": "capture.cpp"}.get(profile, "profile_consumer.cpp")
+        shutil.copy(HERE / client, folder / "main.cpp")
+        allowed.add(folder.resolve() / "main.cpp")
+    if profile in ("CORE", "STATICIZER"):
+        for name in ("assess.cpp", "assess_main.cpp"):
+            shutil.copy(HERE / name, folder)
+            allowed.add(folder.resolve() / name)
+    return allowed
 
 
 def build(folder, profile, jobs):
-    sources(folder, profile)
+    allowed = sources(folder, profile)
     binary = folder / "build"
     generator = "Ninja" if shutil.which("ninja") else "Unix Makefiles"
     options = []
-    if profile == "READER":
+    if profile in ("STATIC_SIM", "STATIC_RTL"):
+        options.append("-DCMAKE_DISABLE_FIND_PACKAGE_LibXml2=ON")
+    if profile in ("READER", "FRONTEND", "MODEL"):
         options = ["-DCMAKE_DISABLE_FIND_PACKAGE_LLVM=ON", "-DCMAKE_DISABLE_FIND_PACKAGE_Clang=ON"]
-    print(f"S09 building {profile} with {generator}", flush=True)
+    if profile in ("FRONTEND", "MODEL"):
+        options.append("-DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=ON")
+    print(f"Building {profile} with {generator}: {folder}", flush=True)
     with (folder / "build.log").open("w") as log:
         for command in (["cmake", "-S", folder, "-B", binary, "-G", generator, "-DCMAKE_CXX_FLAGS=-O0",
                          "-DCMAKE_CXX_COMPILER=" + compiler(), "-DVUL_BUILD_PROFILE=" + profile, *options],
-                        ["cmake", "--build", binary, "--target", "client", "--parallel", str(jobs)]):
+                        ["cmake", "--build", binary, "--parallel", str(jobs)]):
+            print(*command, file=log, flush=True)
             subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
-    checks.linkage(binary, "client", profile)
-    return binary / "client"
+    entries = json.loads((binary / "compile_commands.json").read_text())
+    for entry in entries:
+        source = Path(entry["file"]).resolve()
+        assert source in allowed, source
+        if source.suffix == ".cpp":
+            assert "-O0" in entry["command"].split(), entry
+    if profile in ("CORE", "STATICIZER"):
+        for scope in ("PRIVATE", "PUBLIC"):
+            output = checks.isolated(binary / ("wrapped_" + scope), folder)
+            assert output.strip() == "Editable Valid IR_UNSUPPORTED", output
+            (folder / f"wrapped_{scope}.log").write_text(output)
+            print(f"A03 {profile} {scope} static adapter PASS", flush=True)
+    if profile == "STATICIZER":
+        checks.linkage(binary, "vul/vulir2static", profile, folder)
+    client = "vul/vulcpp2ir" if profile == "FRONTEND" else "client"
+    checks.linkage(binary, client, profile, folder)
+    return binary / client
 
 
 def generate(work):

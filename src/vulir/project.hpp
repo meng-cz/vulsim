@@ -1,7 +1,7 @@
 #pragma once
 
 #include "operations.hpp"
-#include "emission.hpp"
+#include "emit_options.hpp"
 #include "project.h"
 
 namespace vulir {
@@ -74,26 +74,6 @@ struct Analysis : ProjectStatus {
     DesignView view() const;
     vector<string> reachable, unreachable; // module unit IDs in document order
 };
-
-// The combined dispatcher is only linked by clients that need both backends.
-// Single-backend clients can read the same status directly from their result.
-inline ProjectStatus Project::assess(ProjectState requested, const BuildOptions &options) const {
-    switch (requested) {
-        case ProjectState::Editable:
-            return {ProjectState::Editable, checkFormat(), document().entry};
-        case ProjectState::Valid:
-            return analyze(options);
-        case ProjectState::Buildable:
-            if (options.backendFor(document()) == VulComponentBackend::Simulation)
-                return simgen(options);
-            return rtlgen(options);
-    }
-    return {ProjectState::Editable, failure(ErrorCode::IR_UNSUPPORTED, "Unknown project state")};
-}
-
-inline ProjectStatus Project::assess(ProjectState requested) const {
-    return assess(requested, {});
-}
 
 void bindComponentHeader(VulStaticProject &, UnitView);
 void bindHeaders(VulStaticProject &, const Design &);

@@ -13,7 +13,9 @@ cmake -S . -B build-frontend -DVUL_BUILD_PROFILE=FRONTEND
 cmake --build build-frontend --target vulcpp2ir --parallel 4
 build-frontend/vulcpp2ir -m example/prodcon/Main.utb -o build-frontend/prodcon.vulir.json
 build-frontend/vulcpp2ir --unit example/prodcon/Consumer.vul -o build-frontend/consumer.vulir.json
-build-frontend/vulcpp2ir --unit example-component/FIFO/interface.vul --role interface -o build-frontend/fifo.vulir.json
+build-frontend/vulcpp2ir --unit example-component/FIFO/interface.vul \
+    --role interface --package FIFO --unit-name FIFO --logical-path interface.vul \
+    --binding-out build-frontend/fifo.binding.json -o build-frontend/fifo.vulir.json
 ```
 
 默认的 `FULL` 构建也会生成 `build/vulcpp2ir` 和 `build/install/vulcpp2ir`。运行 `--help` 可查看参数。每次转换选用以下一种模式，并用 `-o` 或 `--out` 指定输出文件。请预先创建父目录。输出不能覆盖本次已读取的任何源码，指向同一物理文件的符号链接和硬链接也会被拒绝。
@@ -21,11 +23,12 @@ build-frontend/vulcpp2ir --unit example-component/FIFO/interface.vul --role inte
 | 模式 | 输入与结果 |
 | --- | --- |
 | 工程 | 传入 `-m/--main` 或 `-t/--top`，也可以同时传入。显式顶层优先于测试台的 `TOP(...)`。可用 `-p/--project` 指定优先搜索的工程目录。导出的 `entry` 指明顶层模块名和可选测试台 ID。 |
-| 单元 | `--unit` 仅读取一个文件，省略 `entry`。按扩展名将 `.uh`、`.utb`、`.vul` 识别为头文件、测试台、模块，文件名 `interface.vul` 默认为组件接口。可用 `--role header\|harness\|module\|interface` 指定与扩展名匹配的角色。 |
+| 普通单元 | `--unit` 仅读取一个文件，省略 `entry`。按扩展名将 `.uh`、`.utb`、`.vul` 识别为头文件、测试台、模块，文件名 `interface.vul` 默认为组件接口。可用 `--role header\|harness\|module\|interface` 指定与扩展名匹配的角色。 |
+| 包单元 | `--unit` 配合 `--role`、`--package`、`--unit-name`、`--logical-path` 和 `--binding-out`，按指定逻辑名导出单元 Draft 和绑定。仅此模式需要 `sha256sum`。五种角色、实现 ID 和动态请求键见[包单元绑定](13-staticizer.md#包单元绑定)。 |
 
 工程模式按命令行目录、测试台 `PROJECT`、顶层 `PROJECT`、顶层文件所在目录的顺序查找 `header.uh` 或 `header/`。源码内的相对路径从声明所在文件的目录解析。取第一个包含头文件的目录，找不到头文件时取第一个存在的目录。先按依赖顺序装入头文件，再装入顶层和可选测试台，最后按模块名收集其余本地模块。头文件之间、模块文件之间分别按物理文件身份去重，符号链接和硬链接指向同一文件时只收集一次。显式选定的顶层优先保留，同名模块指向不同文件时报冲突。示例中的 prodcon 导出 5 个单元，含 Producer、Consumer 和顶层的两条连接。
 
-全工程导出会检查未引用的本地模块。现有 `vulsimgen` 和 `vulrtlgen` 仍通过 `readProject` 按需查找子模块，命令行只接受原有源码入口。两种转换模式都在写入前执行 `checkSyntax`。CLI 在目标目录写完并关闭临时文件后原子替换目标。转换、检查或写入失败时保留原文件，返回非零退出码，诊断写入标准错误。
+全工程导出会检查未引用的本地模块。现有 `vulsimgen` 和 `vulrtlgen` 仍通过 `readProject` 按需查找子模块，命令行只接受原有源码入口。工程和普通单元在写入前执行 `checkSyntax`。包单元执行格式检查和按角色的单元校验。CLI 在目标目录写完并关闭临时文件后原子替换单个目标。包单元先写 Draft、复核输入后再写绑定。失败返回非零退出码，诊断写入标准错误。
 
 ## 交换格式 v2
 
@@ -76,7 +79,9 @@ build-frontend/vulcpp2ir --unit example-component/FIFO/interface.vul --role inte
 
 ## 在 C++ 程序中使用
 
-[转换接口](../../src/vulcpp/convert.hpp)的 CMake 目标是 `vulcpp_to_vulir`。调用 `vulcpp::convertUnit(file, role)` 或 `vulcpp::convertProject(project_dir, top_file_path, main_file_path, search)`。角色和搜索信息可省略，未指定的工程路径传空字符串。`ConversionResult` 成功时通过 `value` 返回独立持有数据的 `Design`，失败时查看 `status`。需要与 CLI 一样发布文件时，依次检查 `checkSyntax(result.value->document)` 和 `encodeDraft(result.value->document)` 的结果。
+[转换接口](../../src/vulcpp/convert.hpp)的 CMake 目标是 `vulcpp_to_vulir`。调用 `vulcpp::convertUnit(file, role)` 或 `vulcpp::convertProject(project_dir, top_file_path, main_file_path, search)`。角色和搜索信息可省略，未指定的工程路径传空字符串。`ConversionResult` 成功时通过 `value` 返回独立持有数据的 `Design`，失败时查看 `status`。普通单元和工程发布前依次检查 `checkSyntax(result.value->document)` 和 `encodeDraft(result.value->document)` 的结果。
+
+包单元使用 `vulcpp::convertPackageUnit(file, id)`，传入 [`vulir::binding::Identity`](../../src/vulir/unit_binding.hpp)。转换库验证单元，绑定文件的摘要及发布由 [CLI](../../tools/vulcpp2ir.cpp) 负责。下例读取带工程语法检查的文档。
 
 接收程序只链接 `vulir_document`，使用 `vulir/draft.hpp`。例如以下函数接收完整文件字节，成功后才替换输出文档。
 

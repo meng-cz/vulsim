@@ -13,7 +13,7 @@
 // limitations under the License.
 
 #include "detail.hpp"
-#include "port_shape.h"
+#include "emission/ports.hpp"
 #include "debugmap.hpp"
 
 namespace simgen {

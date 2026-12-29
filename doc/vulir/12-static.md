@@ -10,6 +10,8 @@
 
 ## 冻结与生成
 
+只需独立捕获时，用 [`STATICIZER` 的 `vulir2static`](13-staticizer.md) 或 [`captureStatic`](../../src/vulir/staticizer.hpp)。中间层完整校验候选，达到 `Valid`，不调用后端。候选和正式发布的快照使用相同的 Static v1 格式，都能直接交给下游。包的 ID、读回或另存均不证明本次生成成功。
+
 从主仓库根目录执行，使用默认 FULL 构建。
 
 ```bash
@@ -22,36 +24,56 @@ build/vulbuild --static "$work/static" -o "$work/out"
 "$work/out/run.sh"
 ```
 
-- 冻结时用 `--backend sim`、`rtl` 或 `circt` 选择路线。按[命令行构建](11-build.md)绑定 `-c`、`-C` 和 `--asset`。冻结沿用生成器的信任规则。涉及显式授权的生成器可在 C++ 的 `BuildOptions.imports` 中配置。
+- 冻结时用 `--backend sim`、`rtl` 或 `circt` 选择路线。按[命令行构建](11-build.md#绑定预制件和-rom)绑定组件和资源，按需用 `--trust` 授权生成器、`--cache` 指定缓存。默认从包内读取文本，显式指定 `--unit-binding` 后只读取预转换单元。
 - 读取时只指定 `--static DIR` 和 `-o OUT`。需要切换后端、实参、调试选项或组件时，从原工程另行冻结。输出目录必须新建或为空，放在快照目录以外。
 - 冻结会重新读取候选快照，并在独立目录实际生成一次，成功后才交付。后续加载只做校验。生成成功对应 `Buildable`，编译和运行仍由目标工程完成。
 - 生成工程时，主机需要匹配的 LLVM 版本、生成 ABI、系统头和目标工具。CIRCT 路线还需 `circt-opt`。运行用户代码时自行打开的外部文件须单独安排。快照含可编译的 C++ 或 SV，摘要只能验证内容一致性，请从可信来源取得。
 
 ### 测试驱动的私有头
 
-从源码构建时，工具在测试台和工程目录中查找私有头。用 `--ir` 时，默认从 Draft 所在目录查找。若 Draft 已移出工程或文件改过名，在普通生成和冻结时都可以重复指定 `--header NAME=FILE`。下面复制 prodcon，在测试台引入 `local_test.hpp`，并为它的嵌套包含指定另一份文件。
+从源码构建时，工具在测试台和工程目录中查找私有头。用 `--ir` 时，默认从 Draft 所在目录查找。若 Draft 已移出工程或文件改过名，普通生成、独立捕获和正式冻结时都可以重复指定 `--header NAME=FILE`。`NAME` 是输出目录内的逻辑相对路径。工具先放入显式绑定，绑定文件的父目录也可提供依赖。
+
+下面复制 prodcon，为嵌套包含指定另一份文件，并封存一个只在编译时启用的可选头。把 `__has_include` 写在活动私有头中，放在编译期条件之前，这样捕获时即使没有定义 `ONLY_AT_COMPILE_TIME`，预处理器也会查找 `optional.hpp`。
 
 ```bash
 work=$(mktemp -d)
 cp -R example/prodcon "$work/design"
 sed -i '1i#include <local_test.hpp>' "$work/design/Main.utb"
-echo '#include <detail/options.hpp>' > "$work/renamed.hpp"
+cat > "$work/renamed.hpp" <<'EOF'
+#include <detail/options.hpp>
+#if __has_include("header.hpp")
+#include "only_after_emit.hpp"
+#endif
+#if __has_include(<optional.hpp>) && defined(ONLY_AT_COMPILE_TIME)
+#include <optional.hpp>
+#endif
+EOF
 echo 'static_assert(true);' > "$work/test-options.hpp"
+echo 'static_assert(true);' > "$work/only_after_emit.hpp"
+echo 'static_assert(true);' > "$work/extra.hpp"
 build/vulcpp2ir -m "$work/design/Main.utb" -o "$work/design.json"
 build/vulbuild --ir "$work/design.json" --backend sim --emit-static \
     --header "local_test.hpp=$work/renamed.hpp" \
-    --header "detail/options.hpp=$work/test-options.hpp" -o "$work/static"
+    --header "detail/options.hpp=$work/test-options.hpp" \
+    --header "optional.hpp=$work/extra.hpp" -o "$work/static"
 build/vulbuild --static "$work/static" -o "$work/out"
+"$work/out/run.sh"
 ```
 
-`NAME` 是输出目录内的逻辑相对路径。工具优先放入显式绑定，绑定文件的父目录也可提供依赖。含驱动头的构建默认调用 `clang++-18` 按 C++20 预处理，收集实际启用的双引号、尖括号和宏展开包含，再用隔离后的文件复核依赖。系统头由主机提供。`VUL_CXX` 仅用于指定 Clang++ 18 的路径，不应更换其他编译器或版本。缺失的活动包含会在生成前报错，重复、非法、缺失或未用到的绑定也会被拒绝。读取 `--static` 和重放 `--snapshot` 时只使用封存的输入，不能覆盖头文件。
+含驱动头的构建默认调用 `clang++-18` 按 C++20 预处理，收集双引号、尖括号、宏展开包含和活动的 `__has_include` 探测所找到的私有头，再用隔离后的文件复核依赖。[`VUL_CXX`](../../README.md#c-编译器路径) 仅指定 Clang++ 18 的路径。捕获和后端共用[驱动头顺序和默认编译设置](../../src/driver_contract.hpp)，捕获时在临时目录模拟生成头的可见性。
+
+- 仿真可见 `header.hpp`、实例的 `.decl.hpp` 和 `.impl.hpp`、`VulTestMain.hpp` 等。上例在生成前就会收集 `only_after_emit.hpp`。
+- RTL 和 CIRCT 驱动可见 Verilator 的顶层模型头及其保护宏。以 prodcon 为例，可探测 `VTopModule_sim_top.h` 或 `obj_dir/VTopModule_sim_top.h`。默认的 `VM_TRACE` 等宏已定义为零，`#ifdef VM_TRACE` 和 `#if VM_TRACE` 结果不同。
+
+捕获阶段不会实际生成模型。系统头由主机提供，Verilator 头可用时才参与预处理。编译机独有的工具头、额外宏或自定义编译参数可能改变包含分支。此时请像上例一样对每个额外依赖做活动探测并显式绑定。只探测可选头不会展开其内部的包含。缺失的活动包含会在生成前报错，重复、非法、与生成文件冲突或未使用的绑定也会被拒绝，写在 `#if 0` 内的探测无效。读取 `--static` 和重放 `--snapshot` 时只使用封存的输入，不能覆盖头文件。
 
 ## 选择构建配置
 
-接收方可以只编译读取器或所需的生成库。下表中的三个独立配置均无需 VulCPP 前端、工程分析库和生产工具。使用 CMake 3.20+、C++20 和 OpenSSL Crypto。两个生成配置还需要 LLVM/Clang 18 开发包和 libxml2。
+接收方可以只编译读取器或所需的生成库。`READER`、`STATIC_SIM` 和 `STATIC_RTL` 均无需 VulCPP 前端、工程分析库和生产工具。使用 CMake 3.20+、C++20 和 OpenSSL Crypto。两个生成配置和中间层还需要 LLVM/Clang 18 开发包。中间层显式依赖 LibXml2，两个单后端均可禁用该包查找。系统 LLVM 仍可能间接依赖 libxml2 运行库。
 
 | `VUL_BUILD_PROFILE` | 链接目标 | 能力 |
 | --- | --- | --- |
+| `STATICIZER` | `vul_staticizer` | [从 Draft 捕获独立候选](13-staticizer.md#外部-cmake-工程)。无需前端、后端或 RTLzz |
 | `READER` | `vulstatic_reader` | 完整校验、查询、另存三种路线的包。无需 LLVM、Clang、RTLzz 或生成后端 |
 | `STATIC_SIM` | `vulstatic_sim` | 读取并用 `emitStaticSim` 生成仿真工程。无需 RTLzz |
 | `STATIC_RTL` | `vulstatic_rtl` | 读取并用 `emitStaticRtl` 生成原生 RTL 或 CIRCT 工程。需要 RTLzz 子模块 |
@@ -130,7 +152,7 @@ ID 的十进制后缀就是表下标。例如 `"I2"` 指本快照的第三个实
 
 `globals` 和局部 `scope` 保存可见常量、类型和辅助函数。`inputs` 引用本路线的运行库、时序配置、组件锁、编译单元及可选的仿真观测计划。编译单元按 `owners` 关联定义，保留源文件次序、支持文件和包含目录。ROM 在各实例的 `assets` 中绑定。未选分支、组件查找历史、生成器和缓存不随包交付。
 
-`driver.headers` 按包含顺序保存系统头名或私有根头的 F 引用。存在私有驱动头时，新包在 `inputs.driverHeaders` 列出根头及实际启用的传递依赖，按逻辑路径排序、去重，均引用角色为 `header` 的文件。读端核对表序、角色、根头覆盖和文件字节，无需再运行预处理器。没有该字段的旧版 Static 1 包仍按原规则从根头追踪双引号包含。
+`driver.headers` 按包含顺序保存系统头名或私有根头的 F 引用。存在私有驱动头时，新包在 `inputs.driverHeaders` 列出根头、启用的传递依赖和活动探测找到的私有头，按逻辑路径排序、去重，均引用角色为 `header` 的文件。读端核对表序、角色、根头覆盖和文件字节，无需再运行预处理器。没有该字段的旧版 Static 1 包仍按原规则从根头追踪双引号包含。
 
 ## 代码、执行顺序与摘要
 

@@ -68,30 +68,31 @@ BuildSession::BuildSession(VulStaticProject &p, const Imports &i, VulComponentBa
 }
 
 UnitView BuildSession::packageUnit(const string &name, const fs::path &file, FileRole role,
-                                   const Selection *model) {
-    if (!read_package && !(archive && archive->offline)) throw VulException("E_DEPENDENCY: no unit provider for package " + name);
-    const auto key = std::make_tuple(name, file, role, model ? model->implementation.id : string{});
-    const auto sourceKey = model ? model->package->outputPath().string()+"/"+model->implementation.id+"/"+name
-                                 : "component/"+name;
+                                   const Selection *model, const string &semanticKey) {
+    const auto &pkg = model ? *model->package : *project.components.at(name);
+    const auto local = !semanticKey.empty() ? "described/" + semanticKey + ".vul" :
+        pkg.dynamic_interface && file == pkg.interface_file ? "schema.vul" :
+        file.lexically_relative(pkg.root).generic_string();
+    const auto source = (pkg.outputPath() / local).generic_string();
+    const string impl = model ? model->implementation.id : string{};
+    const auto sourceKey = model ? (pkg.outputPath() / impl / name).generic_string() : "component/"+name;
+    const PackageRequest request{pkg,name,file,role,model,local,model ? model->semanticKey : semanticKey};
+    const auto key = std::make_tuple(source,name,role,impl,request.semanticKey);
     auto it = package_units.find(key);
     if (it == package_units.end()) {
         vulir::Design result;
-        if (!archive) result = read_package(name, file, role, model);
-        else {
-            const auto &pkg = model ? *model->package : *project.components.at(name);
-            string local;
-            if (archive->interfaces.contains(file)) local = archive->interfaces.at(file);
-            else if (pkg.dynamic_interface && file == pkg.interface_file) local = "schema.vul";
-            else local = file.lexically_relative(pkg.root).generic_string();
-            const auto source = (pkg.outputPath() / local).generic_string();
-            const auto id = Json::array({source, name, int(role), std::get<3>(key)}).dump();
-            if (archive->offline) {
-                auto found = archive->units.find(id);
-                if (found == archive->units.end()) throw VulException("Missing package unit " + id);
-                result = found->second;
-                for (auto &[_, info] : result.environment.sources) info.file = file.string();
-            } else {
-                result = read_package(name, file, role, model);
+        const auto id = archive ? Json::array({source,name,int(role),impl}).dump() : string{};
+        if (archive && archive->offline) {
+            auto found = archive->units.find(id);
+            if (found == archive->units.end()) throw VulException("Missing package unit " + id);
+            result = found->second;
+            for (auto &[_, info] : result.environment.sources) info.file = file.string();
+        } else {
+            if (!read_package)
+                vulir::raiseDiagnostic(vulir::failure(vulir::ErrorCode::IR_PROVIDER,
+                    "No unit provider for package " + pkg.module + " (" + local + "), supply --unit-binding", "/imports"));
+            result = read_package(request);
+            if (archive) {
                 archive->units.emplace(id, result);
                 archive->sources.emplace(source, file);
             }
@@ -109,9 +110,9 @@ UnitView BuildSession::packageUnit(const string &name, const fs::path &file, Fil
     return {design.document.units.at(0), design.environment, nullptr, sourceKey};
 }
 
-UnitView BuildSession::publicUnit(const Package &pkg, const fs::path &file) {
+UnitView BuildSession::publicUnit(const Package &pkg, const fs::path &file, const string &semanticKey) {
     return packageUnit(pkg.module, file.empty() ? pkg.root / pkg.interface_file : file,
-                       pkg.single_file ? FileRole::Preview : FileRole::Interface);
+                       pkg.single_file ? FileRole::Preview : FileRole::Interface, nullptr, semanticKey);
 }
 
 PackagePtr BuildSession::load(const string &name) {
@@ -220,11 +221,11 @@ const BuildSession::Draft &BuildSession::parse(const Source &src, const VulArgum
     }
     stack.push_back(src.identity());
     auto binding = context(src,args,src.owner);
-    auto read = [&](const fs::path &path) {
+    auto read = [&](const fs::path &path, const string &semanticKey = {}) {
         auto input = src.unit ? *src.unit :
-            src.package && interface_only ? publicUnit(*src.package, path) :
+            src.package && interface_only ? publicUnit(*src.package, path, semanticKey) :
             packageUnit(src.name, path, interface_only ? FileRole::Preview : FileRole::Module,
-                        interface_only ? nullptr : src.owner.get());
+                        src.owner.get());
         return vulir::bindModule(input, project.global_names, binding, interface_only);
     };
     Draft draft{src.file, read(src.file)};
@@ -233,16 +234,16 @@ const BuildSession::Draft &BuildSession::parse(const Source &src, const VulArgum
         instantiate(initial,draft.module);
         auto request = freeze(src,initial);
         request["schema"] = describeParameters(publicUnit(*src.package));
-        const auto logical = "described/" + request.at("semantic_key").get<string>() + ".vul";
+        draft.semanticKey = request.at("semantic_key");
+        const auto logical = "described/" + draft.semanticKey + ".vul";
         draft.public_file = archive && archive->offline ? src.package->root / logical :
             generators.describe(*src.package,request,project.component_extractions);
-        if (archive) archive->interfaces.emplace(draft.public_file, logical);
         const auto path = fs::path("interfaces") / src.name / (request.at("semantic_key").get<string>() + ".vul");
         if (binding.trace) trace_files[draft.public_file.string()] = path.generic_string();
         if (lookup && !target.release) project.component_debug_paths[draft.public_file.string()] = path;
-        if (describeParameters(publicUnit(*src.package, draft.public_file)) != request.at("schema"))
+        if (describeParameters(publicUnit(*src.package, draft.public_file, draft.semanticKey)) != request.at("schema"))
             throw VulException("E_GENERATOR: describe must preserve the declared parameter schema");
-        draft.module = read(draft.public_file);
+        draft.module = read(draft.public_file, draft.semanticKey);
     }
     if (src.package && src.package->legacy) {
         for (auto *rules : {&src.package->simulation,&src.package->rtl})
@@ -319,7 +320,7 @@ const BuildSession::Specialization &BuildSession::specialize(
             if (!inserted && entry->second->artifact_key != pkg->artifact_key)
                 throw VulException("E_SYMBOL: conflicting artifact directory " + name);
         }
-        selection = std::make_shared<Selection>(pkg,*rule);
+        selection = std::make_shared<Selection>(pkg,*rule,pkg->artifact_key.empty() ? string{} : key);
         used[pkg->outputPath().filename().string()].insert(rule);
         request["rules"] = std::move(reasons);
         if (rule->kind == "vul" && !pkg->single_file) {
@@ -328,14 +329,13 @@ const BuildSession::Specialization &BuildSession::specialize(
             VulErrorContextGuard checking("E_INTERFACE: checking " + draft.public_file.string());
             auto input = packageUnit(src.name, pkg->root / rule->source, FileRole::Implementation, selection.get());
             auto unit = vulir::bindModule(input, project.global_names, binding, false,
-                                          publicUnit(*src.package, draft.public_file));
+                                          publicUnit(*src.package, draft.public_file, draft.semanticKey));
             body = std::make_shared<VulBoundModule>(std::move(unit));
         } else if (rule->kind == "sv" || rule->kind == "cpp_model") {
             definition->body = rule->kind == "sv" ? BodyKind::ExternalSV : BodyKind::CppModel;
-            m.component = selection;
             for (const auto &[name,expr] : rule->parameters)
                 definition->rtl_parameters[name] = providerValue(expr,target,request);
-            bindExternal(m,*definition,request,vulir::parameterSchema(publicUnit(*src.package)));
+            bindExternal(m,*definition,request,*selection);
         }
     }
     request["provider"] = definition->provider;
@@ -350,7 +350,7 @@ const BuildSession::Specialization &BuildSession::specialize(
 
 void BuildSession::expand(Instance &m, const VulArguments &args) {
     auto parent = m.parent.lock();
-    auto src = resolve(m.module_name,parent ? parent->component : nullptr);
+    auto src = resolve(m.module_name,parent ? project.selection(*parent) : nullptr);
     bool selected = src.package && src.name == imports.test_component;
     if (!selector.path.empty()) {
         auto path = m.concatInstancePath(".");
@@ -429,14 +429,14 @@ void BuildSession::bindInstance(const Source &src, const Draft &draft, Instance 
         m = std::move(scratch);
     }
     m.definition = specialized.definition;
-    m.component = specialized.selection;
+    const auto &component = specialized.selection;
     if (def.body == BodyKind::CppModel)
-        bindModel(m,def,specialized.description,vulir::parameterSchema(publicUnit(*src.package)));
+        bindModel(m,def,*component,vulir::parameterSchema(publicUnit(*src.package)));
     for (auto &rom : m.roms) {
         fs::path root = project.project_dir_path;
         bool discover = rom.discover;
-        if (m.component) {
-            const auto &model = *m.component;
+        if (component) {
+            const auto &model = *component;
             root = model.package->root;
             const auto source = src.owner ? src.file : root / model.implementation.source;
             if (!model.implementation.auto_discover) {
@@ -447,7 +447,7 @@ void BuildSession::bindInstance(const Source &src, const Draft &draft, Instance 
             root = src.unit->environment.project_dir;
         }
         vulir::outputPath({}, rom.init_path);
-        const auto output = (m.component ? m.component->package->simulationResourcePath(rom.init_path)
+        const auto output = (component ? component->package->simulationResourcePath(rom.init_path)
                                          : fs::path(rom.init_path)).lexically_normal().generic_string();
         const auto file = archive && archive->offline ? fs::path(archive->resourceSources.at(output)) :
                           discover ? vulresource::findShallowestProjectResource(root, rom.init_path)
@@ -496,6 +496,8 @@ uint32_t BuildSession::elaborate(const shared_ptr<Instance> &top_instance, const
             " of module " + instance_ptr->module_name + (loc.valid() ? " at " + loc.file + ":" + std::to_string(loc.line) : "")};
         expand(*instance_ptr,arguments);
         instance_ptr->instance_id = instance_count++;
+        if (const auto &selected = descriptions.at(instance_ptr->definition->id)->selection)
+            project.selections.emplace(instance_ptr->instance_id, selected);
 
         // Expand physical instances; their declaration paths still identify shared generated definitions.
         for (const auto& [child_name, decl] : instance_ptr->instances) {
@@ -651,10 +653,11 @@ Json BuildSession::inspect(const string &name, bool explain, bool materialize,
             imports.validateOutputPath(out);
             if (fs::exists(out) && (!fs::is_directory(out) || !fs::is_empty(out)))
                 throw VulException("E_ARG: output is not empty: " + out.string());
-            copyArtifact(*m->component->package,{&m->component->implementation},out);
+            const auto selected = project.selection(*m);
+            copyArtifact(*selected->package,{&selected->implementation},out);
             for (const auto &[pkg,files] : project.used_components) {
                 const auto &dep = project.components.at(pkg);
-                if (dep == m->component->package) continue;
+                if (dep == selected->package) continue;
                 copyArtifact(*dep,used.at(pkg),out / dep->outputPath());
             }
         }

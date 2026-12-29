@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <type_traits>
 
 namespace vulcomponent {
 std::string digest(std::string_view bytes);
@@ -68,6 +69,8 @@ struct Package {
     std::filesystem::path root;
     std::vector<Implementation> simulation;
     std::vector<Implementation> rtl;
+    // Live ZIP input only. The package identity is the digest of its extracted tree.
+    std::string archive_digest;
 
     Files selectedFiles(const std::set<const Implementation *> &used) const;
 
@@ -80,6 +83,7 @@ struct Package {
 struct Selection {
     std::shared_ptr<const Package> package;
     const Implementation &implementation;
+    std::string semanticKey; // For generated implementations and their private units.
     std::filesystem::path resolveSimulationFile(
         const std::filesystem::path &module_source, const std::string &name
     ) const;
@@ -87,8 +91,39 @@ struct Selection {
 
 // Private files belong only to the selected implementation. Reading a
 // package unit is delegated by the driver, never hardwired to a parser.
-using PackageReader = std::function<vulir::Design(const std::string &, const std::filesystem::path &,
-                                                  vulir::FileRole, const Selection *)>;
+struct PackageRequest {
+    const Package &package;
+    const std::string &name;
+    const std::filesystem::path &file; // Byte source, possibly in a temporary directory.
+    vulir::FileRole role;
+    const Selection *owner;
+    std::string logicalPath, semanticKey;
+};
+
+// Preserve four-argument text readers, including the preview convention that
+// disables simulation includes. Data providers also receive the logical identity.
+class PackageReader {
+    using Legacy = std::function<vulir::Design(const std::string &, const std::filesystem::path &,
+                                                vulir::FileRole, const Selection *)>;
+    Legacy legacy;
+    std::function<vulir::Design(const PackageRequest &)> provider;
+public:
+    PackageReader() = default;
+    template<class F> requires (!std::is_same_v<F, PackageReader>) && std::is_constructible_v<Legacy, F>
+    PackageReader(F reader) : legacy(std::move(reader)) {}
+    template<class F> requires std::is_invocable_r_v<vulir::Design, F, const PackageRequest &>
+        && (!std::is_same_v<F, PackageReader>) && (!std::is_constructible_v<Legacy, F>)
+    PackageReader(F reader) : provider(std::move(reader)) {}
+    explicit operator bool() const { return bool(provider) || bool(legacy); }
+    vulir::Design operator()(const std::string &name, const std::filesystem::path &file,
+                             vulir::FileRole role, const Selection *model) const {
+        return legacy(name,file,role,model);
+    }
+    vulir::Design operator()(const PackageRequest &r) const {
+        if (provider) return provider(r);
+        return legacy(r.name,r.file,r.role,r.role == vulir::FileRole::Preview ? nullptr : r.owner);
+    }
+};
 
 using Index = std::map<std::string, std::shared_ptr<const Package>>;
 using Extractions = std::vector<std::shared_ptr<const std::filesystem::path>>;

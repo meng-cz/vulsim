@@ -1,4 +1,4 @@
-#include "inputs.hpp"
+#include "capture_inputs.hpp"
 #include "model.hpp"
 
 namespace vulir::statics {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "definitions.hpp"
+#include "concrete.hpp"
 #include "types/layout.hpp"
 #include "vulir/document_json.hpp"
 

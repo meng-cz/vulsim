@@ -113,7 +113,7 @@ void Domain::resolve(const Endpoint &start, vector<BlockId> &targets) const {
 
 static void setupLocalSequence(const Instance &top, vector<ServiceCallback> &callbacks,
                                std::deque<Instance> &roots, std::ostream *explain, bool hardware_only) {
-    VulErrorContextGuard top_guard("Setting up update sequence for instance '" + top->simClassName() + "'");
+    VulErrorContextGuard top_guard("Setting up update sequence for instance '" + top->definitionBase() + "'");
     const auto domain = indexDomain(top);
     roots.insert(roots.end(), domain.boundaries.begin(), domain.boundaries.end());
     for (const auto &inst : domain.members)

@@ -15,7 +15,7 @@
 #include "detail.hpp"
 #include "common.hpp"
 #include "backend/rtl_names.hpp"
-#include "apiinline/utils.hpp"
+#include "apiinline/render.hpp"
 #include <cctype>
 
 namespace rtlgen {

@@ -1,6 +1,7 @@
 """VulCPP -> on-disk VULIR -> independent document reader and backend host."""
 import base64
 from collections import Counter
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -64,8 +65,8 @@ def frontend(work):
     (src / "src/vulir").mkdir()
     for file in (ROOT / "src/vulir").iterdir():
         if file.stem in {"arguments", "code_codec", "diagnostic", "document_json", "document_records",
-                         "document_schema", "draft",
-                         "input", "kinds", "location_error", "model", "navigation", "source_ref", "validate"}:
+                         "document_schema", "draft", "identifiers", "validation_error",
+                         "input", "kinds", "location_error", "model", "navigation", "source_ref", "unit_binding", "validate"}:
             shutil.copy(file, src / "src/vulir")
     build = work / "frontend"
     run("cmake", "-G", "Unix Makefiles", "-S", src, "-B", build,
@@ -89,7 +90,53 @@ def frontend(work):
         installed = work / "installed.vulir.json"
         run(BIN / "install/vulcpp2ir", *args, "-o", installed)
         assert installed.read_bytes() == path.read_bytes()
+    interface = ROOT / "example-component/FIFO/interface.vul"
+    draft, binding = work / "fifo.vulir.json", work / "fifo.binding.json"
+    args = (build / "vulcpp2ir", "--unit", interface, "--package", "FIFO", "--unit-name", "FIFO",
+            "--logical-path", "interface.vul", "--binding-out", binding, "-o", draft)
+    assert "IR_IMPORT" in run(*args, "--role", "header", reject=True)
+    assert not draft.exists() and not binding.exists()
+    run(*args, "--role", "interface")
+    unit, = read(draft)["units"]
+    assert (unit["kind"], unit["name"]) == ("component_interface", "FIFO")
+    assert json.loads(binding.read_bytes()) == {
+        "version": 1, "package": "FIFO", "role": "interface", "name": "FIFO", "source": "interface.vul",
+        "draft": draft.name, "sourceDigest": sha256(interface.read_bytes()).hexdigest(),
+        "draftDigest": sha256(draft.read_bytes()).hexdigest(),
+    }
+    binding_outputs(work, build / "vulcpp2ir", interface)
     print("A01 PASS FRONTEND", *libs, "FULL install/vulcpp2ir prodcon + Consumer", flush=True)
+
+
+def binding_outputs(work, tool, source):
+    # Reject unsuitable destinations before replacing either existing member.
+    args = (tool, "--unit", source, "--role", "interface", "--package", "FIFO",
+            "--unit-name", "FIFO", "--logical-path", "interface.vul")
+    draft, binding = work / "old.json", work / "old.binding.json"
+    draft.write_bytes(b"old draft")
+    binding.write_bytes(b"old binding")
+    directory = work / "directory"
+    directory.mkdir()
+    alias, dangling = work / "alias", work / "dangling"
+    alias.symlink_to(binding)
+    dangling.symlink_to(work / "missing")
+    for bad in (directory, alias, dangling):
+        for first, second in ((draft, bad), (bad, binding)):
+            run(*args, "-o", first, "--binding-out", second, reject=True)
+            assert draft.read_bytes() == b"old draft" and binding.read_bytes() == b"old binding"
+            assert alias.is_symlink() and dangling.is_symlink() and not (work / "missing").exists()
+
+    # Simulate a directory appearing after preflight, during hashing. A failed
+    # second publication must roll the first one back and remove staging files.
+    wrapper = work / "sha256sum"
+    wrapper.write_text('#!/bin/sh\nmkdir -p late-directory\nexec "$REAL_SUM"\n')
+    wrapper.chmod(0o755)
+    env = dict(os.environ, REAL_SUM=shutil.which("sha256sum"), PATH=str(work) + os.pathsep + os.environ["PATH"])
+    run(*args, "-o", draft, "--binding-out", work / "late-directory", cwd=work, env=env, reject=True)
+    assert (work / "late-directory").is_dir() and draft.read_bytes() == b"old draft"
+    run(*args, "-o", draft, "--binding-out", binding)
+    assert json.loads(binding.read_bytes())["draftDigest"] == sha256(draft.read_bytes()).hexdigest()
+    assert not list(work.glob(".vulcpp2ir-*"))
 
 
 def nodes(items):

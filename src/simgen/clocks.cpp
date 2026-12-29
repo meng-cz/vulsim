@@ -36,7 +36,7 @@ void emitClockSchedule(const VulStaticModuleInstance &top, vector<string> &out,
     auto emit = [&](const string &line) { out.push_back(line + "\n"); };
     auto append = [&](const vector<string> &lines) { out.insert(out.end(),lines.begin(),lines.end()); };
     const string args = multi ? "uint64_t edges = ~0ULL" : "";
-    if (multi) append(plan.testConstants());
+    if (multi) append(emission::testConstants(plan));
     // Sample all edges before entering any module. The same snapshot drives
     // both stages, queue strobes and the subsequent advance of the dividers.
     for (uint32_t i = 0; i < plan.clocks.size(); ++i) {

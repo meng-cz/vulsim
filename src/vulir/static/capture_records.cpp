@@ -3,7 +3,7 @@
 
 namespace vulir::statics {
 Records captureRecords(const VulStaticProject &project, const BuildOptions &options,
-                       const vulcomponent::BuildTarget &target, const PipelineTimingConfig *hostTiming) {
+                       const vulcomponent::BuildTarget &target, bool sealTiming) {
     const bool sim = target.backend == "sim";
     if (!project.top_module_instance)
         raiseDiagnostic(failure(ErrorCode::IR_ENTRY, "Generation requires a top module", "/entry/top"));
@@ -23,9 +23,7 @@ Records captureRecords(const VulStaticProject &project, const BuildOptions &opti
 
     Blobs blobs;
     captureDefinitions(manifest, project, nodes);
-    captureInputs(manifest, blobs, project, options, nodes, hostTiming);
-    // The variant key includes actual asset paths and local evaluation order.
-    captureTree(manifest, project, nodes);
+    captureInputs(manifest, blobs, project, options, nodes, sealTiming);
     return {std::move(manifest), std::move(blobs)};
 }
 } // namespace vulir::statics

@@ -2,7 +2,7 @@
 
 本索引按主项目 `src/` 下的 C++ 源文件和头文件组织。相关工具、示例和回归入口附在对应模块下。
 
-文本前端 [vulcpp/](src/vulcpp/convert.hpp) 将源码转换为未求值的 [VULIR 声明树](src/vulir/model.hpp)，可独立导出[交换文件](doc/vulir/10-exchange.md)或装入内存编辑器 [vulir::Project](src/vulir/operations.hpp)。Core 从 [elaborate](src/vulir/project.cpp) 进入，在 `types/` 绑定类型和实参。`elaboration/` 解析来源并冻结规格，按需调用 `component/` 中的实现规则及生成器。`module/` 静态化并调度，上层捕获 [StaticProject](src/vulir/static/model.hpp) 和文件字节。`simgen/` 和 `rtlgen/` 共用与离线读包相同的装配入口。`cppparse/` 提供源码扫描，`instance_graph` 展开连接，`port_shape` 由分析、验证和生成器共享。接口说明见 [VULIR 工程接口](doc/vulir/README.md)。
+文本前端 [vulcpp/](src/vulcpp/convert.hpp) 将源码转换为未求值的 [VULIR 声明树](src/vulir/model.hpp)，可独立导出[交换文件](doc/vulir/10-exchange.md)或装入内存编辑器 [vulir::Project](src/vulir/operations.hpp)。Core 从 [elaborate](src/vulir/project.cpp) 进入，在 `types/` 绑定类型和实参。`elaboration/` 解析来源并冻结规格，按需调用 `component/` 中的实现规则及生成器。`module/` 静态化并调度，[中间层](doc/vulir/13-staticizer.md)捕获 [StaticProject](src/vulir/static/model.hpp) 和文件字节。`simgen/` 和 `rtlgen/` 共用与离线读包相同的装配入口。`cppparse/` 提供源码扫描，`instance_graph` 展开连接，`port_shape` 由分析、验证和生成器共享。接口说明见 [VULIR 工程接口](doc/vulir/README.md)。
 
 子项目各自维护文件级索引，可直接查阅 [rtlzz](rtlzz/index.ai.md)、[fase-rv64](fase-rv64/index.ai.md) 和 [rvcorevul](rvcorevul/index.ai.md)。
 
@@ -12,21 +12,22 @@
 
 [仿真](src/simgen/emit.cpp)和 [Verilator](src/rtlgen/emit.cpp) 构建脚本、[组件模型检查](tools/vulcomp-core.cpp)及[驱动头预处理](src/vulir/static/driver_headers.cpp)共用 [cxx_compiler.hpp](src/cxx_compiler.hpp)，与[回归脚本](regression/tools/cxx.py)一样默认使用 `clang++-18`。[`VUL_CXX`](README.md#c-编译器路径) 仅指定 Clang++ 18 的路径，不影响工具链自身的 CMake 构建。
 
-在探测工具链前按 `VUL_BUILD_PROFILE` 选择配置。[独立前端](doc/vulir/10-exchange.md) `FRONTEND` 只构建转换所需库和 CLI。`MODEL` 构建轻量模型和编辑消费者，`CORE` 增加独立分析、快照和重放消费者，两者均不引入文本前端。[静态消费配置](doc/vulir/12-static.md#选择构建配置) `READER`、`STATIC_SIM`、`STATIC_RTL` 分别提供完整读包、仿真和 RTL 离线生成。默认 `FULL` 包含上述目标、冻结、RTLzz、两个后端和资源分发。独立构建见[快照手册](doc/vulir/07-snapshot.md)、[前端回归](regression/vulcpp2ir.py)和[模型及 Core 裁剪测试](regression/vulcore_consumer/profiles.py)。
+在探测工具链前按 `VUL_BUILD_PROFILE` 选择配置。[独立前端](doc/vulir/10-exchange.md) `FRONTEND` 只构建转换所需库和 CLI。`MODEL` 构建轻量模型和编辑消费者，`CORE` 增加独立分析、快照和重放消费者，两者均不引入文本前端。`STATICIZER` 在 Core 和读写库上构建独立的 Draft 到 Static 转换器，配置在注册文本工程加载、后端装配与 RTLzz 之前结束。分层源码清单见 [profiles.py](regression/vulir_static/profiles.py)，物理隔离和两次交接见 [isolation.py](regression/vulir_static/isolation.py)。[静态消费配置](doc/vulir/12-static.md#选择构建配置) `READER`、`STATIC_SIM`、`STATIC_RTL` 分别提供完整读包、仿真和 RTL 离线生成。默认 `FULL` 包含上述目标、冻结、RTLzz、两个后端和资源分发。独立构建见[快照手册](doc/vulir/07-snapshot.md)、[前端回归](regression/vulcpp2ir.py)和[模型及 Core 裁剪测试](regression/vulcore_consumer/profiles.py)。
 
 | 目标 | 源码范围和使用方 |
 | --- | --- |
 | `vul_common`、`vulir_document` | 基础库共享源文件行处理、基本类型和错误上下文。文档库提供节点与字段规范、来源定位、诊断、格式与语法检查、参数工具及 JSON 编解码。 |
-| `vulcpp_to_vulir`、`vulcpp2ir` | [子目录目标](src/vulcpp/CMakeLists.txt)负责工程发现、宏扫描、声明规范化和文档构造。转换库仅依赖文档层及其传递依赖。[CLI](tools/vulcpp2ir.cpp) 负责参数、检查、诊断和原子写出。 |
-| `vul_build_host`、`vulbuild`、`vulserver` | [命令行](tools/vulbuild.cpp)和[本地服务](tools/vulserver.cpp)共用[工程加载、资源绑定、生成与快照重放](tools/build_host.cpp)。见[使用说明](doc/vulir/11-build.md)和[多路线回归](regression/tools/design_routes.py)。 |
-| `vulstatic_format`、`vulstatic_reader` | [轻量格式库](src/vulir/static/reader.cmake)只依赖文档层，MODEL 可构建。[读写库](src/vulir/static/reader.hpp)用 OpenSSL Crypto 检查摘要，独立读包可用 READER 配置。 |
+| `vulcpp_to_vulir`、`vulcpp2ir` | [子目录目标](src/vulcpp/CMakeLists.txt)负责工程发现、宏扫描、声明规范化和文档构造。转换库仅依赖文档层及其传递依赖。[CLI](tools/vulcpp2ir.cpp) 负责参数、检查、诊断和原子写出。仅导出包单元绑定时调用 `sha256sum`。 |
+| `vul_staticizer`、`vulir2static` | [中间层入口](tools/vulir2static.cpp)经 `vul_draft_host` 链接 `vul_staticizer`。后者只依赖 `vulcore`、`vulstatic_reader`，完成候选捕获和校验。[Draft 宿主](tools/draft_host.cpp)解析参数、装入文件并绑定依赖，供 FULL 复用。 |
+| `vul_build_host`、`vulbuild`、`vulserver` | [命令行](tools/vulbuild.cpp)和[本地服务](tools/vulserver.cpp)共用[组合宿主](tools/build_host.cpp)，由它注入 VulCPP 工程和包文本读取器，组织生成与快照重放。见[使用说明](doc/vulir/11-build.md)和[多路线回归](regression/tools/design_routes.py)。 |
+| `vulstatic_format`、`vulstatic_reader` | [轻量格式库](src/vulir/static/reader.cmake)只依赖文档层，MODEL 可构建。[名称校验](src/vulir/identifiers.cpp)单独编译，读包和离线生成客户端无需链接 Draft 的 `checkSyntax`、`validateSourceUnit`。[读写库](src/vulir/static/reader.hpp)用 OpenSSL Crypto 检查摘要，独立读包可用 READER 配置。 |
 | `vulstatic_assembly`、`vulstatic_sim`、`vulstatic_rtl` | [装配库和单后端](src/vulir/static/CMakeLists.txt)从只读表恢复每次生成的具体状态。仿真目标提供 `emitStaticSim`，RTL 目标提供 `emitStaticRtl` 并引入 `predicate-expand-objects`。见[裁剪构建回归](regression/vulir_static/profiles.py)。 |
-| `vulstatic`、`vulstatic_capture` | FULL 中的[组合消费者](src/vulir/static.hpp)按目标分派两个后端，供 `vulbuild --static` 使用。[冻结入口](src/vulir/static_capture.hpp)增加上层分析及读回试生成，供 `vulbuild --emit-static` 使用。 |
+| `vulstatic`、`vulstatic_capture` | FULL 中的[组合消费者](src/vulir/static.hpp)按目标分派两个后端，供 `vulbuild --static` 使用。[冻结入口](src/vulir/static_capture.hpp)调用同一中间层，保存、读回、核对 ID 并试生成一次，供 `vulbuild --ir … --emit-static` 使用。 |
 | `vulir_model` | 在文档层之上提供操作注册、工程编辑、查询与历史。 |
 | `vulcpp_frontend` | 在 FULL 中组合转换库和模型库，保留文本工程装入、惰性查找和重解析匹配。 |
 | `vulcore` | 消费 VULIR，负责类型、预制件、实例展开、调度、语义检查、可达性分析和构建快照。 |
 | `vuldriver` | 为既有程序入口组合前端、Core 和包内源码读取器。 |
-| `vul_emission_model`、`vulgen_headers` | 前者提供具体实例、布局、端口形状和生成分组等共享实现，含 `apiinline/utils.cpp`、`rtl_ports.cpp`。后者链接前者，通过 [common.cpp](src/emission/common.cpp) 和 [headers.cpp](src/emission/headers.cpp) 为两个后端生成 C++ 声明。 |
+| `vul_emission_model`、`vulgen_headers` | 前者共享具体实例、布局、端口形状、词法分析和 [RTL 驱动校验](src/driver_validation.cpp)。后者用 [headers.cpp](src/emission/headers.cpp)、[ports.cpp](src/emission/ports.cpp) 和 [clocks.cpp](src/emission/clocks.cpp) 为两个后端生成 C++ 声明。 |
 | `vulstatic_prepare` | [普通构建适配](src/vulir/generation.cpp)与冻结共用记录捕获、输入封存和观测解析。 |
 | `vulsim_backend`、`vulrtl_backend` | 分别为 `Project::simgen`、`Project::rtlgen` 和原 BuildSnapshot API 组合上层适配与所选后端。 |
 
@@ -151,12 +152,12 @@
 - `inlineRequestAPIs(...)`：对请求/服务相关 API 调用执行端口化替换。
 - `inlinePipelineRequests(...)` 声明流水线专用的调用替换接口。
 
-## src/apiinline/utils.cpp
+## src/apiinline/utils.cpp 和 src/apiinline/render.cpp
 
-**文件功能**：提供 API inline 共用的文本处理、Clang 词法分析、字段 pack/unpack 和 debug map 工具。
+**文件功能**：[utils.cpp](src/apiinline/utils.cpp) 共享文本处理、Clang 词法分析和 debug map 工具。[render.cpp](src/apiinline/render.cpp) 仅由 RTL 后端编译，负责位段表达式、字段打包与解包、默认值和模板 lambda 改写。
 
 **主要函数**
-- `parseRequestCall(...)` 在 `utils.hpp` 声明，解析请求模板下标和实参起止位置，供前端流水线分析与 RTL 内联共用。
+- `parseRequestCall(...)` 在 `utils.hpp` 声明，解析请求模板下标和实参起止位置，供中间层流水线分析与 RTL 内联共用。
 - `joinLines(...)`：将代码行拼接为完整源码字符串。
 - `splitLinesKeepEnds(...)`：按行拆分源码并保留换行符。
 - `uintExtractExpr(...)`：生成 `Int<N>.at<hi, lo>()` 位段访问表达式。
@@ -199,12 +200,12 @@
 - `parseBreakSpecs(...)`：解析命令行或文件中的断点配置。
 - `breakpointParseLiteralToBits(...)`：将断点字面量转换为固定宽度二进制字符串。`breakpointValue` 处理有符号范围与补码。
 
-## src/bundlelib.cpp
+## src/bundlelib.cpp 和 src/types/bundle_declarations.cpp
 
 **文件功能**：对 VULIR 的 struct、enum、alias 节点求值并展平。
 
 **主要函数**
-- 结构体成员的文本解析位于 [ir_fields.cpp](src/vulcpp/ir_fields.cpp)，静态化从有序的 VULIR 成员列表开始。
+- 结构体成员的文本解析位于 [ir_fields.cpp](src/vulcpp/ir_fields.cpp)，[bundle_declarations.cpp](src/types/bundle_declarations.cpp) 实现下列签名解析和声明静态化，读取有序的 VULIR 成员列表。
 - `parseTypeSignature(...)`：解析类型签名并识别 `Int<N>`。
 - `staticalizeBundle(...)` 直接读取节点中的成员、维度和枚举值，生成静态类型定义。
 - `mergeStaticBundleLibs(...)`：合并全局和局部 bundle 库。
@@ -320,7 +321,7 @@
 
 - `materializeConcreteConnections(...)`：绑定源坐标并求值目标索引，展开多维边界通配与子事务维度到扁平事务索引，落实隐式子服务 REQUEST 的完整形状；分析、验证和两种生成器使用相同连接结果。
 - `groupModuleDefinitions(...)` 核对先序编号，按规范路径和已验证的 `variant` 分组。变体由[上层捕获](src/vulir/static/tree.cpp)确定，校验见 [topology.cpp](src/vulir/static/topology.cpp)。
-- `ConcreteChildIndex`：按具体实例名索引直接子节点，供连接展开、校验、调度与 RTL 布线共用。
+- [`ConcreteChildIndex`](src/concrete_children.cpp) 按具体实例名索引直接子节点，供连接展开、校验、调度与 RTL 布线共用。
 - `materializeLocalConnections(...)`：只展开当前模块的连接和子服务端口，记录由子请求驱动的本地端口。构造仿真顶层时仅需处理新增的连接。
 
 ## src/module.h 与 src/module/ 数据模型
@@ -335,7 +336,7 @@
 | [connections.hpp](src/module/connections.hpp) | `VulConnIndexExpr` 保存索引表达式，`VulReqServConnection` 记录两端实例、端口及下标。 |
 | [resources.hpp](src/module/resources.hpp) | 具体寄存器、连线、BRAM、ROM、队列、链表、组相联表、优先队列和编号池。`VulStaticKeyed` 保存展平字段，`VulStaticPriorityQueue::storeKey` 判断是否保留原始键。`VulAsyncPort`、`VulAsyncRoute` 记录异步端口和转接关系。 |
 | [schedule.hpp](src/module/schedule.hpp) | `VulLogicBlock`、`VulTickBlock`、`VulClockPlan`、`VulQueueClocks`、`ServiceCallback` 和调度入口 `setupUpdateSequence`。 |
-| [instance.hpp](src/module/instance.hpp) / `instance.cpp` | `VulStaticModuleInstance` 保存层次、参数变体和物理实例编号、定义与预制件、具体连接、静态资源及更新顺序。`concreteInstanceName` 区分 `arr[0][0]` 与 `arr__0[0]`，路径方法生成仿真类名和 RTL 输出路径。 |
+| [instance.hpp](src/module/instance.hpp) / `instance.cpp` | `VulStaticModuleInstance` 保存层次、参数变体和物理实例编号、定义、具体连接、静态资源及更新顺序。包选型只保存在分析工程中。`concreteInstanceName` 区分 `arr[0][0]` 与 `arr__0[0]`。[共享命名规则](src/vulir/static/names.hpp)统一定义名、`__v` 后缀和驱动可见路径。[后端命名接口](src/emission/names.hpp)提供具体类名及仿真和 RTL 输出路径。 |
 | [harness.hpp](src/module/harness.hpp) | `VulStaticTestHarnessModule` 保存测试台声明与实现。 |
 | [instantiate.hpp](src/module/instantiate.hpp) | 声明 `bindChildAsyncFacts` 和 `instantiateModule`。 |
 | [call_analysis.hpp](src/module/call_analysis.hpp) | 声明静态调用分析所用的源码拼接、编译期分支过滤和调用索引提取接口。 |
@@ -364,7 +365,7 @@
 | `pipeline.cpp` | `analyzePipelines` 检查请求声明、驱动归属和转发冲突。`pipelineTokens` 借助 Clang 求值局部编译期条件。`analyzeBody` 识别调用及外层返回，按实参先于外层请求的顺序记录调用，排除编译期舍弃分支后检查重复调用。 |
 | `transactions.cpp` | `staticalizeReqServ` 求值端口维度和字段类型，建立交错 ARG/RESP 的位置索引。`staticalizeTransactions` 匹配 Service／QUERY 声明与实现，检查 QUERY 返回类型和实现唯一性，合并声明与实现中的 debug 属性，保留逻辑块编号与 priority。 |
 | `resources.cpp` | `staticalizeResources` 求值寄存器、连线、存储组件和流水线的参数。检查容量、组路数、端口数、替换与调度策略，合并链表两端的属性。`keyed` 统一校验 KeyHash 并展平键值字段。检查端点类型、请求引用和级数范围，为无写回流水线推导延迟。按实例求值 `decomp` 并限制为 0 或 1。 |
-| `async.cpp` | `staticalizeAsync` 检查分频接口、队列配置、别名独占和只读上下文。`bindAsyncQueues` 按层级传递类型和宽度，检查方向及端口单一绑定。`planClocks` 按上游源、倍率和相位自顶向下分配时钟，自底向上解析终端时钟和必要的 RTL 布线。`testConstants` 生成两类测试台一致的源掩码。 |
+| `async.cpp` | `staticalizeAsync` 检查分频接口、队列配置、别名独占和只读上下文。`bindAsyncQueues` 按层级传递类型和宽度，检查方向及端口单一绑定。`planClocks` 按上游源、倍率和相位自顶向下分配时钟，自底向上解析终端时钟和必要的 RTL 布线。[`testConstants`](src/emission/clocks.cpp) 生成两类测试台一致的源掩码。 |
 | `children.cpp` | `staticalizeChildren`；子实例时钟源、分频倍率、相位范围、维度与统一 PARAM 赋值，`PARAM(name)=COORD(dim)` 降低为坐标绑定。 |
 | `connections.cpp` | `concreteChildExpr` 求值具体子实例坐标。`staticalizeConnections` 解析连接索引并检查源侧循环变量绑定，保留目的侧完整表达式供展开时求值，处理通配边界连接与子接口引出；QUERY 支持多通配，记录返回值外层形状与逐实例槽位。 |
 | `call_analysis.cpp` | `joinCode` 保留源码行映射。`activeConstexprCode` 在源码不含 `constexpr` 时直接返回，否则按区间搜索并屏蔽舍弃分支。`TransactionText` 一次屏蔽字面量，`indices` 按端口名查找调用，`lineIndex` 提供诊断行号。 |
@@ -438,6 +439,7 @@
 
 **主要类型**
 - `VulStaticProject` 保存顶层模块、全局配置、全局 bundle、全局 helper、测试模块和 ZIP 临时目录。`components` 索引全部导入包，`used_components` 按包或生成产物目录保存当前后端合并后的文件清单，`component_lock` 保存解析结果。
+- `selections` 以分析实例的 `instance_id` 索引 `Selection`。用 `selection(instance)` 取得所选包和实现。分析 ID 与 Static 的先序编号彼此独立，后端装配的实例不持有选型对象。
 - 解析完成后，`top_module_instance` 指向设计顶层。有测试台时，`src/vulir/project.cpp` 额外通过 `sim_top` 持有包含 TestMain 和设计顶层的合成根节点。[生命周期回归](regression/instance_lifetime.py) 调用 [instance_lifetime](regression/instance_lifetime.cpp)，在同一进程检查带测试台、纯 RTL 和展开中途失败三种情形的实例释放。
 
 ## src/resource_utils.hpp
@@ -654,11 +656,13 @@
 | [declaration.cpp](src/vulir/declaration.cpp)、[fields.cpp](src/vulir/fields.cpp) | 为每次特化生成独立可变的 `Declaration`。普通和异步端点、队列端、子实例选择器及维度直接传到模块静态化。声明序号与源码坐标分开，嵌套作用域、字段、绑定、哈希和复位代码已结构化。 |
 | [headers.cpp](src/vulir/headers.cpp)、[bind.cpp](src/vulir/bind.cpp) | 按依赖顺序从头文件节点直接绑定全局常量、类型及辅助代码。对模块和组件接口进行特化，生成 `VulBoundModule`。 |
 | [harness.cpp](src/vulir/harness.cpp) | 展开前分别求请求和测试台顶层实参并合并，展开后从节点读取测试台，匹配 REQUEST、SERVICE 及 QUERY 的静态签名。 |
-| [project.hpp](src/vulir/project.hpp)、[project.cpp](src/vulir/project.cpp) | `Project::assess` 按本次上下文报告 `Editable`、`Valid` 或 `Buildable`，后者调用真实后端。`check` 分级检查，独立可综合性检查预留。`analyze` 通过 `elaborate` 展开，按实际实例树返回文档中可达、不可达的模块单元 ID。`BuildOptions` 可临时覆盖入口、配置组件和目标。 |
+| [project.hpp](src/vulir/project.hpp)、[project.cpp](src/vulir/project.cpp) | Core 提供 [`Project::assess`](src/vulir/assess.cpp)，直接检查 `Editable`、`Valid`。请求 `Buildable` 时通过[仿真](src/vulir/assess_sim.cpp)或 [RTL](src/vulir/assess_rtl.cpp) 能力对象调用后端，缺少对应能力时返回 `IR_UNSUPPORTED`。见[链接说明](doc/vulir/09-workspace.md#字段和能力发现)。`check` 分级检查，独立可综合性检查预留。`analyze` 通过 `elaborate` 展开，按实际实例树返回文档中可达、不可达的模块单元 ID。`BuildOptions` 可临时覆盖入口、配置组件和目标。 |
 | [snapshot.hpp](src/vulir/snapshot.hpp)、[snapshot.cpp](src/vulir/snapshot.cpp)、[archive.hpp](src/vulir/archive.hpp) | 封存文档、规范化请求、组件选择、已读单元和二进制依赖。快照新写 v2、兼读 v1，先检查原表示摘要再在副本中解析代码。通过 [BuildSession](src/elaboration/session.cpp) 记录和离线重放，重放禁止执行生成器。 |
-| [static/capture.cpp](src/vulir/static/capture.cpp)、[storage.cpp](src/vulir/static/storage.cpp)、[emit.cpp](src/vulir/static/emit.cpp) | VULIR-Static 1 在分析完成后冻结目标，读回候选并试生成。独立加载检查磁盘清单、摘要及文件，按冻结结果装配并直接调用目标后端。 |
+| [staticizer.hpp](src/vulir/staticizer.hpp)、[candidate.cpp](src/vulir/staticizer/candidate.cpp) | `captureStatic` 用 [CaptureChecks](src/vulir/capture_checks.hpp) 分析一次，调用 `captureRecords`、构造并校验 `Valid` 候选，复核输入。捕获、正式发布和普通生成的调用次数见 [publication.py](regression/vulir_static/publication.py)。 |
+| [unit_binding.hpp](src/vulir/unit_binding.hpp)、[bindings.cpp](src/vulir/staticizer/bindings.cpp) | 前端与中间层共用包单元身份和校验规则。`bindPackageUnits` 注册绑定，按 [PackageRequest](src/component/package.hpp) 匹配角色、路径、实现 ID 和请求键，校验摘要并恢复头文件和 ROM。指定 [`--export-missing-unit DIR`](doc/vulir/13-staticizer.md#动态接口和生成实现) 时，`MissingUnit` 保留缺失单元的字节和请求，CLI 在 `IR_PROVIDER` 时发布到新目录。见[绑定回归](regression/vulir_static/units.py)。 |
+| [static/capture.cpp](src/vulir/static/capture.cpp)、[storage.cpp](src/vulir/static/storage.cpp)、[emit.cpp](src/vulir/static/emit.cpp) | FULL 的 `freezeStatic` 只发布读回后试生成成功的快照。候选和磁盘加载共用完整性校验，独立后端按清单装配和生成。 |
 | [static/records.hpp](src/vulir/static/records.hpp)、[codec.cpp](src/vulir/static/codec.cpp) | [Schema 生成程序](regression/vulir_static/schema.cpp)和读取器共用字段表。形状检查后核验原始摘要，再规范化 Code 并检查片段和引用。见[样本构造](regression/vulir_static/sample.py)和[损坏输入测试](regression/vulir_static/negative.py)。 |
-| [capture_records.cpp](src/vulir/static/capture_records.cpp)、[tree.cpp](src/vulir/static/tree.cpp)、[inputs.cpp](src/vulir/static/inputs.cpp) | 上层捕获定义、实例与执行计划，封存运行库、时序、ROM、组件和观测计划。[driver_headers.cpp](src/vulir/static/driver_headers.cpp) 根据 `--header` 和包含目录预处理测试驱动，`inputs.driverHeaders` 记录私有依赖。 |
+| [capture_records.cpp](src/vulir/static/capture_records.cpp)、[tree.cpp](src/vulir/static/tree.cpp)、[inputs.cpp](src/vulir/static/inputs.cpp) | 上层捕获定义、实例与执行计划，封存运行库、时序、ROM、组件和观测计划。[driver_headers.cpp](src/vulir/static/driver_headers.cpp) 按[驱动共享规则](src/driver_contract.hpp)模拟生成头可见性，结合 `--header` 和包含目录预处理，再隔离复核。`inputs.driverHeaders` 记录[私有依赖](doc/vulir/12-static.md#测试驱动的私有头)。 |
 | [validation_definitions.cpp](src/vulir/static/validation_definitions.cpp)、[topology.cpp](src/vulir/static/topology.cpp)、[files.cpp](src/vulir/static/files.cpp) | 读端校验定义、拓扑和输入引用，观测计划见 [validation_trace.cpp](src/vulir/static/validation_trace.cpp)。 |
 | [assemble_definitions.cpp](src/vulir/static/assemble_definitions.cpp)、[assemble_tree.cpp](src/vulir/static/assemble_tree.cpp)、[assemble_inputs.cpp](src/vulir/static/assemble_inputs.cpp) | 按冻结的定义、实例、动作和输入表装配。跨进程回归入口为 [vulir_static.py](regression/vulir_static.py)。 |
 | [view.cpp](src/vulir/view.cpp) | `Analysis::view`、`FrozenBuild::view` 返回独立的只读 JSON 视图，可查询实例、绑定、连接、端口、调度和资源摘要。`DesignView` 读入旧视图时将服务 `ready` 字符串分段转为代码对象。`navigation()` 按声明、层级和坐标定位实例、端口及连接，区分实时修订和快照。 |
@@ -670,7 +674,7 @@
 
 ## src/vulcpp/
 
-- [convert.hpp](src/vulcpp/convert.hpp) 和 [convert.cpp](src/vulcpp/convert.cpp) 的 `convertUnit`、`convertProject` 返回独立持有数据的 `Design` 或诊断。工程导出在入口之外按模块名收集所有本地模块，头文件与模块分别按物理文件身份去重，同名异文件报错。[跨进程回归](regression/vulcpp2ir.py) 用[独立读取器](regression/vulir_document_reader.cpp)校验文件，并核对[内存文档](regression/vulcpp_reference.cpp)和[后端输出](regression/vulir_import.cpp)。
+- [convert.hpp](src/vulcpp/convert.hpp) 和 [convert.cpp](src/vulcpp/convert.cpp) 的 `convertUnit`、`convertProject`、`convertPackageUnit` 返回独立持有数据的 `Design` 或诊断。包单元用显式逻辑名及角色导出。工程导出在入口之外按模块名收集所有本地模块，头文件与模块分别按物理文件身份去重，同名异文件报错。[跨进程回归](regression/vulcpp2ir.py) 用[独立读取器](regression/vulir_document_reader.cpp)校验文件，并核对[内存文档](regression/vulcpp_reference.cpp)和[后端输出](regression/vulir_import.cpp)。
 - [discovery.cpp](src/vulcpp/discovery.cpp) 的 `readEntry` 通过 `module_parser.cpp` 和 `test_parser.cpp` 扫描 TOP 和 PROJECT，确定顶层和工程目录。头文件查找优先级依次为命令行、Main PROJECT、Top PROJECT、Top 所在目录。头文件之间的 include 转成 ID 依赖。`Sources::files` 按模块名建立索引，跳过指定的预制件目录和缓存。
 - [project_parser.cpp](src/vulcpp/project_parser.cpp) 的 `readProject` 用一次 `ReplaceDesign` 装入头文件、顶层和可选测试台，清空历史并安装查找器。子模块按需转换和缓存，未引用的重名工程文件保留到引用时诊断。组件重名在导入时检查。见[路径回归](regression/smoke_paths.py)。
 - [source_files.hpp](src/vulcpp/source_files.hpp) 校验各文件角色及扩展名，`common.cpp` 读取路径和覆盖参数。[declaration_args.cpp](src/vulcpp/declaration_args.cpp) 规范化位置参数、命名参数和缺省值，拒绝重复绑定与已弃用的拼写。

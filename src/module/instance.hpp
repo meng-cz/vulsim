@@ -27,7 +27,6 @@
 #include <unordered_set>
 
 namespace vulcomponent {
-struct Selection;
 struct Definition;
 }
 
@@ -78,7 +77,6 @@ struct VulStaticModuleInstance {
     map<string, VulAsyncPort> async_ports;
     map<string, VulStaticQueue> async_queues;
     vector<VulAsyncRoute> async_routes;
-    shared_ptr<const vulcomponent::Selection> component;
     shared_ptr<const vulcomponent::Definition> definition;
     vector<string> simulation_headers;
     std::map<string, vector<ConfigRealValue>> child_service_shapes;
@@ -169,13 +167,5 @@ struct VulStaticModuleInstance {
     vector<string> normalizedInstancePath() const;
     string concatInstancePath(const string &sep, bool include_topsim = false) const;
     bool inArray() const;
-    string definitionSuffix() const;
-    string simClassName() const;
-    string simConcreteClassName() const;
-    string simDeclPath() const;
-    string simImplPath() const;
-    string rtlConcreteClassName() const;
-    string rtlSvPath() const;
-    string rtlConcreteHlsPath() const;
-    string rtlConcreteSvPath() const;
+    string definitionBase() const;
 };

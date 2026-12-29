@@ -14,6 +14,11 @@
 
 namespace vulcomponent {
 namespace fs = std::filesystem;
+
+fs::path detail::defaultCacheDirectory() {
+    return fs::temp_directory_path() / ("vulcomp-cache-" + std::to_string(geteuid()));
+}
+
 namespace {
 
 constexpr size_t maxJsonSize = 16 * 1024 * 1024;
@@ -52,7 +57,7 @@ void checkTrust(const Package &pkg, const GeneratorOptions &options) {
 fs::path cacheRoot(const GeneratorOptions &options) {
     auto root = options.cache;
     if (root.empty()) {
-        root = fs::temp_directory_path() / ("vulcomp-cache-" + std::to_string(geteuid()));
+        root = detail::defaultCacheDirectory();
         if (mkdir(root.c_str(), 0700) != 0 && errno != EEXIST)
             throw VulException("Cannot create cache " + root.string());
         struct stat st{};

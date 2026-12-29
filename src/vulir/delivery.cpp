@@ -1,6 +1,7 @@
+#include "emission/names.hpp"
 #include "static/emission.hpp"
 #include "static/storage.hpp"
-#include "instance_graph.h"
+#include "emission/groups.hpp"
 #include "module/instance.hpp"
 #include "module/definition.hpp"
 
@@ -114,8 +115,8 @@ void finishRtl(const Emission &input, const fs::path &root) {
     for (const auto &group : groupModuleDefinitions(input.project.top_module_instance)) {
         const auto &module = *group.instances.front();
         if (module.definition->external()) continue;
-        const auto sv = module.rtlConcreteSvPath();
-        const auto hls = module.rtlConcreteHlsPath();
+        const auto sv = emission::rtlConcreteSvPath(module);
+        const auto hls = emission::rtlConcreteHlsPath(module);
         auto normalize = [&](const string &name) {
             const auto path = outputPath(root, name);
             if (!fs::is_regular_file(fs::symlink_status(path))) return;

@@ -1,6 +1,7 @@
 // This executable deliberately links the RTL backend without vulcpp_frontend.
+#include "emission/names.hpp"
 #include "vulir/project.hpp"
-#include "instance_graph.h"
+#include "emission/groups.hpp"
 #include "module/instance.hpp"
 #include "rtlgen.h"
 
@@ -54,12 +55,12 @@ void generate(const Design &design, int width, const fs::path &output) {
           top.queries.at("readValue").ret_type.uint_length == width, "Counter width");
     auto codes = rtlgen::genModuleRTL(top, project.global_configlib, project.global_bundlelib,
                                       project.global_helper_codes);
-    const auto logic = output / top.rtlConcreteHlsPath();
+    const auto logic = output / emission::rtlConcreteHlsPath(top);
     if (!codes.config_header.empty()) write(logic.string() + ".config.hpp", codes.config_header);
     write(logic, codes.logic_hls_codes);
     auto result = rtlgen::appendLogicRTL(codes, top, logic.string(), fs::absolute("vullib").string());
     check(result.ok, result.error);
-    write(output / top.rtlConcreteSvPath(), codes.rtl_skeleten_codes);
+    write(output / emission::rtlConcreteSvPath(top), codes.rtl_skeleten_codes);
 }
 
 void harness() {

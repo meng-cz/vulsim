@@ -15,6 +15,7 @@
 #pragma once
 
 #include "emission_project.hpp"
+#include "module/instance.hpp"
 #include "component/package.hpp"
 #include <unordered_map>
 
@@ -28,6 +29,15 @@ struct VulStaticProject : VulConcreteProject {
     std::map<string, vulcomponent::Files> used_components;
     std::map<string, std::filesystem::path> component_debug_paths;
     string component_report;
+
+    // Analysis IDs are assigned after prototype expansion, before any child
+    // is visited. Static preorder indices belong to a separate ID space.
+    using SelectionPtr = std::shared_ptr<const vulcomponent::Selection>;
+    std::map<VulInstanceID, SelectionPtr> selections;
+    SelectionPtr selection(const VulStaticModuleInstance &instance) const {
+        auto it = selections.find(instance.instance_id);
+        return it == selections.end() ? nullptr : it->second;
+    }
 };
 
 // Compatibility entry points for callers with an already elaborated tree.

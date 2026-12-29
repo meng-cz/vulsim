@@ -12,10 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "emission/names.hpp"
 #include "transaction_journal.hpp"
+#include "driver_contract.hpp"
 #include "detail.hpp"
 #include "breakpoint.hpp"
-#include "port_shape.h"
+#include "emission/ports.hpp"
 #include "debugmap.hpp"
 
 namespace simgen {
@@ -59,7 +61,7 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     vector<string> const_field;
 
     string child_instptr_name = "__instptr_top";
-    string child_class_name = top_module.simClassName();
+    string child_class_name = top_module.definitionBase();
     const int max_latency = top_module.maxRequestPipelineLatency();
     const bool scheduled = max_latency > 1;
 
@@ -162,23 +164,12 @@ StaticTestHarnessCodeHpp genStaticTestHarnessCodeHpp(
     simulation_field_debug = test_module.test_codelines_debug;
 
     vector<string> out_lines = genHeaderPrelude();
-    if (journal) out_lines.push_back("#include \"runtime/journal.hpp\"\n");
-    out_lines.push_back("#include <cassert>\n");
     VulDebugLocs out_debug;
-    out_lines.push_back("#include \"common.h\"\n");
-    out_lines.push_back("#include \"header.hpp\"\n");
-    out_lines.push_back("#include \"vullib.h\"\n");
+    vulir::driver::appendSimPrelude(out_lines, journal != nullptr, emission::simDeclPath(top_module));
+    vulir::driver::appendPrivateIncludes(out_lines, test_module.includedHeaders);
     out_lines.push_back("\n");
 
-    out_lines.push_back("#include \"" + top_module.simDeclPath() + "\"\n");
-    out_lines.push_back("\n");
-
-    for (const auto &includes : test_module.includedHeaders) {
-        out_lines.push_back("#include <" + includes + ">\n");
-    }
-    out_lines.push_back("\n");
-
-    string class_name = top_module.requireParent()->simClassName();
+    string class_name = top_module.requireParent()->definitionBase();
     out_lines.push_back("class " + class_name + " {\n");
 
     out_lines.push_back("protected:\n");
@@ -266,7 +257,7 @@ vector<string> genStaticTestMainHpp(shared_ptr<VulStaticModuleInstance> top_modu
     vector<string> out_lines = genHeaderPrelude();
 
     auto harness = top_module->requireParent();
-    out_lines.push_back("#include \"" + harness->simDeclPath() + "\"\n");
+    out_lines.push_back("#include \"" + emission::simDeclPath(*harness) + "\"\n");
     out_lines.push_back("\n");
 
     // include all instances' impl headers
@@ -276,8 +267,8 @@ vector<string> genStaticTestMainHpp(shared_ptr<VulStaticModuleInstance> top_modu
     while (!bfs_queue.empty()) {
         auto mod_ptr = bfs_queue.front();
         bfs_queue.pop_front();
-        if (included_impls.insert(mod_ptr->simImplPath()).second)
-            out_lines.push_back("#include \"" + mod_ptr->simImplPath() + "\"\n");
+        if (included_impls.insert(emission::simImplPath(*mod_ptr)).second)
+            out_lines.push_back("#include \"" + emission::simImplPath(*mod_ptr) + "\"\n");
         for (const auto &child : mod_ptr->children) {
             bfs_queue.push_back(child);
         }
@@ -286,7 +277,7 @@ vector<string> genStaticTestMainHpp(shared_ptr<VulStaticModuleInstance> top_modu
     out_lines.push_back("\n");
 
     // alias top-sim module's class name to VulTestMain
-    string top_class_name = harness->simClassName();
+    string top_class_name = harness->definitionBase();
     out_lines.push_back("using VulTestMain = " + top_class_name + ";\n");
     out_lines.push_back("\n");
 

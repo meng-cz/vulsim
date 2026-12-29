@@ -12,10 +12,15 @@ if (NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE
     add_compile_options("$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-O2>")
 endif()
 
-set(VUL_BUILD_PROFILE "FULL" CACHE STRING "VUL build profile (FRONTEND, MODEL, CORE, READER, STATIC_SIM, STATIC_RTL or FULL)")
-set_property(CACHE VUL_BUILD_PROFILE PROPERTY STRINGS FRONTEND MODEL CORE READER STATIC_SIM STATIC_RTL FULL)
-if(NOT VUL_BUILD_PROFILE MATCHES "^(FRONTEND|MODEL|CORE|READER|STATIC_SIM|STATIC_RTL|FULL)$")
+set(VUL_BUILD_PROFILE "FULL" CACHE STRING "VUL build profile (FRONTEND, MODEL, CORE, STATICIZER, READER, STATIC_SIM, STATIC_RTL or FULL)")
+set_property(CACHE VUL_BUILD_PROFILE PROPERTY STRINGS FRONTEND MODEL CORE STATICIZER READER STATIC_SIM STATIC_RTL FULL)
+if(NOT VUL_BUILD_PROFILE MATCHES "^(FRONTEND|MODEL|CORE|STATICIZER|READER|STATIC_SIM|STATIC_RTL|FULL)$")
     message(FATAL_ERROR "Unknown VUL_BUILD_PROFILE: ${VUL_BUILD_PROFILE}")
+endif()
+
+set(VUL_OFFLINE_BACKEND OFF)
+if(VUL_BUILD_PROFILE STREQUAL "STATIC_SIM" OR VUL_BUILD_PROFILE STREQUAL "STATIC_RTL")
+    set(VUL_OFFLINE_BACKEND ON)
 endif()
 
 # Text conversion and editing share the document layer. Neither requires Core.
@@ -25,6 +30,7 @@ target_compile_features(vul_common PUBLIC cxx_std_20)
 
 add_library(vulir_document STATIC src/vulir/kinds.cpp src/vulir/document_schema.cpp
     src/vulir/code_codec.cpp src/vulir/document_json.cpp
+    src/vulir/diagnostic.cpp src/vulir/identifiers.cpp
     src/vulir/draft.cpp src/vulir/validate.cpp src/vulir/arguments.cpp src/vulir/navigation.cpp)
 target_link_libraries(vulir_document PUBLIC vul_common)
 target_include_directories(vulir_document PRIVATE third_party)
@@ -41,14 +47,17 @@ if(VUL_BUILD_PROFILE STREQUAL "READER")
     return()
 endif()
 
-if(NOT VUL_BUILD_PROFILE MATCHES "^STATIC_")
+if(NOT VUL_OFFLINE_BACKEND)
     add_library(vulir_model STATIC src/vulir/schema.cpp src/vulir/edit_plan.cpp
         src/vulir/load_units.cpp src/vulir/operations.cpp src/vulir/queries.cpp
         src/vulir/patch.cpp src/vulir/tree.cpp src/vulir/references.cpp src/vulir/hardware.cpp)
     target_link_libraries(vulir_model PUBLIC vulir_document)
-    add_executable(vulmodel_consumer regression/vulcore_consumer/model.cpp)
-    target_link_libraries(vulmodel_consumer PRIVATE vulir_model)
-    if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    if(NOT VUL_BUILD_PROFILE STREQUAL "STATICIZER" AND EXISTS "${PROJECT_SOURCE_DIR}/regression/vulcore_consumer/model.cpp")
+        add_executable(vulmodel_consumer regression/vulcore_consumer/model.cpp)
+        target_link_libraries(vulmodel_consumer PRIVATE vulir_model)
+    endif()
+    if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR AND NOT VUL_BUILD_PROFILE STREQUAL "STATICIZER"
+            AND EXISTS "${PROJECT_SOURCE_DIR}/regression/vulir_editor.cpp")
         add_executable(vulir_editor regression/vulir_editor.cpp)
         target_link_libraries(vulir_editor PRIVATE vulir_model)
         add_executable(vulir_bench EXCLUDE_FROM_ALL regression/vulir_bench.cpp)
@@ -153,7 +162,6 @@ if (NOT _CLANG_VERSION_INC_CONTENT MATCHES "#define CLANG_VERSION_MAJOR ${REQUIR
 endif()
 message(STATUS "Using LLVM/Clang ${REQUIRED_LLVM_MAJOR_VERSION} libclang include dir: ${LIBCLANG_INCLUDE_DIR}")
 message(STATUS "Using LLVM/Clang ${REQUIRED_LLVM_MAJOR_VERSION} libclang library: ${LIBCLANG_LIBRARY}")
-find_package(LibXml2 REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 find_package(LLVM REQUIRED CONFIG HINTS ${_LLVM18_ROOT_HINTS} PATH_SUFFIXES lib/cmake/llvm cmake)
 find_package(Clang REQUIRED CONFIG HINTS ${_LLVM18_ROOT_HINTS} PATH_SUFFIXES lib/cmake/clang cmake)
@@ -161,30 +169,39 @@ if(NOT LLVM_VERSION_MAJOR EQUAL REQUIRED_LLVM_MAJOR_VERSION)
     message(FATAL_ERROR "vulcore requires LLVM/Clang 18")
 endif()
 
-# Only concrete data and generation utilities may be shared with offline targets.
+# Shared concrete values, declarations used in staged analysis, external SV
+# interface checks, expression/port rules and the C++ lexer. Rendering of
+# generated files, API inlining and tree assembly belong to the backends.
 set(EMISSION_SOURCES
     src/module/instance.cpp src/module/common.cpp src/module/signatures.cpp
     src/bundle_cpp.cpp src/bundlelib.cpp src/configexpr.cpp src/configlib.cpp
-    src/emission_groups.cpp src/port_shape.cpp src/rtl_ports.cpp
+    src/concrete_children.cpp src/port_shape.cpp src/rtl_ports.cpp src/driver_validation.cpp
     src/apiinline/utils.cpp src/types/layout.cpp)
 list(TRANSFORM EMISSION_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_library(vul_emission_model STATIC ${EMISSION_SOURCES})
 target_include_directories(vul_emission_model PUBLIC "${LIBCLANG_INCLUDE_DIR}" third_party)
 target_link_libraries(vul_emission_model PUBLIC vul_common PRIVATE ${LIBCLANG_LIBRARY} clangLex)
 
-if(NOT VUL_BUILD_PROFILE MATCHES "^STATIC_")
+if(NOT VUL_OFFLINE_BACKEND)
+    find_package(LibXml2 REQUIRED)
     file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/elaboration/*.cpp src/module/*.cpp src/types/*.cpp)
     list(REMOVE_ITEM CORE_SOURCES ${EMISSION_SOURCES})
     list(APPEND CORE_SOURCES
         src/instance_graph.cpp src/validate.cpp
         src/component/generator.cpp src/component/generator_io.cpp src/component/generator_model.cpp
         src/component/generator_provider.cpp src/component/manifest.cpp src/component/package.cpp)
-    add_library(vulcore STATIC ${CORE_SOURCES}
+    # Core checks external SV module names against the same variant planner
+    # as capture (including possible __v suffix collisions). Build its record
+    # writers once here, without storage, input capture or backend assembly.
+    add_library(vul_staticizer_records OBJECT
+        src/vulir/static/definitions.cpp src/vulir/static/types.cpp
+        src/vulir/static/objects.cpp src/vulir/static/logic.cpp src/vulir/static/tree.cpp)
+    target_link_libraries(vul_staticizer_records PRIVATE vulir_model vul_emission_model vulstatic_format)
+    add_library(vulcore STATIC ${CORE_SOURCES} $<TARGET_OBJECTS:vul_staticizer_records>
+        src/vulir/assess.cpp src/vulir/assess_sim.cpp src/vulir/assess_rtl.cpp
         src/vulir/bind.cpp src/vulir/declaration.cpp src/vulir/fields.cpp
         src/vulir/harness.cpp src/vulir/headers.cpp src/vulir/project.cpp
         src/vulir/snapshot.cpp src/vulir/view.cpp src/vulir/static/driver_headers.cpp
-        src/vulir/static/definitions.cpp src/vulir/static/types.cpp src/vulir/static/objects.cpp
-        src/vulir/static/logic.cpp src/vulir/static/tree.cpp
         third_party/miniz/miniz.c)
     target_compile_definitions(vulcore INTERFACE VULIR_LINK_CORE)
     target_link_libraries(vulcore PUBLIC vulir_model vul_emission_model)
@@ -194,18 +211,29 @@ if(NOT VUL_BUILD_PROFILE MATCHES "^STATIC_")
     target_include_directories(vulcore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" "${LIBCLANG_INCLUDE_DIR}" third_party PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_compile_definitions(vulcore PRIVATE MINIZ_NO_ARCHIVE_WRITING_APIS MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
     target_link_libraries(vulcore PRIVATE vulstatic_format OpenSSL::Crypto LibXml2::LibXml2 ${LIBCLANG_LIBRARY} clangLex clangTooling clangAnalysis)
-    include(CheckLinkerFlag)
-    check_linker_flag(CXX "LINKER:--gc-sections" VUL_HAVE_GC_SECTIONS)
-    if(VUL_HAVE_GC_SECTIONS)
-        target_link_options(vulcore INTERFACE "LINKER:--gc-sections")
+    if(NOT VUL_BUILD_PROFILE STREQUAL "STATICIZER" AND EXISTS "${PROJECT_SOURCE_DIR}/regression/vulcore_consumer/consumer.cpp")
+        add_executable(vulcore_consumer regression/vulcore_consumer/consumer.cpp)
+        target_link_libraries(vulcore_consumer PRIVATE vulcore)
     endif()
-
-    add_executable(vulcore_consumer regression/vulcore_consumer/consumer.cpp)
-    target_link_libraries(vulcore_consumer PRIVATE vulcore)
 
     if(VUL_BUILD_PROFILE STREQUAL "CORE")
         return()
     endif()
+    add_library(vul_staticizer STATIC
+        src/vulir/staticizer/candidate.cpp src/vulir/staticizer/bindings.cpp
+        src/vulir/static/capture_records.cpp src/vulir/static/inputs.cpp src/vulir/static/trace.cpp
+        src/vulir/static/observation.cpp src/trace.cpp)
+    target_link_libraries(vul_staticizer PUBLIC vulcore vulstatic_reader)
+
+    add_library(vul_draft_host STATIC tools/draft_host.cpp)
+    target_link_libraries(vul_draft_host PUBLIC vul_staticizer)
+    add_executable(vulir2static tools/vulir2static.cpp)
+    target_link_libraries(vulir2static PRIVATE vul_draft_host)
+    if(VUL_BUILD_PROFILE STREQUAL "STATICIZER")
+        include(cmake/stage_assets.cmake)
+        return()
+    endif()
+
     add_library(vulcpp_frontend STATIC src/vulcpp/project_parser.cpp src/vulcpp/reload.cpp)
     target_link_libraries(vulcpp_frontend PUBLIC vulcpp_to_vulir vulir_model)
     target_include_directories(vulcpp_frontend PRIVATE third_party)
@@ -215,14 +243,15 @@ if(NOT VUL_BUILD_PROFILE MATCHES "^STATIC_")
 endif()
 
 # The simulator and Verilator driver share generated C++ declarations.
-add_library(vulgen_headers STATIC src/emission/common.cpp src/emission/headers.cpp)
+add_library(vulgen_headers STATIC src/emission/common.cpp src/emission/headers.cpp
+    src/emission/clocks.cpp src/emission/ports.cpp)
 target_link_libraries(vulgen_headers PUBLIC vul_emission_model)
 
 if(NOT VUL_BUILD_PROFILE STREQUAL "STATIC_SIM")
     add_subdirectory(rtlzz EXCLUDE_FROM_ALL)
 endif()
 add_subdirectory(src/vulir/static)
-if(VUL_BUILD_PROFILE MATCHES "^STATIC_")
+if(VUL_OFFLINE_BACKEND)
     return()
 endif()
 
@@ -231,7 +260,7 @@ target_link_libraries(vulsimgen PRIVATE vuldriver vulsim_backend)
 add_executable(vulrtlgen tools/vulrtlgen.cpp)
 target_link_libraries(vulrtlgen PRIVATE vuldriver vulrtl_backend)
 add_library(vul_build_host STATIC tools/build_host.cpp)
-target_link_libraries(vul_build_host PUBLIC vuldriver vulstatic_capture)
+target_link_libraries(vul_build_host PUBLIC vuldriver vulstatic_capture vul_draft_host)
 foreach(tool IN ITEMS vulbuild vulserver)
     add_executable(${tool} tools/${tool}.cpp)
     target_link_libraries(${tool} PRIVATE vul_build_host)
@@ -245,13 +274,32 @@ foreach(test_name IN ITEMS instance_lifetime scheduling_stages apiinline_tokens)
     add_executable(${test_name} regression/${test_name}.cpp)
     target_link_libraries(${test_name} PRIVATE vulcore)
 endforeach()
-target_link_libraries(instance_lifetime PRIVATE vuldriver)
+# The lifetime fixture also checks the generated simulator declaration path.
+target_link_libraries(instance_lifetime PRIVATE vuldriver vulstatic_assembly)
 add_executable(vulir_rename regression/vulir_rename.cpp)
 target_link_libraries(vulir_rename PRIVATE vuldriver vulsim_backend vulrtl_backend)
 add_executable(vulir_producer regression/vulcore_consumer/producer.cpp)
 target_link_libraries(vulir_producer PRIVATE vuldriver vulsim_backend vulrtl_backend)
 
+# Keep application expectations independent of the adapter's compile definitions.
+foreach(mode sim rtl both)
+    add_library(assess_adapter_${mode} STATIC regression/vulir_static/assess.cpp)
+    target_compile_definitions(assess_adapter_${mode} PRIVATE ASSESS_ADAPTER)
+    target_compile_options(assess_adapter_${mode} PRIVATE "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-O0>")
+    if(NOT mode STREQUAL "rtl")
+        target_link_libraries(assess_adapter_${mode} PRIVATE vulsim_backend)
+    endif()
+    if(NOT mode STREQUAL "sim")
+        target_link_libraries(assess_adapter_${mode} PRIVATE vulrtl_backend)
+    endif()
+    add_executable(vulassess_${mode} regression/vulir_static/assess_main.cpp)
+    target_compile_definitions(vulassess_${mode} PRIVATE
+        EXPECT_SIM=$<NOT:$<STREQUAL:${mode},rtl>> EXPECT_RTL=$<NOT:$<STREQUAL:${mode},sim>>)
+    target_link_libraries(vulassess_${mode} PRIVATE assess_adapter_${mode})
+endforeach()
+
 add_executable(vulstatic_consumer regression/vulir_static/consumer.cpp)
+add_dependencies(vulstatic_consumer vulassess_sim vulassess_rtl vulassess_both)
 target_link_libraries(vulstatic_consumer PRIVATE vulstatic)
 if(TARGET vulstatic_read)
     add_dependencies(vulstatic_consumer vulstatic_read)
@@ -264,9 +312,24 @@ add_custom_command(OUTPUT "${static_guards}.cpp" "${static_guards}.rsp"
     DEPENDS vulcore vulir_document regression/vulir_static/call_guards.py
     VERBATIM)
 target_sources(vulstatic_consumer PRIVATE "${static_guards}.cpp")
-target_link_options(vulstatic_consumer PRIVATE "LINKER:@${static_guards}.rsp")
+target_link_options(vulstatic_consumer PRIVATE "-Wl,@${static_guards}.rsp")
 add_executable(vulstatic_producer regression/vulir_static/producer.cpp)
 target_link_libraries(vulstatic_producer PRIVATE vuldriver vulstatic_capture)
+
+# Instrument production calls across archive boundaries without changing the tools.
+set(publication_symbols "${CMAKE_CURRENT_BINARY_DIR}/publication_symbols")
+add_custom_command(OUTPUT "${publication_symbols}.hpp" "${publication_symbols}.rsp"
+    COMMAND python3 "${PROJECT_SOURCE_DIR}/regression/vulir_static/publication_symbols.py"
+            "${CMAKE_NM}" "${publication_symbols}.hpp" "${publication_symbols}.rsp"
+            "$<TARGET_FILE:vulcore>" "$<TARGET_FILE:vul_staticizer>" "$<TARGET_FILE:vulstatic_reader>"
+            "$<TARGET_FILE:vulstatic_sim>" "$<TARGET_FILE:vulstatic_rtl>"
+    DEPENDS vulcore vul_staticizer vulstatic_reader vulstatic_sim vulstatic_rtl
+            regression/vulir_static/publication_symbols.py
+    VERBATIM)
+add_executable(vulstatic_publication regression/vulir_static/publication.cpp "${publication_symbols}.hpp")
+target_include_directories(vulstatic_publication PRIVATE tools "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(vulstatic_publication PRIVATE vul_build_host)
+target_link_options(vulstatic_publication PRIVATE "-Wl,@${publication_symbols}.rsp")
 
 foreach(backend sim rtl)
     add_executable(vul${backend}_consumer regression/vulcore_consumer/consumer.cpp)
