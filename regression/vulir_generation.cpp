@@ -172,7 +172,7 @@ void testVulirGeneration(const std::filesystem::path &work) {
           sim.target->backend == "sim", "simulation target");
     contains(sim, "sim/top.impl.hpp", "readValue");
     contains(sim, "sim.decl.hpp", "VULIR counter");
-    contains(sim, "run.sh", "bash ./build.sh");
+    contains(sim, "run.sh", "bash \"$SCRIPT_DIR/build.sh\" || return $?");
     contains(sim, "build.sh", "main.cpp");
     check(!sim.executables.contains("main.cpp"), "marked simulator source as executable");
     // The replay runs in a fresh directory containing only the returned files.

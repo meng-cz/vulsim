@@ -6,6 +6,8 @@ import shutil
 import subprocess
 import tempfile
 
+from tools.cxx import compiler
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,9 +17,44 @@ with tempfile.TemporaryDirectory(prefix="vul-build-") as folder:
     project = work / "input"
     shutil.copytree(ROOT / "example/component_relay", project)
     main = (project / "Main.utb").rename(project / "Main's test.utb")
+    main.write_text("#include <vector>\n" + main.read_text())
     out = work / "model with spaces"
-    subprocess.run([ROOT / "build/vulsimgen", "-m", main, "-C", ROOT / "example-component",
-                    "-o", out], check=True, cwd=ROOT)
+    default = work / "clang++-18"
+    override = work / "compiler's path"
+    log = work / "calls"
+    env = dict(os.environ, REAL_CXX=compiler(), CALLS=str(log), CXX="invalid-cmake-compiler",
+               PATH=f"{work}:{os.environ['PATH']}")
+    env.pop("VUL_CXX", None)
+    for wrapper in (default, override):
+        wrapper.write_text('''#!/bin/bash
+echo "$0 $*" >> "$CALLS"
+exec "$REAL_CXX" "$@"
+''')
+        wrapper.chmod(0o755)
+
+    def check(calls, *args, code=0, expected="", force=False):
+        log.write_text("")
+        proc = subprocess.run(args or [out / "run.sh"], cwd=work, text=True,
+                              env=env | {"VULSIM_REBUILD": "1" if force else "0"},
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+        assert proc.returncode == code and expected in proc.stdout, proc.stdout
+        records = log.read_text().splitlines()
+        assert len(records) == calls, (proc.stdout, records)
+        selected = override if env.get("VUL_CXX") else default
+        assert all(line.startswith(str(selected) + " ") for line in records), records
+        return proc.stdout
+
+    # Preprocessing and component validation change directories internally.
+    env["VUL_CXX"] = str(override)
+    check(1, ROOT / "build/vulsimgen", "-m", main, "-C", ROOT / "example-component",
+          "-l", ROOT / "vullib", "-o", out)
+    assert " -E " in log.read_text()
+    check(1, ROOT / "build/vulcomp-core", "validate", "FIFO", "-C", ROOT / "example-component")
+    assert " -fsyntax-only " in log.read_text()
+    del env["VUL_CXX"]
+    check(3, "bash", out / "debug.sh")
+    assert "-fsanitize=address,undefined,leak" in log.read_text()
+    assert (out / (main.stem + "_debug")).is_file()
 
     # Use a small main with a transitive include. Keep the actual component
     # source and source list so a change to either translation unit is visible.
@@ -34,24 +71,6 @@ int main(int argc, char **argv) {
     header = out / "nested value.hpp"
     header.write_text("#define VALUE 11\n")
     component = out / "components/OffsetRelay/sim/relay_math.cpp"
-    compiler = work / "g++"
-    log = work / "calls"
-    env = dict(os.environ, REAL_GXX=shutil.which("g++"), CALLS=str(log),
-               PATH=f"{work}:{os.environ['PATH']}", VULSIM_REBUILD="0")
-    compiler.write_text('''#!/bin/bash
-echo "$@" >> "$CALLS"
-exec "$REAL_GXX" "$@"
-''')
-    compiler.chmod(0o755)
-
-    def check(calls, *args, code=0, expected="", force=False):
-        log.write_text("")
-        proc = subprocess.run(args or [out / "run.sh"], cwd=work, text=True,
-                              env=env | {"VULSIM_REBUILD": "1" if force else "0"},
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-        assert proc.returncode == code and expected in proc.stdout, proc.stdout
-        assert len(log.read_text().splitlines()) == calls, (proc.stdout, log.read_text())
-        return proc.stdout
 
     check(3, "bash", "-c", 'source "$1" && test "$PWD" = "$2"', "_", out / "build.sh", work)
     check(0, out / "run.sh", "two words", expected="result=12 arg=two words")
@@ -78,12 +97,19 @@ exec "$REAL_GXX" "$@"
     check(1, expected="result=22")
     build.write_text(build.read_text().replace("-O2", "-O0"))
     check(3, expected="result=22")
-    compiler.touch()
+    default.touch()
     check(3, expected="result=22")
     check(3, force=True)
+    env["VUL_CXX"] = "missing compiler"
+    assert "result=" not in check(0, code=127, expected="missing compiler")
+    env["VUL_CXX"] = str(override)
+    check(3, expected="result=22")
+    check(0, expected="result=22")
     for mode in ("release", "debug"):
         check(3, "bash", out / f"{mode}.sh")
         check(0, "bash", out / f"{mode}.sh")
+    env["VUL_CXX"] = ""
+    check(3, expected="result=22")
     check(0, expected="result=22")
     (work / "make").write_text("#!/bin/bash\nexit 127\n")
     (work / "make").chmod(0o755)

@@ -10,6 +10,7 @@ Usage: bash regression.sh [lite|full] [--no-circt]
   full, --full  Run all syntax, integration and long cycle checks before each version commit.
   --no-circt    Skip CIRCT in both Python checks and simulations.
 VUL_REGRESSION_JOBS limits build and test jobs (positive integer, default 4).
+VUL_CXX specifies the Clang++ 18 executable (default clang++-18).
 Only one regression group may run per checkout, including RTLzz.
 See regression/README.md for coverage and logs.
 EOF
@@ -33,6 +34,10 @@ done
 level=${level:-lite}
 export VUL_REGRESSION_LEVEL="$level" VUL_REGRESSION_CIRCT="$run_circt"
 
+# Keep explicit relative paths valid in generated projects and temporary directories.
+if [[ ${VUL_CXX:-} == */* && $VUL_CXX != /* ]]; then
+    export VUL_CXX="$PWD/$VUL_CXX"
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 backends=(sim rtl)
 if (( run_circt )); then

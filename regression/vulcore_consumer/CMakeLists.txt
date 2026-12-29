@@ -1,4 +1,19 @@
 cmake_minimum_required(VERSION 3.20)
+
+# Select the client compiler before project() reads CXX. Respect -D and the cache.
+if(NOT CMAKE_CXX_COMPILER)
+    set(consumer_cxx "$ENV{VUL_CXX}")
+    if("${consumer_cxx}" STREQUAL "")
+        set(consumer_cxx clang++-18)
+    endif()
+    find_program(CMAKE_CXX_COMPILER NAMES "${consumer_cxx}" PATHS ENV PATH NO_DEFAULT_PATH)
+    if(NOT CMAKE_CXX_COMPILER)
+        message(FATAL_ERROR "Cannot find C++ compiler '${consumer_cxx}'. Set VUL_CXX to the path of clang++-18.")
+    elseif(NOT IS_ABSOLUTE "${CMAKE_CXX_COMPILER}")
+        get_filename_component(CMAKE_CXX_COMPILER "${CMAKE_CXX_COMPILER}" PROGRAM)
+    endif()
+endif()
+
 project(VulConsumer LANGUAGES CXX)
 set(VUL_BUILD_PROFILE "CORE" CACHE STRING "MODEL or CORE")
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../.." vul EXCLUDE_FROM_ALL)

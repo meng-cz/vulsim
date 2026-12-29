@@ -81,12 +81,25 @@ sudo apt install git gcc g++ make cmake libxml2-dev libssl-dev python3 llvm-18-d
 
 ```bash
 llvm-config-18 --version
-clang-18 --version
+clang++-18 --version
 ```
+
+### C++ 编译器路径
+
+VUL 工具链自身的 CMake 构建沿用 CMake 的编译器选择规则。生成的 C++ 仿真、Verilator 模型和驱动、预制件模型检查、VULIR 驱动头预处理及回归脚本默认使用 `clang++-18`，不读取 `CXX` 来选择编译器。
+
+如果 `clang++-18` 不在 `PATH` 中，请在运行工具或生成的脚本前指定安装路径。
+
+```bash
+export VUL_CXX="/opt/llvm-18/bin/clang++"
+"$VUL_CXX" --version
+```
+
+**`VUL_CXX` 仅用于指定 Clang++ 18 的路径，不应换用其他编译器或其他版本。** 请填写单个可执行文件的路径，建议使用绝对路径。路径可以包含空格，请勿附加编译选项。未设置或留空时按 `PATH` 查找 `clang++-18`。找不到指定的编译器时会报错，不会自动改用其他编译器。
 
 ### 测试环境依赖
 
-建议安装与 `lite` 和 `full` 回归基线一致的 **Verilator 5.020**。原生 RTL 和 CIRCT RTL 测试均需要 Verilator、C++ 编译器和 make，Python 回归需要 Python 3。仅运行生成的 C++ 仿真时无需 Verilator。
+建议安装与 `lite` 和 `full` 回归基线一致的 **Verilator 5.020**。原生 RTL 和 CIRCT RTL 测试均需要 Verilator、Clang++ 18 和 make，Python 回归需要 Python 3。仅运行生成的 C++ 仿真时无需 Verilator。
 
 如果 Ubuntu 软件源提供 5.020，可用包管理器安装：
 
@@ -190,7 +203,7 @@ make -j8
 # -f/--force: 输出目录非空时跳过确认并清空；未指定时会询问
 # 可用 -T/--tracefile 或 --trace 配置追踪，用 -B/--breakfile 或 --break 配置断点
 
-# 编译生成的仿真代码 (build.sh 默认使用 g++)
+# 编译生成的仿真代码（默认使用 clang++-18）
 cd simout
 source build.sh
 # 运行仿真（可执行文件名取 Main 文件的基本名）
@@ -226,7 +239,7 @@ cd rtlout
 ```
 
 `vulrtlgen` 至少需要 `-t/--top` 或 `-m/--main` 之一；使用 `-m` 时，TestMain 中的 `TOP(...)` 可提供顶层模块路径。`-r/--release` 会省略中间文件，`--circt` 选择 CIRCT HW/Comb/Seq 后端。
-使用 `-m` 且未指定 `-r/--release` 时，输出目录会包含 Verilator C++ 驱动和 `run.sh`。运行脚本需要已安装 Verilator 与 C++ 编译器，并会构建后立即启动仿真。可从任意当前目录调用该脚本，额外参数会传递给仿真程序。Verilator 构建日志和仿真日志分别保存在 `verilator_build.log` 与 `simulation.log`；失败时脚本会显示对应日志并返回失败状态。
+使用 `-m` 且未指定 `-r/--release` 时，输出目录会包含 Verilator C++ 驱动和 `run.sh`。运行脚本需要已安装 Verilator、make 和 Clang++ 18，并会构建后立即启动仿真。可从任意当前目录调用该脚本，额外参数会传递给仿真程序。Verilator 构建日志和仿真日志分别保存在 `verilator_build.log` 与 `simulation.log`；失败时脚本会显示对应日志并返回失败状态。
 
 
 ## 回归测试

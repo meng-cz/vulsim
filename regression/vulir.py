@@ -2,16 +2,17 @@
 import json
 import os
 from pathlib import Path
-import shlex
 import shutil
 import subprocess
 import tempfile
+
+from tools.cxx import compiler, compiler_env
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(tool, *args):
-    result = subprocess.run([ROOT / "build" / tool, *args], cwd=ROOT, text=True,
+    result = subprocess.run([ROOT / "build" / tool, *args], cwd=ROOT, env=compiler_env(), text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode:
         print(result.stdout[-4000:])
@@ -21,7 +22,7 @@ def run(tool, *args):
 def renamed_journals(work):
     circt = os.getenv("VUL_REGRESSION_CIRCT", "1") != "0"
     run("vulir_rename", work, "1" if circt else "0")
-    clean = {k: v for k, v in os.environ.items() if k not in ("VUL_RECORD", "VUL_CHECK", "VUL_REPLAY")}
+    clean = {k: v for k, v in compiler_env().items() if k not in ("VUL_RECORD", "VUL_CHECK", "VUL_REPLAY")}
     for name, commits in (("prodcon", 20), ("array", 14)):
         events = work / name / "events.tsv"
         for route in ["before", "sim", "rtl"] + (["circt"] if circt else []):
@@ -43,8 +44,7 @@ def renamed_journals(work):
 def simulate(work, name, *flags):
     out = work / name
     run("vulsimgen", "--journal", "-m", ROOT / "example" / name / "Main.utb", "-o", out, *flags)
-    compiler = shlex.split(os.getenv("CXX", "c++"))
-    subprocess.run([*compiler, "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "Main"], cwd=out, check=True)
+    subprocess.run([compiler(), "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "Main"], cwd=out, check=True)
     events = out / "events.tsv"
     output = subprocess.check_output([out / "Main"], cwd=out, text=True,
                                      env=dict(os.environ, VUL_RECORD=str(events)))
@@ -101,7 +101,7 @@ WHEN(false) { CHILD_INSTANCE(Missing, child); }
     run("vulir_project", work)
     for name in ("returned-sim", "returned-rtl"):
         out = work / name
-        result = subprocess.run([out / "run.sh"], cwd=out, text=True,
+        result = subprocess.run([out / "run.sh"], cwd=out, env=compiler_env(), text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if result.returncode or "VULIR counter 254 255 0 1" not in result.stdout.splitlines():
             raise AssertionError(f"{name} failed to reproduce counter wraparound\n{result.stdout[-4000:]}")

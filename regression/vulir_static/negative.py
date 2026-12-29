@@ -4,13 +4,13 @@ from base64 import b64decode, b64encode
 from copy import deepcopy
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
 from sample import ROOT, canonical, write_sample
+from tools.cxx import compiler, compiler_env
 
 BUILD = ROOT / "build"
 CONSUMER = BUILD / "vulstatic_consumer"
@@ -21,7 +21,7 @@ QUERY = LOGIC + "/queries/0/body"
 
 def invoke(*args, error=None):
     with TemporaryDirectory(dir=Path(args[1]).parent if args[0] == CONSUMER else None) as temp:
-        result = subprocess.run(args, cwd=ROOT, env={**os.environ, "TMPDIR": temp},
+        result = subprocess.run(args, cwd=ROOT, env=compiler_env(TMPDIR=temp),
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     if error is None:
         if result.returncode:
@@ -262,7 +262,7 @@ def run(work: Path, lite: bool):
     if not lite:
         # Keep the published schema reproducible without a Python JSON Schema dependency.
         tool = work / "schema"
-        invoke("c++", "-std=c++20", "-Isrc", "-Ithird_party", "regression/vulir_static/schema.cpp", "-o", tool)
+        invoke(compiler(), "-std=c++20", "-Isrc", "-Ithird_party", "regression/vulir_static/schema.cpp", "-o", tool)
         assert subprocess.check_output([tool]) == (ROOT / "doc/vulir/static.schema.json").read_bytes()
     write_sample(work / "counter")
     sample = Cases(work / "counter")

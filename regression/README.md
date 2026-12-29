@@ -12,6 +12,12 @@
 
 本地尚未配置 CIRCT 时，可以使用 `bash regression.sh --no-circt` 或 `bash regression.sh full --no-circt`。该选项同时跳过 Python 专项中的 CIRCT 检查。版本提交前请在配置好全部后端的环境中运行 `bash regression.sh full`。
 
+## C++ 编译器
+
+工具链自身由 CMake 选择编译器。回归脚本直接编译 C++、构建外部客户端、运行生成的仿真和 Verilator 工程时，默认使用 `clang++-18`。若安装在其他位置，可在运行回归前执行 `export VUL_CXX="/opt/llvm-18/bin/clang++"`。`VUL_CXX` 仅用于指定 Clang++ 18 的路径，不应换用其他编译器或版本。未设置或留空时使用默认值，找不到时直接报错。详见[编译器路径](../README.md#c-编译器路径)。
+
+单独运行 Python 专项时，建议使用绝对路径，以便在临时目录中调用编译器。构建工具后可运行 [`python3 regression/tools/test_cxx.py`](tools/test_cxx.py) 检查原生 RTL 和 CIRCT 的 Verilator 构建。若本机缺少 CIRCT，可在命令前加 `VUL_REGRESSION_CIRCT=0`。
+
 ## 并发与互斥
 
 `lite` 和 `full` 共用并发上限 **`VUL_REGRESSION_JOBS`，未设置时固定为 4**。仅接受正整数，空值、零、负数和非数字会在构建前报错。上限不随 CPU 数量变化。要临时调整一次运行的上限，可执行 `VUL_REGRESSION_JOBS=2 bash regression.sh full`。设为 `1` 可串行排查问题。
@@ -45,7 +51,7 @@ realpath "$(verilator --getenv VERILATOR_ROOT)/include/verilated_types.h"
 | 原生 RTL、CIRCT RTL | 冒烟、流水线空泡、流水线回调、显式分级流水线和宽算术拆分工程运行短序列仿真，分频阵列、时钟调度和跨域转接工程执行完整序列。其余工程使用 Verilator 生成模型，按模型头文件编译检查实际 C++ 驱动，检查端口访问和类型是否匹配 | 所有工程编译、链接并运行 Verilator 模型，检查周期行为 |
 | Python 专项 | 运行全部脚本。声明、实例数组、流水线和预制件专项减少重复仿真或配置组合，保留生成、结构和诊断检查 | 运行全部配置、负例和仿真 |
 
-[VULIR 专项](vulir.py) 随两级回归运行。构建后可从仓库根目录单独执行 `python3 regression/vulir.py`，需要 C++20 编译器、Verilator 和 make。接口说明见 [VULIR 工程接口](../doc/vulir/README.md)和[计数器示例](../doc/vulir/06-example.md)。
+[VULIR 专项](vulir.py) 随两级回归运行。构建后可从仓库根目录单独执行 `python3 regression/vulir.py`，需要 Clang++ 18、Verilator 和 make。接口说明见 [VULIR 工程接口](../doc/vulir/README.md)和[计数器示例](../doc/vulir/06-example.md)。
 
 | 测试程序 | 检查内容 |
 | --- | --- |

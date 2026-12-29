@@ -141,7 +141,9 @@ QUERY(status, Status);
 
 要构建和运行 VulCPP 仿真，我们需要：
 - `vulsimgen`：VulCPP 仿真代码生成工具，用于将 VulCPP 项目转换为可执行的仿真代码
-- 任意 C++ 编译器：用于编译生成的仿真代码
+- Clang++ 18，用于编译生成的仿真代码
+
+生成的仿真脚本和 Verilator 构建默认调用 `clang++-18`。若安装在其他位置，可在运行前执行 `export VUL_CXX="/opt/llvm-18/bin/clang++"`，将示例路径替换为实际路径。`VUL_CXX` 仅用于指定 Clang++ 18 的可执行文件，不应更换其他编译器或版本，也不要附加编译选项。未设置或留空时使用默认值，找不到编译器时会报错。
 
 在代码仓库中提供了上述的示例代码，位于 `example/prodcon` 目录下。假定现在已经在 `build` 目录下完成了工具的编译，我们可以使用以下命令来构建和运行仿真：
 
@@ -158,7 +160,7 @@ QUERY(status, Status);
 # -f/--force: 输出目录非空时跳过确认并清空；未指定时会询问
 # 可用 -T/--tracefile 或 --trace 配置追踪，用 -B/--breakfile 或 --break 配置断点
 
-# 编译生成的仿真代码 (build.sh 默认使用 g++)
+# 编译生成的仿真代码（默认使用 clang++-18）
 cd simout
 source build.sh
 # 运行仿真（可执行文件名取 Main 文件的基本名）

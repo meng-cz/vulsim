@@ -2,23 +2,23 @@
 import os
 from pathlib import Path
 import resource
-import shlex
 import signal
 import subprocess
 import tempfile
+
+from tools.cxx import compiler, verilator_env
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "regression/vullib"
 LIB = ROOT / "build/vullib"
 FULL = os.environ.get("VUL_REGRESSION_LEVEL", "full") == "full"
-CXX = shlex.split(os.environ.get("CXX", "c++"))
 
 
 def cpp_case(work, source, release=False):
     mode = "release" if release else "debug"
     exe = work / (source.stem + "-" + mode)
     print(f"[vullib] {exe.name}", flush=True)
-    subprocess.run([*CXX, "-std=c++20", "-O2", "-DNDEBUG" if release else "-UNDEBUG",
+    subprocess.run([compiler(), "-std=c++20", "-O2", "-DNDEBUG" if release else "-UNDEBUG",
                     "-I", LIB, source, "-o", exe], cwd=work, check=True, timeout=180)
     subprocess.run([exe], cwd=work, check=True, timeout=60)
     if source.stem == "storage_write_contract" and not release:
@@ -39,7 +39,7 @@ def compare_rtl(work):
     subprocess.run(["verilator", "--cc", "--exe", "--build", "--assert", "--top-module", "Components",
                     "--Mdir", obj, "-CFLAGS", "-std=c++20", "-CFLAGS", "-I" + str(LIB),
                     rtl / "Components.sv", *sorted(LIB.rglob("*.sv")), rtl / "compare.cpp"],
-                   cwd=work, check=True, timeout=240)
+                   cwd=work, env=verilator_env(), check=True, timeout=240)
     subprocess.run([obj / "VComponents"], cwd=work, check=True, timeout=60)
 
 

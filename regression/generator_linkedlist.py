@@ -1,9 +1,9 @@
 """LINKEDLIST declaration errors and compile-time limits on per-end ports."""
 from pathlib import Path
-import os
-import shlex
 import subprocess
 import tempfile
+
+from tools.cxx import compiler
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ["vulsimgen", "vulrtlgen"]
@@ -51,8 +51,7 @@ with tempfile.TemporaryDirectory(prefix="vul-linkedlist-") as tmp:
             result = run(generate)
             if tool == "vulsimgen":
                 result.check_returncode()
-                compiler = shlex.split(os.environ.get("CXX", "c++"))
-                result = run(compiler + ["-std=c++20", "-I.", "-fsyntax-only", "main.cpp"], out)
+                result = run([compiler(), "-std=c++20", "-I.", "-fsyntax-only", "main.cpp"], out)
             if not result.returncode or method not in result.stdout:
                 raise AssertionError(f"{tool}: expected failure for {method}\n{result.stdout}")
 print("LINKEDLIST declaration and port diagnostics passed")

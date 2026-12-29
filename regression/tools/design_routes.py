@@ -14,6 +14,11 @@ import subprocess
 import tempfile
 import time
 
+if __package__:
+    from .cxx import compiler, compiler_env
+else:
+    from cxx import compiler, compiler_env
+
 ROOT = Path(__file__).resolve().parents[2]
 BIN = ROOT / "build"
 PRODCON = "example/prodcon/Main.utb"
@@ -23,8 +28,8 @@ BACKENDS = ("sim", "rtl") if os.getenv("VUL_REGRESSION_CIRCT") == "0" else ("sim
 
 
 def environment(cwd):
-    return dict(os.environ, HOME=str(cwd), TMPDIR=str(cwd / "tmp"),
-                MAKEFLAGS="-j1 OPT_FAST=-O0 OPT_SLOW=-O0 OPT_GLOBAL=-O0", VULCOMP_DRIVER_MODE="build")
+    return compiler_env(HOME=str(cwd), TMPDIR=str(cwd / "tmp"),
+                        MAKEFLAGS="-j1 OPT_FAST=-O0 OPT_SLOW=-O0 OPT_GLOBAL=-O0", VULCOMP_DRIVER_MODE="build")
 
 
 def invoke(cwd, *args, data=None):
@@ -242,7 +247,7 @@ def compile_replay(out, backend):
     (out / "tmp").mkdir()
     if backend == "sim":
         extra = sorted((out / "components").rglob("*.cpp"))
-        invoke(out, "g++", "-std=c++20", "-O0", "-I.", "main.cpp", *extra, "-o", "Main")
+        invoke(out, compiler(), "-std=c++20", "-O0", "-I.", "main.cpp", *extra, "-o", "Main")
         program = out / "Main"
     else:
         invoke(out, out / "run.sh")

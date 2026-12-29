@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import tempfile
 
+from tools.cxx import compiler_env
+
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "build"
 CLI = BIN / "vulcpp2ir"
@@ -451,7 +453,7 @@ def prodcon(work):
             for line in lines:
                 canonical_code(line)
     print("A05 PASS prodcon instances, ports, connections and schedule", flush=True)
-    clean = {k: v for k, v in os.environ.items() if k not in ("VUL_RECORD", "VUL_CHECK", "VUL_REPLAY")}
+    clean = {k: v for k, v in compiler_env().items() if k not in ("VUL_RECORD", "VUL_CHECK", "VUL_REPLAY")}
     baseline = None
     for route in ["reference", "sim", "rtl"] + (["circt"] if CIRCT else []):
         directory = (live if route == "reference" else imported) / route

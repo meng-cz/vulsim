@@ -1,9 +1,9 @@
 """Declaration errors and compile-time port bounds for PRIORITYQUEUE, PRIORITYMAP and IDPOOL."""
-import os
 from pathlib import Path
-import shlex
 import subprocess
 import tempfile
+
+from tools.cxx import compiler, verilator_env
 
 ROOT = Path(__file__).resolve().parents[1]
 INVALID = [
@@ -33,8 +33,8 @@ INVALID = [
 ]
 
 
-def run(command, cwd=ROOT):
-    return subprocess.run(command, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def run(command, cwd=ROOT, env=None):
+    return subprocess.run(command, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
 with tempfile.TemporaryDirectory(prefix="vul-schedulers-") as tmp:
@@ -61,8 +61,7 @@ with tempfile.TemporaryDirectory(prefix="vul-schedulers-") as tmp:
             result = run(generate)
             if tool == "vulsimgen":
                 result.check_returncode()
-                compiler = shlex.split(os.environ.get("CXX", "c++"))
-                result = run(compiler + ["-std=c++20", "-I.", "-fsyntax-only", "main.cpp"], out)
+                result = run([compiler(), "-std=c++20", "-I.", "-fsyntax-only", "main.cpp"], out)
             method = call.split(".")[1].split("<")[0].split("(")[0]
             if not result.returncode or method not in result.stdout:
                 raise AssertionError(f"{tool}: expected failure for {call}\n{result.stdout}")
@@ -106,7 +105,7 @@ end
     sv.write_text(sv.read_text().replace("endmodule", checks + "endmodule", 1))
     for command in (["verilator", "--binary", "-j", "1", "--top-module", "Top_sim_top",
                      "sim/top.sv", "priorityqueue.sv", "map.sv"], ["obj_dir/VTop_sim_top"]):
-        result = run(command, out)
+        result = run(command, out, env=verilator_env() if command[0] == "verilator" else None)
         if result.returncode:
             raise AssertionError(result.stdout[-4000:])
 print("PRIORITYQUEUE, PRIORITYMAP and IDPOOL declaration and port diagnostics passed")

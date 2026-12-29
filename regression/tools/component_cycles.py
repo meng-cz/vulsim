@@ -3,6 +3,8 @@ from itertools import zip_longest
 import json
 import os
 
+from .cxx import compiler_env
+
 
 def _matrix(ctx, name, case, *, extra=(), overrides=None):
     library = ctx.root / "example-component"
@@ -27,7 +29,7 @@ def _matrix(ctx, name, case, *, extra=(), overrides=None):
             # Compile once per target and reuse the same executable for all seeds.
             if index == 0:
                 run = ["bash", out / "run.sh"]
-            env = dict(os.environ, VUL_SEED=str(seed), VUL_CYCLES=str(cycles))
+            env = compiler_env(VUL_SEED=str(seed), VUL_CYCLES=str(cycles))
             try:
                 log = ctx.run(*run, cwd=out, env=env)
             except AssertionError as err:

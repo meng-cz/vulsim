@@ -7,7 +7,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from cxx import compiler_env
+from design_routes import invoke
 from parallel import dispatch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,8 +21,9 @@ class RegressionRunnerTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        for name in ("regression.sh", "regression/tools/lite.py", "regression/tools/parallel.py",
-                     "rtlzz/regression.sh", "rtlzz/scripts/regression.py"):
+        for name in ("regression.sh", "regression/tools/cxx.py", "regression/tools/lite.py",
+                     "regression/tools/parallel.py", "rtlzz/regression.sh", "rtlzz/scripts/regression.py",
+                     "rtlzz/scripts/cxx.py"):
             dest = self.root / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / name, dest)
@@ -44,7 +48,7 @@ chmod +x "$2/run.sh"
         path.chmod(0o755)
 
     def invoke(self, level, jobs=None, script="regression.sh", legacy=None):
-        env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", MAKEFLAGS="-j32")
+        env = compiler_env(PATH=f"{self.root}:{os.environ['PATH']}", MAKEFLAGS="-j32")
         env.pop("VUL_REGRESSION_JOBS", None)
         env.pop("RTLZZ_JOBS", None)
         if legacy is not None:
@@ -81,6 +85,27 @@ chmod +x "$2/run.sh"
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("already running", result.stderr)
         self.assertFalse((self.root / "commands").exists())
+
+    def test_relative_compiler_path(self):
+        (self.root / "regression/smoke_paths.py").write_text(
+            'import os\nassert os.environ["VUL_CXX"] == os.environ["EXPECTED_CXX"]\n')
+        compiler = "Clang 18/clang++"
+        result = subprocess.run(["bash", "../regression.sh", "lite", "--no-circt"],
+                                cwd=self.root / "build", capture_output=True, text=True, timeout=10,
+                                env=dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}",
+                                         VUL_CXX=compiler, EXPECTED_CXX=str(self.root / "build" / compiler)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_relative_compiler_in_generated_project(self):
+        self.script("clang", 'echo "$0"\n')
+        driver = self.root / "clang++ 18"
+        driver.symlink_to("clang")
+        self.script("build/run.sh", 'exec "$VUL_CXX"\n')
+        out = self.root / "build"
+        relative = os.path.relpath(driver)
+        with patch.dict(os.environ, VUL_CXX=relative):
+            self.assertEqual(invoke(out, out / "run.sh").strip(), str(driver))
+            self.assertEqual(os.environ["VUL_CXX"], relative)
 
     def test_rtlzz_build_limit_and_lock_release_on_failure(self):
         # Read the real plan, but stop at the simulated build before any cases run.

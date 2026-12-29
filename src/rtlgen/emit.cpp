@@ -15,6 +15,7 @@
 #include "vulir/emission_inputs.hpp"
 
 #include "component_debug.hpp"
+#include "cxx_compiler.hpp"
 #include "debugmap.hpp"
 #include "module/definition.hpp"
 #include "instance_graph.h"
@@ -411,6 +412,9 @@ void writeVerilatorScript(const std::filesystem::path &script_path, const std::s
     script << "#!/usr/bin/env bash\n"
               "__vulrtlgen_run_main() (\n"
               "set -euo pipefail\n"
+              "if [[ \"${VULCOMP_DRIVER_MODE:-}\" != run ]]; then\n"
+           << vulir::cxxCompilerScript
+           << "fi\n"
               "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n"
               "cd \"$SCRIPT_DIR\"\n"
               "COMPONENT_ARGS=()\n"
@@ -437,9 +441,22 @@ void writeVerilatorScript(const std::filesystem::path &script_path, const std::s
               "DRIVER_SOURCE=\"${DRIVER_SOURCES[0]}\"\n"
               "if [[ \"${VULCOMP_DRIVER_MODE:-}\" != run ]]; then\n"
               "echo \"Building Verilator simulation; log: $BUILD_LOG\"\n"
-              "if verilator --cc --exe --build --top-module " << top_module_name
+           << R"sh(# verilated.mk sets CXX and LINK. Keep the path out of make syntax:
+# MAKEFLAGS parsing and recipe expansion each remove one level of $ quoting.
+flags='CXX="$$$$VUL_CXX" LINK="$$$$VUL_CXX" CFG_CXXFLAGS_COROUTINES=-std=c++20'
+stamp=obj_dir/.vul-cxx
+signature=$(stat -Lc '%d %i %s %y %z' -- "$compiler" && printf '%q' "$compiler") || exit 1
+make_flags=${GNUMAKEFLAGS:-}
+if [[ -d obj_dir && ( ! -f $stamp || $(<"$stamp") != "$signature" ) ]]; then
+  # A failed compiler switch must not leave the previous stamp valid.
+  : > "$stamp" || exit 1
+  # A changing Verilator command line would trigger another rebuild next run.
+  make_flags+=" -B"
+fi
+if VUL_CXX="$compiler" GNUMAKEFLAGS="$make_flags" MAKEFLAGS="${MAKEFLAGS:-} $flags" \
+   verilator --cc --exe --build --top-module )sh" << top_module_name
            << " --Mdir obj_dir -CFLAGS '-std=c++20" << (driver_files ? " -I.." : "") << "' \"${COMPONENT_ARGS[@]}\" \"${RTL_FILES[@]}\" \"$DRIVER_SOURCE\" >\"$BUILD_LOG\" 2>&1; then\n"
-              "  :\n"
+              "  printf '%s\\n' \"$signature\" > \"$stamp\" || exit 1\n"
               "else\n"
               "  status=$?\n"
               "  echo \"Verilator build failed (exit $status); log: $BUILD_LOG\" >&2\n"

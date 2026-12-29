@@ -16,6 +16,7 @@
 
 #include "vulir/emission_inputs.hpp"
 #include "component_debug.hpp"
+#include "cxx_compiler.hpp"
 #include "debugmap.hpp"
 #include "instance_graph.h"
 #include "module/instance.hpp"
@@ -114,12 +115,12 @@ set -euo pipefail
            << "target=" << shellSingleQuote("./" + target) << "\n"
            << "flags=(-std=c++20 " << flags << " -I.)\n"
            << "sources=(" << sources << ")\n"
+           << cxxCompilerScript
            << R"SH(cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 )SH";
     if (std::filesystem::path(target).lexically_normal().has_parent_path())
         script << "mkdir -p -- \"${target%/*}\"\n";
-    script << R"SH(compiler=$(type -P g++) || { echo "g++ not found" >&2; exit 127; }
-if ! command -v flock >/dev/null || [[ $(make --version 2>/dev/null) != "GNU Make "* ]]; then
+    script << R"SH(if ! command -v flock >/dev/null || [[ $(make --version 2>/dev/null) != "GNU Make "* ]]; then
     exec "$compiler" "${flags[@]}" "${sources[@]}" -o "$target"
 fi
 mkdir -p "$cache"
@@ -260,11 +261,15 @@ void emitSim(const VulEmissionProject &project, const std::filesystem::path &out
     // Release tests use the optimized model but keep TestMain assertions live.
     writeBuildScript(out_path, "build", projname, options.release ? "-O3" : "-g -O2", source_args);
     writeBuildScript(out_path, "release", projname + "_O3", "-O3", source_args);
+    // Generated adapters shadow fields, may ignore ports, and convert between
+    // fixed widths. Keep these diagnostics as warnings.
     writeBuildScript(out_path, "debug", projname + "_debug",
         "-g -O1 -fsanitize=address,undefined,leak -fno-omit-frame-pointer "
         "-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion "
         "-Wshadow -Wnull-dereference -Wdouble-promotion -Wformat=2 "
-        "-Wundef -Wuninitialized -Werror", source_args);
+        "-Wundef -Wuninitialized -Werror -Wno-error=shadow -Wno-error=unused-parameter "
+        "-Wno-error=implicit-int-conversion -Wno-error=shorten-64-to-32 "
+        "-Wno-error=sign-conversion", source_args);
 
     const auto run_path = outputPath(out_path, "run.sh");
     std::ofstream run_script(run_path);
@@ -275,8 +280,8 @@ void emitSim(const VulEmissionProject &project, const std::filesystem::path &out
                   "__vulsimgen_run_main() (\n"
                   "set -euo pipefail\n"
                   "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\n"
+                  "bash \"$SCRIPT_DIR/build.sh\" || return $?\n"
                   "cd \"$SCRIPT_DIR\" || return $?\n"
-                  "bash ./build.sh || return $?\n"
                << "exec " << shellSingleQuote("./" + projname) << " \"$@\"\n"
                   ")\n"
                   "__vulsimgen_run_dispatch() {\n"

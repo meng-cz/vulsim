@@ -110,7 +110,7 @@ def run(work: Path, lite: bool):
     export_snapshots(work, "main", main, outputs)
     export_snapshots(work, "ir", draft, outputs)
 
-    # The reader validates the actual ordered closure, without re-running GCC.
+    # The reader validates the ordered closure without re-running the preprocessor.
     broken = shutil.copytree(outputs["sim"] / "snapshot", work / "broken")
     doc = checks.manifest(broken)
     original = doc["inputs"]["driverHeaders"]

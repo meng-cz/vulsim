@@ -10,6 +10,8 @@
 
 [主项目构建](CMakeLists.txt) 按前端、模型、Core 和各输出后端组织静态库。单配置构建未指定构建类型和 C++ 优化级别时，GCC / Clang 默认使用 `-O2` 并保留断言。生成的仿真程序由 [emitSim](src/simgen/emit.cpp) 单独配置编译选项和头文件依赖。
 
+[仿真](src/simgen/emit.cpp)和 [Verilator](src/rtlgen/emit.cpp) 构建脚本、[组件模型检查](tools/vulcomp-core.cpp)及[驱动头预处理](src/vulir/static/driver_headers.cpp)共用 [cxx_compiler.hpp](src/cxx_compiler.hpp)，与[回归脚本](regression/tools/cxx.py)一样默认使用 `clang++-18`。[`VUL_CXX`](README.md#c-编译器路径) 仅指定 Clang++ 18 的路径，不影响工具链自身的 CMake 构建。
+
 在探测工具链前按 `VUL_BUILD_PROFILE` 选择配置。[独立前端](doc/vulir/10-exchange.md) `FRONTEND` 只构建转换所需库和 CLI。`MODEL` 构建轻量模型和编辑消费者，`CORE` 增加独立分析、快照和重放消费者，两者均不引入文本前端。[静态消费配置](doc/vulir/12-static.md#选择构建配置) `READER`、`STATIC_SIM`、`STATIC_RTL` 分别提供完整读包、仿真和 RTL 离线生成。默认 `FULL` 包含上述目标、冻结、RTLzz、两个后端和资源分发。独立构建见[快照手册](doc/vulir/07-snapshot.md)、[前端回归](regression/vulcpp2ir.py)和[模型及 Core 裁剪测试](regression/vulcore_consumer/profiles.py)。
 
 | 目标 | 源码范围和使用方 |

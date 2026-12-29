@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from generator_trace import check_timeline
+from tools.cxx import compiler, verilator_env
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "regression/staged_pipeline_cases"
@@ -193,8 +194,8 @@ SERVICE(wait_for_ack, ready=true) {}""", setup="issue(1U);")
     return cases
 
 
-def run(command, error=None, cwd=ROOT):
-    result = subprocess.run(command, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def run(command, error=None, cwd=ROOT, env=None):
+    result = subprocess.run(command, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if error:
         matched = (result.returncode > 0 and error in result.stdout
                    and re.search(r"\.vul(?::| Line )\d+:\d+", result.stdout))
@@ -253,7 +254,7 @@ def check(case, out, tool, backend, error, quick):
     run([tool, *flags, "-m", case / "Main.utb", "-o", out, "-f"], error)
     status = error or "generated"
     if not error and (not quick or backend == "sim" or case.name == "registered"):
-        log = run([out / "run.sh"], cwd=out)
+        log = run([out / "run.sh"], cwd=out, env=dict(os.environ, VUL_CXX=compiler()))
         status = next((line for line in log.splitlines() if line.startswith(f"STAGED {case.name} PASS")), "")
         if not status:
             raise AssertionError(log)
@@ -277,7 +278,7 @@ def check(case, out, tool, backend, error, quick):
             if probe.is_file():
                 obj = out.parent / f"probe-{case.name}-{backend}"
                 run(["verilator", "--binary", "--timing", "-j", "1", "--Mdir", obj,
-                     "--top-module", "ReleaseProbe", probe, *sorted(generated)])
+                     "--top-module", "ReleaseProbe", probe, *sorted(generated)], env=verilator_env())
                 log = run([obj / "VReleaseProbe"])
                 assert f"STAGED {case.name} release PASS" in log, log
                 release_status = "simulated"

@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Check the per-port handshake guard and runtime semantics without timing."""
-import os
 from pathlib import Path
 import resource
-import shlex
 import subprocess
 import tempfile
 
+from tools.cxx import compiler
+
 ROOT = Path(__file__).resolve().parents[1]
 tools = ROOT / "build"
-cxx = shlex.split(os.environ.get("CXX", "c++"))
 with tempfile.TemporaryDirectory(prefix="sim-paths-") as folder:
     case = Path(folder)
     out = case / "model"
@@ -32,7 +31,7 @@ SIMULATION() {
 }
 """)
     subprocess.run([tools / "vulsimgen", "-m", case / "Main.utb", "-o", out], check=True)
-    subprocess.run([*cxx, "-std=c++20", "-O0", "-UNDEBUG", "-I", out,
+    subprocess.run([compiler(), "-std=c++20", "-O0", "-UNDEBUG", "-I", out,
                     out / "main.cpp", "-o", case / "debug"], check=True)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     result = subprocess.run([case / "debug"], stderr=subprocess.PIPE, text=True, timeout=30)

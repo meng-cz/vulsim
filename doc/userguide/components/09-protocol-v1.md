@@ -270,7 +270,7 @@ template<class Spec> struct Model {
 
 请将 `#include` 写在文件顶层。用 `Model` 和 `increment` 这样的名字引用本配置内的符号，前导 `::` 会查找全局作用域。标准库头和工程公共声明仍在全局作用域中。需要提供全局符号的代码（如 `extern "C"` 定义）须由作者保证链接名唯一。静态清单直接引用的 C++ 模型继续使用原有作用域。
 
-对独立的 cpp_model 执行 `vulcomp validate` 或 `vulcomp generate` 时，工具先生成与实际仿真相同的适配器，再调用 `g++ -std=c++20 -fsyntax-only` 检查模型和声明的源文件。检查涵盖方法绑定、数组端口、握手和 REQUEST 回调，不链接或执行模型。检查失败会报告 `E_INTERFACE`，且不会发布该产物。请使用测试台验证运行时行为。
+对独立的 cpp_model 执行 `vulcomp validate` 或 `vulcomp generate` 时，工具先生成与实际仿真相同的适配器，再用 `clang++-18 -std=c++20 -fsyntax-only` 检查模型和声明的源文件。可用 `VUL_CXX` 指定 Clang++ 18 的路径，不应换用其他编译器或版本。检查涵盖方法绑定、数组端口、握手和 REQUEST 回调，不链接或执行模型。检查失败会报告 `E_INTERFACE`，且不会发布该产物。请使用测试台验证运行时行为。
 
 ## 缓存与复现
 

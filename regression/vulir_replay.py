@@ -8,14 +8,17 @@ import shutil
 import subprocess
 import tempfile
 
+from tools.cxx import compiler, compiler_env
+
 ROOT = Path(__file__).resolve().parents[1]
 BIN = ROOT / "build"
 CORE = Path(os.getenv("VUL_REPLAY_CORE_BIN", BIN / "vulcore_consumer")).resolve()
 
 
 def invoke(cmd, cwd, reject=None):
-    result = subprocess.run(cmd, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            env=dict(os.environ, TMPDIR=str(cwd / "tmp") if cwd != ROOT else tempfile.gettempdir(), HOME=str(cwd) if cwd != ROOT else os.environ["HOME"], MAKEFLAGS="-j1"))
+    env = compiler_env(TMPDIR=str(cwd / "tmp") if cwd != ROOT else tempfile.gettempdir(),
+                       HOME=str(cwd) if cwd != ROOT else os.environ["HOME"], MAKEFLAGS="-j1")
+    result = subprocess.run(cmd, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     if reject is not None:
         assert result.returncode and reject in result.stdout, result.stdout[-2000:]
     elif result.returncode:
@@ -325,7 +328,7 @@ def run(root, name, backend):
         replayed = (output / header).read_bytes()
         assert b"// Generated on:" not in replayed.split(b"#pragma once", 1)[0]
         assert replayed == (result / "reference" / header).read_bytes()
-        subprocess.run(["c++", "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "Main"], cwd=output, check=True)
+        subprocess.run([compiler(), "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "Main"], cwd=output, check=True)
         events = output / "events.tsv"
         lines = subprocess.check_output([output / "Main"], cwd=output, text=True,
                                         env=dict(os.environ, VUL_RECORD=str(events))).splitlines()

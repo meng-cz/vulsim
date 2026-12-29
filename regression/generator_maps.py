@@ -1,9 +1,9 @@
 """Check MAP family declaration diagnostics in both generators."""
 from pathlib import Path
-import os
-import shlex
 import subprocess
 import tempfile
+
+from tools.cxx import compiler
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = [
@@ -50,8 +50,7 @@ with tempfile.TemporaryDirectory(prefix="vul-maps-") as tmp:
                                     cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if tool == "vulsimgen":
                 result.check_returncode()
-                compiler = shlex.split(os.environ.get("CXX", "c++"))
-                result = subprocess.run(compiler + ["-std=c++20", "-I.", "-fsyntax-only", "main.cpp"],
+                result = subprocess.run([compiler(), "-std=c++20", "-I.", "-fsyntax-only", "main.cpp"],
                                         cwd=out, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             if not result.returncode or method not in result.stdout:
                 raise AssertionError(f"{tool}: expected invalid {method} port\n{result.stdout}")

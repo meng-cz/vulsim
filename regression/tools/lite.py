@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 
+from cxx import compiler
 from parallel import dispatch, job_limit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,7 +18,6 @@ BUILD = ROOT / "build"
 FULL = os.getenv("VUL_REGRESSION_LEVEL") == "full"
 LEVEL = "full" if FULL else "lite"
 LOGS = BUILD / "regression" / LEVEL
-CXX = shlex.split(os.environ.get("CXX", "c++"))
 
 
 def run(args, log, cwd=ROOT, env=None):
@@ -37,7 +37,7 @@ def check_rtl(out, include, log):
     components = ["-f", "components.f"] if (out / "components.f").exists() else []
     run(["verilator", "--cc", "--top-module", top[1], *components, *sources], log, out)
     driver, = out.glob("*.cpp")
-    run([*CXX, "-std=c++20", "-fsyntax-only", "-Iobj_dir", "-I", include,
+    run([compiler(), "-std=c++20", "-fsyntax-only", "-Iobj_dir", "-I", include,
          "-I", include / "vltstd", driver], log, out)
 
 
@@ -63,7 +63,7 @@ def check(source, backend, include, slots):
                     run([out / "run.sh"], log)
                 elif backend == "sim":
                     # The reference checks are cheap. Avoid optimizing their C++.
-                    run([*CXX, "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "Main"], log, out)
+                    run([compiler(), "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "Main"], log, out)
                     run([out / "Main"], log, out)
                 else:
                     check_rtl(out, include, log)

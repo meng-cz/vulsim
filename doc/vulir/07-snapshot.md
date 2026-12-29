@@ -6,7 +6,7 @@
 
 ## 准备独立消费者
 
-在仓库根目录执行。MODEL 和[独立前端 FRONTEND](10-exchange.md) 只需 CMake 3.20、C++20 和项目随附的 JSON 头文件。两者共享文档库，分别提供工程编辑和文本转换。CORE 在 MODEL 上增加分析和快照功能，另需 LLVM/Clang 18（消费者须与生产端使用相同 LLVM 版本）、OpenSSL 与 LibXml2。FULL 默认启用，还需要主仓库 [README](../../README.md) 中列出的依赖和 RTLzz。运行 CIRCT 路线时由宿主提供 `circt-opt`，编译生成工程还需 C++ 工具链，RTL 仿真需要 Verilator 和 make。
+在仓库根目录执行。MODEL 和[独立前端 FRONTEND](10-exchange.md) 只需 CMake 3.20、C++20 和项目随附的 JSON 头文件。两者共享文档库，分别提供工程编辑和文本转换。CORE 在 MODEL 上增加分析和快照功能，另需 LLVM/Clang 18（消费者须与生产端使用相同 LLVM 版本）、OpenSSL 与 LibXml2。FULL 默认启用，还需要主仓库 [README](../../README.md) 中列出的依赖和 RTLzz。运行 CIRCT 路线时由宿主提供 `circt-opt`，编译生成工程还需 [Clang++ 18](../../README.md#c-编译器路径)，RTL 仿真需要 Verilator 和 make。
 
 ```bash
 set -euo pipefail

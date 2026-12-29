@@ -1,5 +1,6 @@
 #include "driver_headers.hpp"
 #include "component/generator_detail.hpp"
+#include "cxx_compiler.hpp"
 #include "module/instance.hpp"
 #include "vulir/project.hpp"
 
@@ -62,7 +63,7 @@ fs::path verilatorInclude(const fs::path &work) {
     return installed;
 }
 
-// GCC -MP emits one phony make target per dependency (including files whose
+// -MP emits one phony make target per dependency (including files whose
 // names contain spaces). Read those records, never the source directives.
 string unquoteTarget(std::string_view target) {
     string path;
@@ -81,8 +82,9 @@ Paths preprocess(const fs::path &work, const fs::path &stage, const vector<fs::p
     // CPATH turn an unbound private dependency into a host-provided header.
     // Dependency-only -MM can suppress missing angled includes. Run the
     // actual preprocessor and collect its non-system dependencies alongside.
+    const auto compiler = cxxCompiler();
     vector<string> args{"env", "-u", "CPATH", "-u", "CPLUS_INCLUDE_PATH", "-u", "DEPENDENCIES_OUTPUT",
-                        "-u", "SUNPRO_DEPENDENCIES", "g++", "-std=c++20", "-fno-diagnostics-show-caret",
+                        "-u", "SUNPRO_DEPENDENCIES", "--", compiler, "-std=c++20", "-fno-caret-diagnostics",
                         "-E", "-o", "/dev/null", "-MMD", "-MP", "-MF", "driver.d", "-I", stage.string()};
     args.insert(args.end(), flags.begin(), flags.end());
     for (const auto &root : roots) args.insert(args.end(), {"-I", root.string()});
@@ -93,7 +95,7 @@ Paths preprocess(const fs::path &work, const fs::path &stage, const vector<fs::p
     } catch (const std::exception &error) {
         std::ifstream input(log);
         string diagnostic(std::istreambuf_iterator<char>{input}, {});
-        reject("Driver preprocessing failed (g++): " + string(error.what()) + "\n" + diagnostic,
+        reject("Driver preprocessing failed (" + compiler + "): " + error.what() + "\n" + diagnostic,
                ErrorCode::IR_NOT_FOUND);
     }
     std::ifstream deps(work / "driver.d");

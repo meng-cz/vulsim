@@ -6,12 +6,14 @@ import shutil
 import subprocess
 import tempfile
 
+from tools.cxx import verilator_env
+
 ROOT = Path(__file__).resolve().parents[1]
 LITE = os.environ.get("VUL_REGRESSION_LEVEL") == "lite"
 
 
-def run(*args, cwd=ROOT, error=None):
-    result = subprocess.run(args, cwd=cwd, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def run(*args, cwd=ROOT, error=None, env=None):
+    result = subprocess.run(args, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if error is not None:
         if not result.returncode or error not in result.stdout:
             raise RuntimeError(f"expected {error!r}\n{result.stdout[-3000:]}")
@@ -72,7 +74,7 @@ def check_rom(work, name, module, resource):
         # Build outside the release directory. Run inside it without any ROM file.
         obj = work / (name + ("-circt" if flags else "-native"))
         run("verilator", "--cc", "--exe", "--build", "--top-module", module, "--Mdir", obj,
-            "-CFLAGS", "-std=c++20", *files, driver / "VulTestMain.cpp")
+            "-CFLAGS", "-std=c++20", *files, driver / "VulTestMain.cpp", env=verilator_env())
         run(obj / ("V" + module), cwd=output)
     if name == "smoke":
         for text, error in [("@4 00", "ROM address out of range"), ("gg", "Invalid ROM data")]:

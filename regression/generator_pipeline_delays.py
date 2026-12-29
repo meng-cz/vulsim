@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 
+from tools.cxx import compiler_env
 from tools.parallel import job_limit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +20,8 @@ CIRCT = os.environ.get("VUL_REGRESSION_CIRCT", "1") != "0"
 
 
 def run(*args, error=None):
-    result = subprocess.run(args, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    result = subprocess.run(args, cwd=work, env=compiler_env(), stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True)
     if (result.returncode == 0) != (error is None) or (error and error not in result.stdout):
         raise AssertionError(f"{args} expected {error or 'success'}\n{result.stdout[-2000:]}")
     return result.stdout

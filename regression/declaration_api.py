@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Canonical declaration grammar and editor-only C++ declarations."""
 from pathlib import Path
-import os
-import shlex
 import subprocess
 import tempfile
+
+from tools.cxx import compiler
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = r'''
@@ -288,18 +288,17 @@ SIMULATION() { ++cycles; sim_nextcycle(); sim_reset(); sim_exit(); }
 
 with tempfile.TemporaryDirectory(prefix="vul-declarations-") as directory:
     path = Path(directory)
-    compiler = shlex.split(os.environ.get("CXX", "c++"))
     source = path / "declarations.cpp"
     source.write_text(SOURCE)
     sources = ["vulcpp/declaration_args.cpp", "vulcpp/pipeline_reader.cpp", "vulcpp/common.cpp", "vulir/arguments.cpp", "errormsg.cpp", "type.cpp",
                "cppparse/source.cpp", "cppparse/scanning.cpp", "cppparse/macro_entries.cpp"]
     executable = path / "declarations"
-    subprocess.run(compiler + ["-std=c++20", "-I", str(ROOT / "src"), str(source)]
+    subprocess.run([compiler(), "-std=c++20", "-I", str(ROOT / "src"), str(source)]
                    + [str(ROOT / "src" / name) for name in sources]
                    + ["-o", str(executable)], check=True, cwd=ROOT)
     subprocess.run([str(executable)], check=True, cwd=ROOT)
     editor = path / "editor.utb"
     editor.write_text(EDITOR_SOURCE)
-    subprocess.run(compiler + ["-std=c++20", "-x", "c++", "-fsyntax-only", "-I", str(ROOT / "vullib"), str(editor)],
+    subprocess.run([compiler(), "-std=c++20", "-x", "c++", "-fsyntax-only", "-I", str(ROOT / "vullib"), str(editor)],
                    check=True, cwd=ROOT)
 print("declaration API check PASS: canonical grammar, diagnostics and editor types")

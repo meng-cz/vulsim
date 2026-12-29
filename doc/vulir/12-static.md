@@ -44,7 +44,7 @@ build/vulbuild --ir "$work/design.json" --backend sim --emit-static \
 build/vulbuild --static "$work/static" -o "$work/out"
 ```
 
-`NAME` 是输出目录内的逻辑相对路径。工具优先放入显式绑定，绑定文件的父目录也可提供依赖。含驱动头的构建调用 `g++` 按 C++20 预处理，收集实际启用的双引号、尖括号和宏展开包含，再用隔离后的文件复核依赖。系统头由主机提供。缺失的活动包含会在生成前报错，重复、非法、缺失或未用到的绑定也会被拒绝。读取 `--static` 和重放 `--snapshot` 时只使用封存的输入，不能覆盖头文件。
+`NAME` 是输出目录内的逻辑相对路径。工具优先放入显式绑定，绑定文件的父目录也可提供依赖。含驱动头的构建默认调用 `clang++-18` 按 C++20 预处理，收集实际启用的双引号、尖括号和宏展开包含，再用隔离后的文件复核依赖。系统头由主机提供。`VUL_CXX` 仅用于指定 Clang++ 18 的路径，不应更换其他编译器或版本。缺失的活动包含会在生成前报错，重复、非法、缺失或未用到的绑定也会被拒绝。读取 `--static` 和重放 `--snapshot` 时只使用封存的输入，不能覆盖头文件。
 
 ## 选择构建配置
 
@@ -161,7 +161,7 @@ grep -F 'readValue__query__' "$work/rtl/top.sv"
 
 ```bash
 work=$(mktemp -d)
-c++ -std=c++20 -Isrc -Ithird_party regression/vulir_static/schema.cpp -o "$work/schema"
+"${VUL_CXX:-clang++-18}" -std=c++20 -Isrc -Ithird_party regression/vulir_static/schema.cpp -o "$work/schema"
 "$work/schema" > doc/vulir/static.schema.json
 python3 regression/vulir_static.py
 ```

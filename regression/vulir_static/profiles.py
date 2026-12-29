@@ -9,6 +9,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools import design_routes as routes
+from tools.cxx import compiler
 import static_checks as checks
 
 ROOT = routes.ROOT
@@ -101,7 +102,7 @@ def build(folder, profile, jobs):
     print(f"S09 building {profile} with {generator}", flush=True)
     with (folder / "build.log").open("w") as log:
         for command in (["cmake", "-S", folder, "-B", binary, "-G", generator, "-DCMAKE_CXX_FLAGS=-O0",
-                         "-DVUL_BUILD_PROFILE=" + profile, *options],
+                         "-DCMAKE_CXX_COMPILER=" + compiler(), "-DVUL_BUILD_PROFILE=" + profile, *options],
                         ["cmake", "--build", binary, "--target", "client", "--parallel", str(jobs)]):
             subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
     checks.linkage(binary, "client", profile)

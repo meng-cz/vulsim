@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Check scanner boundaries and source locations across the split translation units."""
 from pathlib import Path
-import os
-import shlex
 import subprocess
 import tempfile
+
+from tools.cxx import compiler
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = r'''
@@ -94,8 +94,7 @@ with tempfile.TemporaryDirectory(prefix="cppparse-scanning-") as directory:
     source = Path(directory) / "scanner.cpp"
     executable = Path(directory) / "scanner"
     source.write_text(SOURCE)
-    compiler = shlex.split(os.environ.get("CXX", "c++"))
-    subprocess.run(compiler + ["-std=c++20", "-I", str(ROOT / "src"), str(source)]
+    subprocess.run([compiler(), "-std=c++20", "-I", str(ROOT / "src"), str(source)]
                    + [str(ROOT / "src/cppparse" / name) for name in
                       ("source.cpp", "scanning.cpp", "macro_entries.cpp")]
                    + [str(ROOT / "src/errormsg.cpp"), "-o", str(executable)],

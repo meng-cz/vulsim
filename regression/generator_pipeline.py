@@ -7,6 +7,8 @@ import re
 import subprocess
 import tempfile
 
+from tools.cxx import compiler, compiler_env
+
 LITE = os.environ.get("VUL_REGRESSION_LEVEL") == "lite"
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / 'regression/pipeline'
@@ -17,7 +19,7 @@ if CIRCT_ENABLED:
 
 
 def run(args, cwd=ROOT, success=True):
-    p = subprocess.run(list(map(str, args)), cwd=cwd, text=True,
+    p = subprocess.run(list(map(str, args)), cwd=cwd, env=compiler_env(), text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if (p.returncode == 0) != success:
         raise AssertionError(f'{args}: exit={p.returncode}\n{p.stdout[-8000:]}')
@@ -129,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix='vul-pipeline-') as directory:
         out = base/'bad-sim'
         p = subprocess.run([str(ROOT/'build/vulsimgen'), '-m', str(case/'Main.utb'), '-f', '-o', str(out)], cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if p.returncode == 0:
-            run(['g++', '-std=c++20', '-fsyntax-only', '-I'+str(out), out/'main.cpp'], success=False)
+            run([compiler(), '-std=c++20', '-fsyntax-only', '-I'+str(out), out/'main.cpp'], success=False)
         generate('vulrtlgen', case, base/'bad-rtl', success=False)
         if CIRCT_ENABLED:
             generate('vulrtlgen', case, base/'bad-circt', success=False, circt=True)
@@ -146,6 +148,6 @@ with tempfile.TemporaryDirectory(prefix='vul-pipeline-') as directory:
     source = default.replace('b=a;', 'try { b=a; } catch (...) { b=0; }')
     (case/'Top.vul').write_text(source)
     generate('vulsimgen', case, base/'native-sim')
-    run(['g++', '-std=c++20', '-fsyntax-only', '-I'+str(base/'native-sim'), base/'native-sim/main.cpp'])
+    run([compiler(), '-std=c++20', '-fsyntax-only', '-I'+str(base/'native-sim'), base/'native-sim/main.cpp'])
     generate('vulrtlgen', case, base/'native-rtl', success=False)
     print('PASS sim-only native C++ and pipeline-only module')

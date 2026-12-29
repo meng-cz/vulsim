@@ -6,7 +6,7 @@
 
 ## 1. 准备一个空目录
 
-假设已经构建命令行工具。从仓库根目录启动 Bash，在同一个终端依次执行下面的命令。运行三个后端需要 Python 3、C++ 编译器、make、Verilator 和 `circt-opt`。
+假设已经构建命令行工具。从仓库根目录启动 Bash，在同一个终端依次执行下面的命令。运行三个后端需要 Python 3、[Clang++ 18](../1-intro.md#13-构建与运行仿真)、make、Verilator 和 `circt-opt`。
 
 ```bash
 TOOLS="$PWD/build"

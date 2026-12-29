@@ -3,9 +3,10 @@
 from pathlib import Path
 import os
 import re
-import shlex
 import subprocess
 import tempfile
+
+from tools.cxx import compiler, compiler_env
 
 ROOT = Path(__file__).resolve().parents[1]
 SIMGEN = ROOT / "build/vulsimgen"
@@ -15,7 +16,7 @@ UPDATE_LOW = 0x2468ACE013579BDF
 
 
 def run(command, cwd=ROOT, stdin=""):
-    result = subprocess.run(command, cwd=cwd, text=True, stdout=subprocess.PIPE,
+    result = subprocess.run(command, cwd=cwd, env=compiler_env(), text=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, timeout=180, input=stdin)
     if result.returncode:
         raise RuntimeError(f"command failed ({result.returncode}): {command}\n{result.stdout}")
@@ -118,8 +119,7 @@ def generated_case(directory, name, matcher):
         command += ["--trace", matcher]
     run(command)
     # Compile separately so a run.sh compilation failure cannot be hidden by its last command.
-    compiler = shlex.split(os.environ.get("CXX", "c++"))
-    run(compiler + ["-std=c++20", "-O0", "main.cpp", "-I.", "-o", "simulation"], cwd=out)
+    run([compiler(), "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "simulation"], cwd=out)
     run([str(out / "simulation")], cwd=out)
     if matcher:
         expected = {f"top.value{width}": (width, expected_values(width)) for width in WIDTHS}
@@ -198,9 +198,8 @@ def runtime_case(directory):
     source = case / "test.cpp"
     source.write_text(RUNTIME_TEST)
     executable = case / "simulation"
-    compiler = shlex.split(os.environ.get("CXX", "c++"))
-    run(compiler + ["-std=c++20", "-I", str(case), "-I", str(ROOT / "vullib"),
-                    str(ROOT / "vullib/runtime/main.cpp"), str(source), "-o", str(executable)])
+    run([compiler(), "-std=c++20", "-I", str(case), "-I", str(ROOT / "vullib"),
+         str(ROOT / "vullib/runtime/main.cpp"), str(source), "-o", str(executable)])
     run([str(executable)], cwd=case)
     check_vcd(case / "runtime.vcd", {
         "runtime.vector": (65, [(1 << 64) | 5]),
@@ -223,8 +222,7 @@ def runtime_case(directory):
 def simulate(case, name, flags, stdin="", release=False):
     out = case / name
     run([SIMGEN, "-m", case / "Main.utb", "-f", "-o", out, *flags])
-    cxx = shlex.split(os.environ.get("CXX", "c++"))
-    run([*cxx, "-std=c++20", "-O0", "-DNDEBUG" if release else "-UNDEBUG",
+    run([compiler(), "-std=c++20", "-O0", "-DNDEBUG" if release else "-UNDEBUG",
          "main.cpp", "-I.", "-o", "test"], cwd=out)
     return out, run([out / "test"], cwd=out, stdin=stdin)
 

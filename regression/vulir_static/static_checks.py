@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 
+from tools.cxx import compiler_env
 from tools.design_routes import artifacts, check_match
 
 
@@ -174,7 +175,7 @@ def isolated(tool, cwd, *args, reject=False):
             os.link(tool, exe)
         except OSError:
             shutil.copy(tool, exe)
-        env = dict(os.environ, HOME=str(area / "home"), TMPDIR=str(area / "tmp"))
+        env = compiler_env(HOME=str(area / "home"), TMPDIR=str(area / "tmp"))
         proc = start_tool(subprocess.run, [exe, *args], cwd=area / "empty", env=env, text=True, capture_output=True)
         if proc.returncode != (1 if reject else 0):
             raise RuntimeError(f"{tool.name} exited {proc.returncode}: {(proc.stdout + proc.stderr)[-2500:]}")

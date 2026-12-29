@@ -5,6 +5,7 @@
 #include "component/package.hpp"
 #include "elaboration/definition.hpp"
 #include "component/generator_detail.hpp"
+#include "cxx_compiler.hpp"
 #include "elaboration/session.hpp"
 #include "simgen/detail.hpp"
 #include "vcpp.hpp"
@@ -124,7 +125,8 @@ static void validateCppModel(const Instance &m, const VulStaticProject &project,
     write("check.cpp",probe);
 
     auto runtime = fs::canonical("/proc/self/exe").parent_path() / "vullib";
-    vector<string> argv = {"g++","-std=c++20","-fsyntax-only","-fmax-errors=5","-Werror=return-type",
+    const auto compiler = vulir::cxxCompiler();
+    vector<string> argv = {compiler,"-std=c++20","-fsyntax-only","-ferror-limit=5","-Werror=return-type",
                            "-I.","-I" + runtime.string(),"check.cpp"};
     argv.push_back(release ? "-O3" : "-O2");
     for (const auto &source : impl.files.sources) argv.push_back((pkg.outputPath() / source).string());
@@ -135,7 +137,7 @@ static void validateCppModel(const Instance &m, const VulStaticProject &project,
         std::ifstream stream(log);
         string output(std::istreambuf_iterator<char>(stream),{});
         throw VulException("E_INTERFACE: C++ model " + pkg.module + "::" + impl.id + " (" +
-                           error.getError().msg + ")\n" + output);
+                           compiler + ": " + error.getError().msg + ")\n" + output);
     }
 }
 

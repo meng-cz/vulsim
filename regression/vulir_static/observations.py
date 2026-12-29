@@ -1,9 +1,7 @@
 """S08. Compare observable behavior of a live build and a separate static consumer."""
 import json
-import os
 from pathlib import Path
 import re
-import shlex
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
@@ -11,6 +9,7 @@ from tempfile import TemporaryDirectory
 from generator_trace import read_vcd
 from sample import ROOT
 import static_checks
+from tools.cxx import compiler
 from tools.design_routes import BACKENDS, environment
 
 BUILD = ROOT / "build"
@@ -147,7 +146,7 @@ def execute(work, case, route, dest):
     command = [out / "run.sh"]
     if route == "sim":
         command = [out / "Main"]
-        invoke(out, *shlex.split(os.getenv("CXX", "c++")), "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "Main")
+        invoke(out, compiler(), "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "Main")
     journal = out / "events.tsv"
     window = out / "window.vcd"
     has_break = case == STAGES and route == "sim"
