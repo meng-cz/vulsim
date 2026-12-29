@@ -232,7 +232,7 @@ cat "$work/cases/cases.tsv"
 
 [实例生命周期检查](instance_lifetime.py) 调用同名 CMake 目标，在一个进程内反复解析带测试台的设计、纯 RTL 顶层和缺失子模块的工程，检查每轮结束后实例树的弱引用均已过期。
 
-[资源增量构建检查](generator_build_resources.py) 在临时工程中使用主项目的 CMake 规则，检查运行库、示例、工具和安装目录的增量更新、缺失文件恢复、手册链接及无关文件保留。默认测试 Unix Makefiles，已安装 Ninja 时也测试 Ninja。
+[资源增量构建检查](generator_build_resources.py) 在临时工程中使用主项目的 CMake 规则，检查运行库、示例、工具和安装目录的增量更新、缺失文件恢复及手册链接。测试先添加再移除一个组件辅助脚本，核对 `component_tools` 按清单清理构建和安装目录中的两份副本，并保留无关文件。默认测试 Unix Makefiles，已安装 Ninja 时也测试 Ninja。
 
 [仿真增量构建检查](generator_sim_build.py) 记录编译器调用次数，覆盖重复运行、传递头文件、组件源码、编译选项和编译器变更，以及不同模式的缓存隔离。编译失败时不得运行旧程序。
 
@@ -304,9 +304,9 @@ cat "$work/cases/cases.tsv"
 
 ### 预制件创建向导
 
-[向导回归](generator_component_wizard.py)随 `lite` 和 `full` 运行。它使用 Python 标准库伪终端和 `curses`，需要 Linux 可用的 PTY 和 `xterm` 终端描述。构建后运行 `python3 regression/generator_component_wizard.py`，默认依次对 `build/` 和 `build/install/` 执行全部检查，包括新旧入口的启动、帮助、迁移提示与非终端诊断。运行 `python3 regression/generator_component_wizard.py --bin-dir build/install` 可单独检查安装目录。
+[向导回归](generator_component_wizard.py)随 `lite` 和 `full` 运行。它使用 Python 标准库伪终端和 `curses`，需要 Linux 可用的 PTY 和 `xterm` 终端描述。构建后运行 `python3 regression/generator_component_wizard.py`，默认依次对 `build/` 和 `build/install/` 下的 `vulcomp` 执行全部检查。测试核对 `vulcomp new --help` 是否列出 `--interactive`，检查 `vulcomp new --interactive` 在非终端下的诊断，并在伪终端中启动和取消向导，确认目录中没有残留文件。运行 `python3 regression/generator_component_wizard.py --bin-dir build/install` 可单独检查安装目录。
 
-保留迁移前 C++ 向导生成的两份 v1 样本，分别为[仅仿真](component_wizard/sim)和[仿真加 RTL](component_wizard/sim-rtl)。测试通过键盘输入参数、结构体和五类端口，预览后返回修改，逐文件检查查看器收到的全文与落盘字节。对隐藏文件 `.vulcomp-stubs.json`，独立解码 v2 的 VulCPP 基线后与 v1 原文比对，核对其余字段和文件未变。
+向导回归使用两份带 v1 骨架基线的组件包作为参照，分别为[仅仿真](component_wizard/sim)和[仿真加 RTL](component_wizard/sim-rtl)。测试通过键盘输入参数、结构体和五类端口，预览后返回修改，逐文件检查查看器收到的全文与落盘字节。对隐藏文件 `.vulcomp-stubs.json`，独立解码 v2 的 VulCPP 基线后与 v1 原文比对，核对其余字段和文件未变。
 
 测试只在临时副本上执行 `stub --check`、`--diff` 和 `--update`，核对旧版只读、成功升级、重复写出稳定、手写行为保留和冲突保护。混合标签、非法载荷及重复键用例覆盖路径诊断和失败时文件不变。JSON 和报告中的整份补丁解码后与终端标准输出逐字节比对。另测未使用的结构体成员校验、错误后修改重试、取消、已有目录、符号链接、写入失败清理和缺少 `curses` 时的普通命令。五种固定模板由[作者工具用例 A61](tools/component_author.py)验证。
 

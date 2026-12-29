@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive the real component wizard in a PTY and compare it with the C++ wizard's output."""
+"""Drive vulcomp new --interactive in a PTY and compare generated packages with v1 fixtures."""
 import argparse
 from contextlib import contextmanager
 import errno
@@ -116,13 +116,12 @@ def snapshot(root):
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-def compare_legacy(actual, expected):
+def compare_v1(actual, expected):
     assert actual.keys() == expected.keys(), actual.keys() ^ expected.keys()
     for name, data in expected.items():
         if name != STATE:
             assert actual[name] == data, name
-    # The C++ wizard's two v1 packages are immutable test oracles. The
-    # canonical v2 baseline differs only in its version and VulCPP payload.
+    # The v2 baseline differs from the v1 fixture only in its version and VulCPP encoding.
     old = json.loads(expected[STATE])
     new = json.loads(actual[STATE])
     assert old["format_version"] == 1 and new["format_version"] == 2
@@ -153,15 +152,15 @@ def golden(cli, work, mode):
         viewed = [json.loads(line) for line in preview.read_text().splitlines()]
         assert len(viewed) == len(expected)
         shown = {name: text.encode() for name, text in viewed}
-        compare_legacy(shown, expected)
+        compare_v1(shown, expected)
         assert set(work.iterdir()) == {preview}
         send(F2)
     assert set(work.iterdir()) == {preview, dest}
     actual = snapshot(dest)
     assert actual == shown
-    print(f"A02 {mode} v2 preview matches disk and all {len(expected)} legacy files after decoding")
-    assert maintenance(cli, dest) == maintenance(cli, shutil.copytree(source, work / "legacy"))
-    print(f"A04 {mode} legacy and new stub checks, updates and conflicts passed")
+    print(f"A02 {mode} v2 preview matches disk and all {len(expected)} v1 fixture files after decoding")
+    assert maintenance(cli, dest) == maintenance(cli, shutil.copytree(source, work / "v1"))
+    print(f"A04 {mode} v1 and v2 stub checks, updates and conflicts passed")
 
 
 def maintenance(cli, package):
@@ -558,22 +557,16 @@ def protection(cli, work):
 
 
 def entrypoints(directory, work):
-    cli, old = directory / "vulcomp", directory / "vul-comp-creater"
-    assert old.read_bytes().startswith(b"#!") and os.access(old, os.X_OK), old
-    assert "--interactive" in run(work, cli, "new", "--help").stdout
+    cli = directory / "vulcomp"
     for option in ("-h", "--help"):
-        proc = run(work, old, option)
-        assert "Usage: vul-comp-creater" in proc.stdout and "vulcomp new --interactive" in proc.stderr
-    run(work, old, "Stage", error="Usage: vul-comp-creater")
-    for command in [(cli, "new", "--interactive"), (old,)]:
-        proc = run(work, *command, error="interactive terminal")
-        with terminal(work, *command) as (send, _):
-            output = send("", FORM, "Module name")
-            if command[0] == old:
-                assert "deprecated" in proc.stderr and b"vulcomp new --interactive" in output
-            send(ESC)
-        assert not any(work.iterdir())
-    print(f"A01/A05 new and compatibility entry points passed in {directory}")
+        assert "--interactive" in run(work, cli, "new", option).stdout
+    run(work, cli, "new", "--interactive", error="interactive terminal")
+    assert not any(work.iterdir())
+    with terminal(work, cli, "new", "--interactive") as (send, _):
+        send("", FORM, "Module name")
+        send(ESC)
+    assert not any(work.iterdir())
+    print(f"A01 vulcomp new help, non-terminal diagnostic and wizard cancellation passed in {directory}")
 
 
 def check_directory(directory):

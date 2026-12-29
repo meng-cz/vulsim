@@ -177,6 +177,6 @@ build/vulcomp new Stage --interactive -o ./pkg
 3. 按 `e` 添加 ASYNCENQ，按 `x` 添加 ASYNCDEQ。设置元素类型和每次调用的通道数，留空时由实际连接推导。按 `d` 删除选中的参数、端口或事务字段。按 F2 接受表单编辑。
 4. 默认只生成仿真实现。需要 SystemVerilog 时，打开 `Include RTL template`。在主界面按 F2 校验并预览，按 Enter 查看文件，按 Esc 返回修改或取消。再次在预览列表中按 F2 确认写入。若目标已存在或为符号链接，向导会拒绝覆盖，保留草稿供修改。
 
-确认后，包中包含 `header.uh`、`interface.vul`、正式清单 `manifest.json`、更新基线 `.vulcomp-stubs.json`、`sim/模块名.vul` 和可选的 `rtl/模块名.sv`。向导不生成测试台。请补全握手就绪条件和实际行为，并编写测试台。用 `build/vulcomp stub ./pkg --check` 检查第二个示例的骨架是否与接口同步。新旧向导创建的包都支持[增量更新](#接口变更后的增量更新)。
+确认后，包中包含 `header.uh`、`interface.vul`、正式清单 `manifest.json`、更新基线 `.vulcomp-stubs.json`、`sim/模块名.vul` 和可选的 `rtl/模块名.sv`。向导不生成测试台。请补全握手就绪条件和实际行为，并编写测试台。用 `build/vulcomp stub ./pkg --check` 检查第二个示例的骨架是否与接口同步。向导写入 v2 骨架基线。已有 v1 基线的组件包也可直接[增量更新](#接口变更后的增量更新)，无需重新创建。
 
-只有交互模式需要 Python 的 `curses` 模块和终端。可以运行 `python3 -c 'import curses'` 检查模块。普通 `build/vulcomp new Stage` 始终直接创建默认模板。旧命令 `build/vul-comp-creater` 作为兼容脚本保留一个发布周期，无参运行会提示迁移并启动同目录的 `vulcomp new --interactive`。
+只有交互模式需要 Python 的 `curses` 模块和终端。可以运行 `python3 -c 'import curses'` 检查模块。运行 `build/vulcomp new Stage` 直接创建默认模板，运行 `build/vulcomp new --help` 查看创建选项。

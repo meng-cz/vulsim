@@ -31,7 +31,7 @@
 | `vulstatic_prepare` | [普通构建适配](src/vulir/generation.cpp)与冻结共用记录捕获、输入封存和观测解析。 |
 | `vulsim_backend`、`vulrtl_backend` | 分别为 `Project::simgen`、`Project::rtlgen` 和原 BuildSnapshot API 组合上层适配与所选后端。 |
 
-[stage_assets.cmake](cmake/stage_assets.cmake) 用 `vul_stage_assets` 为配置、运行库、示例、文档和组件工具分别声明文件依赖。`copy_install_dir` 从构建目录增量更新 `install/` 下的资源和可执行文件。新增或删除源文件会触发重新配置，清理范围限于各目标清单中已失效的副本。[relocate_guide_links.cmake](cmake/relocate_guide_links.cmake) 按文件调整手册链接。[资源构建回归](regression/generator_build_resources.py) 检查重复构建、增删改、缺失副本恢复、旧向导可执行文件替换及无关文件保留。
+[stage_assets.cmake](cmake/stage_assets.cmake) 用 `vul_stage_assets` 为配置、运行库、示例、文档和组件工具分别声明文件依赖。`copy_install_dir` 从构建目录增量更新 `install/` 下的资源和可执行文件。新增或删除源文件会触发重新配置，按目标比对前后两次清单。FULL 构建按 `CMakeFiles/component_tools.files` 清理构建目录和 `install/` 中上次已登记、本次不再分发的组件工具副本。[relocate_guide_links.cmake](cmake/relocate_guide_links.cmake) 按文件调整手册链接。[资源构建回归](regression/generator_build_resources.py) 检查重复构建、增删改、缺失副本恢复、退役脚本清理及无关文件保留。
 
 ## src/apiinline/apiinline.cpp
 
@@ -411,14 +411,14 @@
 - `src/vulcpp/declaration_args.cpp` 处理声明参数。`src/elaboration/versioning.cpp` 和 `module_handlers.cpp` 校验并继承 SERVICE_IMPL 和 QUERY_IMPL 声明。`src/vulir/harness.cpp` 在顶层绑定后解析测试端口的 TYPEOF 并核对双方的静态签名。
 - `tools/vulcomp` 解析命令、校验目标、核验归档和写入报告。`tools/vulcomp_common.py` 处理原生工具调用及原子 JSON 输出。`tools/vulcomp_config.py` 实现配置优先级、来源标记、测试矩阵和作业合并。`tools/vulcomp_run.py` 生成临时父模块，按阶段执行编译、种子复用、事件对比和失败重现。
 - `tools/vulcomp_new.py` 提供五类模板和泛型测试台，生成器模板直接返回 `VulModule`。`tools/vulcomp_stub.py` 共享 VUL 和 SV 渲染器，管理 `.vulcomp-stubs.json` 基线、差异与三方合并。
-- [创建向导](doc/userguide/components/05-stubs.md#4-用终端向导创建模板)由 `vulcomp new --interactive` 启动。`tools/vulcomp_wizard.py` 按需加载 Python `curses`，编辑草稿并逐文件预览。`tools/vulcomp_new.py` 组织临时包，复用骨架渲染器并在确认后写入。`tools/vulcomp-core.cpp` 的 `preview-new` 按头文件声明顺序检查成员类型和维度，再调用 `BuildSession::stub`。`tools/vul-comp-creater` 是转到同目录新入口的兼容脚本。
+- [创建向导](doc/userguide/components/05-stubs.md#4-用终端向导创建模板)由 `vulcomp new --interactive` 启动。`tools/vulcomp_wizard.py` 按需加载 Python `curses`，编辑草稿并逐文件预览。`tools/vulcomp_new.py` 组织临时包，复用骨架渲染器并在确认后写入。`tools/vulcomp-core.cpp` 的 `preview-new` 按头文件声明顺序检查成员类型和维度，再调用 `BuildSession::stub`。
 - `sdk/vulcomp_sdk.py` 是生成器的 Python 导入入口。它解析 `Spec`、类型布局和事务，实现 `describe`、`generate` 与 `run`，检查 `VulModule` 的继承签名并写出 V1 协议结果，兼容原有 `Module.emit_*`。
 - `sdk/vulcomp_vul.py` 定义 `VulInterface`、公开声明、行为节点、表达式、语句和子模块连接，负责将对象渲染为 VUL。动态端口示例见 `example-component/GeneratedCounter/generate.py`，静态接口与私有模块示例见 `example-component/ReductionTree/generate.py`、`example-component/BankedMemory/generate.py`。
 - `tools/vulcomp_dev.py` 实现 replay、compat、migrate、ide。操作指南为 `doc/userguide/components/04-workflow.md`、`doc/userguide/components/03-bindings.md` 和 `doc/userguide/components/08-dev.md`。
 - `vullib/vul_test.hpp` 提供确定性输入、无填充编码、握手事件和断言。`src/emission/headers.cpp` 为结构体和枚举生成测试辅助函数，`src/rtlgen/verilator.cpp` 和仿真驱动共用。`src/simgen/module.cpp` 和 `src/simgen/harness.cpp` 按物理行输出调试映射。
 - `example-component/TaggedRegister/manifest.json`、`interface.vul`、`behavior.vul` 分别定义实现选择、接口和寄存器行为。`tests/Top.vul` 导出类型，`tests/Main.utb` 检查有效沿前后行为，`tests/header.uh`、`tests/packet.json`、`tests/matrix.json` 提供用户结构体、配置及跨类型矩阵。操作示例见同目录 `README.md`。
 - `regression/tools/component_author.py`、`regression/tools/component_bindings.py`、`regression/tools/component_dev.py`、`regression/tools/component_workflow.py` 分别负责 A61 模板、A62 坐标特化、A63 结构化生成器、旧接口兼容及开发工具、A64 发布诊断和 A65 测试矩阵。两个级别从 `regression/generator_components_v1.py` 的 P6 阶段调用。
-- `regression/generator_component_wizard.py` 用伪终端操作向导，以 `regression/component_wizard/` 的旧版样本核对生成文件，检查草稿校验、目录保护和骨架更新。
+- `regression/generator_component_wizard.py` 分别用伪终端运行 `build/` 和 `build/install/` 下的 `vulcomp new --interactive`，检查草稿校验、目录保护和骨架更新。用 `regression/component_wizard/` 的两套 v1 样本核对生成文件和解码后的 v2 骨架基线。
 
 ## src/component/
 

@@ -73,15 +73,7 @@ if(NOT VUL_BUILD_PROFILE STREQUAL "STATICIZER")
     file(GLOB component_scripts CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" tools/vulcomp_*.py)
     list(FILTER examples EXCLUDE REGEX "/__pycache__/|[.]py[co]$")
     vul_stage_assets(copy_project_dirs ${examples})
-    # The retired executable can be newer than the compatibility script. On
-    # upgrade replace existing copies by content, leaving identical files untouched.
-    foreach(dir IN ITEMS "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/install")
-        if(EXISTS "${dir}/vul-comp-creater")
-            configure_file(tools/vul-comp-creater "${dir}/vul-comp-creater" COPYONLY)
-        endif()
-    endforeach()
-    vul_stage_assets(component_tools tools/vul_pipeline_profile.py
-        tools/vulcomp tools/vul-comp-creater ${component_scripts})
+    vul_stage_assets(component_tools tools/vul_pipeline_profile.py tools/vulcomp ${component_scripts})
 
     add_dependencies(component_tools copy_sdk)
     foreach(tool IN ITEMS vulsimgen vulrtlgen vulbuild vulserver)

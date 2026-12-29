@@ -201,7 +201,7 @@ make -j8
 - `vulcomp` 与 `vulcomp-core` 用于组件预览、校验、生成、打包和独立测试。运行 `./vulcomp inspect FIFO -C example-component --param DEPTH=16 --json` 查看实例接口，生成器 SDK 位于 `sdk/`。[结构体 FIFO](example/component_v1/typed_fifo/Top.vul) 展示参数表达式、用户定义类型和[发布差分测试](doc/userguide/components/02-usage.md#表达式和自定义类型)。
 - 编写 Python 生成器时，推荐用 [SDK 对象](doc/userguide/components/09-protocol-v1.md#python-sdk) 返回公开接口 `VulInterface` 和行为实现 `VulModule`。可以从 [GeneratedCounter](example-component/GeneratedCounter/generate.py) 的动态查询开始，也可以用 `build/vulcomp new Stage --template generator` 创建带静态接口的模板。
 - 新建预制件可以运行 `build/vulcomp new Stage`，在生成的接口、行为和测试台里分别维护规格、方法体和预期值。运行 `build/vulcomp check Stage` 验证编译，运行 `build/vulcomp diff Stage` 对比三个后端。用 `build/vulcomp diff TaggedRegister -C example-component --matrix -j2` 体验[跨类型差分测试](example-component/TaggedRegister/README.md)。
-- 自定义参数和端口时，在交互式终端运行 `build/vulcomp new --interactive` 打开[创建向导](doc/userguide/components/05-stubs.md#4-用终端向导创建模板)。预览后确认写入仿真骨架和可选的 RTL 骨架。旧命令 `vul-comp-creater` 作为兼容脚本保留一个发布周期。
+- 自定义参数和端口时，在交互式终端运行 `build/vulcomp new --interactive` 打开[创建向导](doc/userguide/components/05-stubs.md#4-用终端向导创建模板)。预览后确认写入仿真骨架和可选的 RTL 骨架。运行 `build/vulcomp new --help` 查看创建选项。
 - `example-component` 包含可通过 `-c` 或 `-C` 导入的预制件。[StepCounter 示例](example/component_variants/README.md) 展示同一个数组的不同元素如何选择独立的仿真和 RTL 实现。[AsyncRelay 示例](doc/userguide/components/06-implementations.md#异步时钟域预制件) 展示独立时钟域预制件的双向队列接口。
 
 ## 运行示例：
