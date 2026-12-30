@@ -1,5 +1,5 @@
 // Emit the documentation schema from the same records as the lightweight reader.
-// See doc/vulir/12-static.md for the regeneration command.
+// See regression/README.md#static-固定样本和-schema-再生成 for the regeneration command.
 #include "vulir/static/records.hpp"
 #include <json/json.hpp>
 #include <cstdint>

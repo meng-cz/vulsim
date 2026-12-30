@@ -9,6 +9,7 @@ import select
 import shutil
 import subprocess
 import tempfile
+import time
 import traceback
 
 import profiles
@@ -25,7 +26,11 @@ CASES = (routes.PRODCON, units.FIFO)
 def distribution(work, profile, jobs):
     """Keep the audit trail, retire the entire source and build before the next handoff."""
     folder = work / profile
-    program = profiles.build(folder, profile, jobs)
+    start = time.monotonic()
+    try:
+        program = profiles.build(folder, profile, jobs)
+    finally:
+        print(f"A01-A04 build {profile} {time.monotonic() - start:.2f}s jobs={jobs}", flush=True)
     build = folder / "build"
     for name in ("compile_commands.json", "targets.txt", "CMakeCache.txt"):
         shutil.copy(build / name, folder)

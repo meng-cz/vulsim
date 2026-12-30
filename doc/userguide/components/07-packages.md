@@ -48,7 +48,7 @@ build/vulcomp diff Shift -c "$work/copy" --seed 37
 - `id` 在包内唯一。先过滤后端，再按顺序选中首个匹配的 `when`。可引用绑定参数、派生值、选项、`bitwidth(T)`、`T.signed`、`target.vendor`、`target.family`、`target.backend`、`target.route` 和 `target.release`。用 `--vendor`、`--family` 指定目标。例如 `"when":"target.vendor == 'nativevul'"`。选中项失败会直接报错。
 - `vul` 可供两后端共用。只需要两个直接入口时，可省略 `implementations` 并用 `"sim":"sim/Shift.vul", "rtl":"rtl/Shift.sv"`。仅仿真的 C++ 辅助代码放入 sim 实现。使用共同接口时，参数、端口顺序、方向、形状、握手和类型必须一致。
 - `sv` 仅用于 RTL。`module` 指定顶层名，`parameters` 只传入明确列出的 SV 参数，如 `{"WIDTH":"bitwidth(T)","DEPTH":"DEPTH"}`。`ports` 可把公开引脚映射成实际引脚名，也可把多出的输入引脚接到 `1'b0` 或 `1'b1`。引脚形状见 [SystemVerilog 实现](06-implementations.md#systemverilog-实现)。`inspect` 的 `pins` 与 `stub` 使用相同接口。
-- `generator` 使用 `produces` 声明输出种类。静态接口只需实现 `generate`。必须计算接口时，将 `interface` 改为含静态参数表 `parameters` 和 `describe` 入口的对象。见[生成器协议、SDK 与缓存](09-protocol-v1.md)。
+- `generator` 使用 `produces` 声明输出种类。静态接口只需实现 `generate`。必须计算接口时，将 `interface` 改为含静态参数表 `parameters` 和 `describe` 入口的对象。见[生成器用法](09-protocol-v1.md)和[文件协议](../../component/protocol-v1.md)。
 
 ## 生成器授权与可复现构建
 
@@ -61,7 +61,7 @@ build/vulcomp generate ReductionTree -C example-component --param N=3 --param L=
   --cache "$work/cache" --report "$work/tree.json" -o "$work/tree"
 ```
 
-`--timeout` 设置生成器超时秒数。工具按配置、布局、目标、包内容、依赖、协议与 SDK 复用生成结果。跨进程缓存只接收通过校验的产物。不可追踪的外部输入应关闭持久缓存。两后端生成器也接受 `--report`，报告包含各实例的路径、来源、规格、实现和统计。仿真和普通 RTL 输出写入 `components.lock.json`，发布 RTL 在顶层文件末尾的 `// VULCOMP_LOCK` 注释保留同一解析清单。目录包的调试位置指向原源码，归档或临时生成的 VUL 在非发布构建时另存于 `component-debug/`，便于在缓存和解包目录清理后查看调试映射。
+`--timeout` 设置生成器超时秒数。若依赖包外的数据或环境，请[关闭跨进程复用](09-protocol-v1.md#缓存与常见诊断)。两后端生成器也接受 `--report`，报告包含各实例的路径、来源、规格、实现和统计。仿真和普通 RTL 输出写入 `components.lock.json`，发布 RTL 在顶层文件末尾的 `// VULCOMP_LOCK` 注释保留同一解析清单。目录包的调试位置指向原源码，归档或临时生成的 VUL 在非发布构建时另存于 `component-debug/`，便于在缓存和解包目录清理后查看调试映射。
 
 ## 旧版包布局与清单
 

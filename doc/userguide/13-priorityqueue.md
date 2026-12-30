@@ -109,32 +109,20 @@ TICK_IMPL() {
 | A | `read_first` | A | 成功 | B |
 | A | `write_first` | A | 失败 | 空 |
 
-## 13.5 RTL 存储布局
-
-生成器在写端口用组合逻辑计算排序键。使用完整整数键直接排序时，排序键本身就能还原原始键。指定 `KeyHash` 或截位时，组件另外保存完整原始键。若有附带值，则和需要保留的原始键一起构成每项的附加数据。
-
-深度大于 1 且附加数据比槽号更宽时，RTL 将附加数据保存在独立槽位中，排序时只移动排序键与槽号。较短的附加数据直接随排序键保存。两种布局的端口时序相同。
-
-例如，深度为 5、原始键为 72 位、值为 128 位、排序键为 8 位时，每个槽位保存 200 位数据，排序数组每项只需 8 位排序键和 3 位槽号。增加深度和端口数仍会增加比较和选择逻辑的开销。
-
-## 13.6 调度示例与回归测试
+## 13.5 调度示例
 
 - [按截止时间调度](../../example/deadline_queue/Deadlines.vul) 用 `PRIORITYQUEUE` 保存事件，按截止时间排序。[测试程序](../../example/deadline_queue/Main.utb) 检查同级先入先出、满队列拒绝与重试。
 - [任务槽位调度](../../example/priority_dispatch/Dispatch.vul) 用 [IDPOOL](14-idpool.md) 分配槽号，再用 `PRIORITYMAP` 保存优先级与槽号。[测试程序](../../example/priority_dispatch/Main.utb) 检查槽号回收与复用。
 
-在仓库根目录构建工具后运行以下命令。
+在 FULL 构建的 `build/` 目录或独立安装包根目录执行。若要运行 CIRCT 路线，可重新执行整段命令，并将 `./vulrtlgen` 换成 `./vulrtlgen --circt`。
 
 ```bash
-build/vulsimgen -m example/deadline_queue/Main.utb -f -o build/deadline-sim
-build/deadline-sim/run.sh
-build/vulrtlgen -m example/deadline_queue/Main.utb -f -o build/deadline-rtl
-build/deadline-rtl/run.sh
+work=$(mktemp -d)
+main=example/deadline_queue/Main.utb
+./vulsimgen -m "$main" -o "$work/sim"
+"$work/sim/run.sh"
+./vulrtlgen -m "$main" -o "$work/rtl"
+"$work/rtl/run.sh"
 ```
 
-将命令中的入口换成 `example/priority_dispatch/Main.utb`，即可运行任务槽位调度示例。使用 `vulrtlgen --circt` 可以验证 CIRCT 路径。
-
-以下回归各运行 30,000 个周期，逐周期核对结果，并在最后检查尚未返回的请求。
-
-- [双读双写回归](../../regression/priorityqueue/Main.utb) 按入队顺序保存记录，每次读取时查找优先级最高的项，检查端口顺序、截位后的同级顺序和返回的完整键。
-- [宽键与哈希冲突回归](../../regression/prioritymap/Main.utb) 检查 72 位排序键、128 位附带值，以及哈希相同的不同键在集合与映射中的查找结果。
-- [任务调度回归](../../regression/priority_dispatch/Main.utb) 用 `std::priority_queue` 核对出队顺序，检查每个成功分配的槽号在任务出队后都能回收。
+只看 `valid=1` 的行，任务号依次为 7、3、1、8、0。任务 3 首次入队时队列已满，重试成功后按截止时间排到任务 1 前面。任务槽号的回收与复用见[编号池调度示例](14-idpool.md#144-调度示例)。

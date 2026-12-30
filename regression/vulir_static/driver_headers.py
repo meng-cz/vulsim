@@ -1,5 +1,6 @@
 """S05: private C++ driver headers must survive removal of all producer inputs."""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,7 +10,8 @@ from publication import CAPTURE, probe
 import archive_changes
 import static_checks as checks
 import static_fixtures as fixtures
-from tools.design_routes import BACKENDS, BIN, check_reply, compile_replay, environment, exchange, invoke, simulate
+from tools.design_routes import (BACKENDS, BIN, check_reply, compile_replay, environment, exchange,
+                                 invoke, replay_command, simulate)
 
 
 HEADERS = {
@@ -116,16 +118,69 @@ def reject(work, args, *diagnostics, tool="vulbuild"):
     assert all(word in proc.stderr for word in diagnostics), proc.stderr
 
 
+def default_build(out, route):
+    env = dict(environment(out), MAKEFLAGS="-j1")
+    env.pop("VULCOMP_DRIVER_MODE")
+    command = ["bash", "build.sh"] if route == "sim" else [out / "run.sh"]
+    return command, env
+
+
 def default_run(out, route):
     # compile_replay overrides optimization. Also exercise the actual build
     # defaults that define the driver preprocessing environment.
     (out / "tmp").mkdir()
-    env = dict(environment(out), MAKEFLAGS="-j1")
-    env.pop("VULCOMP_DRIVER_MODE")
-    command = ["bash", "build.sh"] if route == "sim" else [out / "run.sh"]
+    command, env = default_build(out, route)
     proc = subprocess.run(command, cwd=out, env=env, capture_output=True, timeout=180)
     assert proc.returncode == 0, (proc.stdout[-2000:], proc.stderr[-2000:])
     return simulate(out / "Main", out, {}) if route == "sim" else (out / "simulation.log").read_bytes()
+
+
+def build_inputs(out, route, default):
+    command, env = default_build(out, route) if default else (replay_command(out, route), environment(out))
+    # Only the per-output working directory, HOME and scratch path relocate.
+    for key, path in (("HOME", out), ("TMPDIR", out / "tmp")):
+        if env[key] == str(path):
+            del env[key]
+    args = [p.relative_to(out) if isinstance(p, Path) and p.is_relative_to(out) else p for p in command]
+    files = {}
+    for path in (out, *out.rglob("*")):
+        if path.is_symlink() or not (path.is_file() or path.is_dir()):
+            return None
+        # checks.compare already checked the source maps. Only the quick
+        # reference/Draft pair has different source spans. Neither the
+        # main.cpp command nor the Verilator driver uses these sidecars.
+        data = None
+        if path.is_file() and (default or path.suffix not in (".dbgmap", ".signals")):
+            data = path.read_bytes()
+            if os.fsencode(out) in data:
+                return None
+        files[path.relative_to(out)] = (path.stat().st_mode, data)
+    return args, env, files
+
+
+def check_builds(result, route, lite, expected):
+    groups = [(True, ("bound-out",))] if lite else [
+        (False, ("reference", "draft")), (True, ("bound-out", "candidate-out"))]
+    for default, names in groups:
+        for name in names:
+            out = result / name
+            for path in active(route):
+                assert (out / path).read_text() == HEADERS[path]
+            assert not (out / "unused.hpp").exists()
+        # Compare pristine trees before either build creates extra files.
+        builds = names
+        if len(names) == 2:
+            first, second = names
+            inputs = build_inputs(result / first, route, default)
+            if inputs is not None and inputs == build_inputs(result / second, route, default):
+                builds = (first,)
+        for name in builds:
+            out = result / name
+            actual = default_run(out, route) if default else simulate(compile_replay(out, route), out, {})
+            assert actual == expected, actual
+            print(f"S05 private driver headers {route} {name} PASS", flush=True)
+        if builds != names:
+            print(f"S05 private driver headers {route} {names[1]} PASS (same build inputs as {names[0]})", flush=True)
 
 
 def mixed_parents(work):
@@ -315,12 +370,4 @@ def run(work: Path, lite: bool):
         candidate = result / "candidate-out"
         checks.isolated(BIN / "vulbuild", work, "--static", result / "draft-candidate", "-o", candidate)
         checks.compare(result / "reference", candidate, route)
-        # The lite matrix compiles the byte-compared offline output once.
-        for name in (("bound-out",) if lite else ("reference", "draft", "candidate-out", "bound-out")):
-            out = result / name
-            for path in active(route):
-                assert (out / path).read_text() == HEADERS[path]
-            assert not (out / "unused.hpp").exists()
-            actual = default_run(out, route) if name.endswith("-out") else simulate(compile_replay(out, route), out, {})
-            assert actual == expected, actual
-            print(f"S05 private driver headers {route} {name} PASS", flush=True)
+        check_builds(result, route, lite, expected)

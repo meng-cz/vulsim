@@ -11,15 +11,17 @@
 
 [Main.utb](Main.utb) 用周期号参与计算单价和回执，逐周期检查两个请求的参数、调用次数和写回数据。编号为 5 的倍数时拒绝查询，编号为 7 的倍数时插入空拍。
 
-在仓库根目录构建工具后运行以下命令。
+在 FULL 构建的 `build/` 目录或独立安装包根目录执行。
 
 ```bash
-build/vulsimgen -m example/pipeline_requests/Main.utb -o build/checkout-sim -f
-bash build/checkout-sim/run.sh
-build/vulrtlgen -m example/pipeline_requests/Main.utb -o build/checkout-rtl -f
-bash build/checkout-rtl/run.sh
-build/vulrtlgen --circt -m example/pipeline_requests/Main.utb -o build/checkout-circt -f
-bash build/checkout-circt/run.sh
+work=$(mktemp -d)
+main=example/pipeline_requests/Main.utb
+./vulsimgen -m "$main" -o "$work/sim"
+"$work/sim/run.sh"
+./vulrtlgen -m "$main" -o "$work/rtl"
+"$work/rtl/run.sh"
+./vulrtlgen --circt -m "$main" -o "$work/circt"
+"$work/circt/run.sh"
 ```
 
 三个版本均应输出 `Checkout pipeline PASS`。修改级数时保持 `1 <= PRICE_STAGE <= POST_STAGE <= TOTAL_LATENCY`。声明规则和无写回示例见[流水线块](../../doc/userguide/3-module.md#310-流水线块-pipeline)。

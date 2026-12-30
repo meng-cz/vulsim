@@ -9,20 +9,31 @@ import shlex
 import subprocess
 import sys
 import time
+import traceback
 
 from cxx import compiler
 from parallel import dispatch, job_limit
+from pipeline_checks import check_pipeline, check_staged_pass
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = ROOT / "build"
 FULL = os.getenv("VUL_REGRESSION_LEVEL") == "full"
 LEVEL = "full" if FULL else "lite"
 LOGS = BUILD / "regression" / LEVEL
+PIPELINE = ROOT / "regression/pipeline/Main.utb"
+STAGED = ROOT / "regression/staged_pipeline/Main.utb"
+FIXTURES = {ROOT / "regression/generator_pipeline.py": PIPELINE,
+            ROOT / "regression/generator_staged_pipeline.py": STAGED}
 
 
-def run(args, log, cwd=ROOT, env=None):
+def run(args, log, cwd=ROOT, env=None, capture=False):
     print("$", shlex.join(map(str, args)), file=log, flush=True)
+    if capture:
+        start = log.tell()
     subprocess.run(args, cwd=cwd, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
+    if capture:
+        log.seek(start)
+        return log.read()
 
 
 def check_rtl(out, include, log):
@@ -41,34 +52,45 @@ def check_rtl(out, include, log):
          "-I", include / "vltstd", driver], log, out)
 
 
-def check(source, backend, include, slots):
+def check(source, backend, include, slots, scheduled):
     name = source.name if not backend else f"{source.parent.name}-{backend}"
     path = (BUILD if FULL and backend else LOGS) / f"{name}.log"
     start = time.monotonic()
-    with path.open("w") as log:
+    with path.open("w+", errors="replace") as log:
         try:
             if not backend:
                 cmd = [sys.executable, source]
                 if source.name == "generator_components_v1.py":
                     cmd.extend(["--report", BUILD / f"components-{LEVEL}.json"])
-                run(cmd, log, env=dict(os.environ, VUL_REGRESSION_JOBS=str(slots)))
+                env = dict(os.environ, VUL_REGRESSION_JOBS=str(slots), VUL_REGRESSION_LEVEL=LEVEL)
+                if scheduled:
+                    env.update(VUL_SCHEDULED_BACKENDS=scheduled, VUL_SCHEDULED_PARENT=str(os.getpid()))
+                run(cmd, log, env=env)
             else:
                 out = BUILD / name
                 generator = BUILD / ("vulsimgen" if backend == "sim" else "vulrtlgen")
                 flags = ["--circt"] if backend == "circt" else []
-                run([generator, *flags, "-m", source, "-f", "-o", out], log)
+                fixture = source.resolve()
+                pipeline = FULL and fixture == PIPELINE
+                staged = backend != "sim" and fixture == STAGED
+                generation_log = run([generator, *flags, "-m", source, "-f", "-o", out],
+                                     log, capture=pipeline)
                 if FULL or source.parent.name in ("asyncqueue", "cdc", "clock_schedule", "smoke",
                                                     "pipeline_bubbles", "pipeline_callbacks",
                                                     "pipeline_decomp", "staged_pipeline"):
-                    run([out / "run.sh"], log)
+                    run_log = run([out / "run.sh"], log, capture=pipeline or staged)
+                    if pipeline:
+                        check_pipeline(out, backend, 3, generation_log, run_log)
+                    elif staged:
+                        check_staged_pass("direct", run_log)
                 elif backend == "sim":
                     # The reference checks are cheap. Avoid optimizing their C++.
                     run([compiler(), "-std=c++20", "-O0", "main.cpp", "-I.", "-o", "Main"], log, out)
                     run([out / "Main"], log, out)
                 else:
                     check_rtl(out, include, log)
-        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-            print(exc, file=log)
+        except (AssertionError, OSError, ValueError, subprocess.CalledProcessError):
+            traceback.print_exc(file=log)
             return False, path, time.monotonic() - start
     return True, path, time.monotonic() - start
 
@@ -92,11 +114,53 @@ def main():
         return run_suite(args.sources, jobs)
 
 
+def task_plan(tasks, jobs, include):
+    # Only hand off checks to the exact fixture and backends in this plan.
+    owners = {fixture: [] for fixture in FIXTURES.values()}
+    for source, backend in tasks:
+        if backend:
+            fixture = source.resolve()
+            if fixture in owners:
+                owners[fixture].append(backend)
+    # Leave room for both long-running suites from the start when J > 1.
+    half = (jobs + 1) // 2
+    # Most of lite Static runs serially after its short matrix.
+    static = min(4, half) if FULL else (1 if jobs <= 4 else 2)
+    widths = {"vulir_static.py": static,
+              "generator_staged_pipeline.py": min(2, max(1, jobs - static)),
+              "generator_components_v1.py": min(jobs, max(2, half)),
+              "design_routes.py": min(4, half) if FULL else 1,
+              "generator_pipeline_delays.py": min(2, jobs)}
+    # Start the large designs and the longer standalone tests first.
+    first = {"array", "dma2", "smoke", "pipeline_bubbles", "pipeline_callbacks", "pipeline_decomp",
+             "generator_pipeline_rtl_fixes.py", "generator_pipeline_debug.py",
+             "generator_asyncqueue.py", "generator_components.py", "design_routes.py",
+             "generator_pipeline.py", "generator_pipeline_decomp.py", "generator_schedulers.py", "vulcpp2ir.py",
+             "generator_pipeline_instances.py", "generator_query_api.py", "vulir.py", "vulir_replay.py",
+             "generator_components_v1.py", "generator_array_instances.py", "generator_declaration_api.py"}
+
+    def priority(task):
+        src, backend = task
+        if src.name == "vulir_static.py":
+            return 0
+        if src.name == "generator_staged_pipeline.py":
+            return 1
+        return 2 if backend != "sim" and (src.parent.name if backend else src.name) in first else 3
+
+    for src, backend in sorted(tasks, key=priority):
+        slots = widths.get(src.name, 1)
+        fixture = FIXTURES.get(src.resolve()) if not backend else None
+        scheduled = ",".join(owners[fixture]) if fixture else ""
+        yield slots, (src, backend, include, slots, scheduled)
+
+
 def run_suite(sources, jobs):
     start = time.monotonic()
     backends = ["sim", "rtl"]
     if os.environ.get("VUL_REGRESSION_CIRCT") != "0":
         backends.append("circt")
+    os.environ.pop("VUL_SCHEDULED_BACKENDS", None)
+    os.environ.pop("VUL_SCHEDULED_PARENT", None)
     include = Path(subprocess.check_output(["verilator", "--getenv", "VERILATOR_ROOT"],
                                            text=True).strip()) / "include"
     # These short simulations spend most of their time compiling Verilator's
@@ -106,32 +170,13 @@ def run_suite(sources, jobs):
     os.environ["MAKEFLAGS"] = (os.environ.get("MAKEFLAGS", "") + " -j1").strip()
     os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = "1"
     LOGS.mkdir(parents=True, exist_ok=True)
-    tasks = []
-    for source in sources:
-        for backend in ([""] if source.suffix == ".py" else backends):
-            tasks.append((source, backend))
-    # Start the large designs and the longer standalone tests first.
-    first = {"array", "dma2", "smoke", "pipeline_bubbles", "pipeline_callbacks", "pipeline_decomp",
-             "generator_staged_pipeline.py", "generator_pipeline_rtl_fixes.py", "generator_pipeline_debug.py",
-             "generator_asyncqueue.py", "generator_components.py", "design_routes.py",
-             "generator_pipeline.py", "generator_pipeline_decomp.py", "generator_schedulers.py", "vulcpp2ir.py",
-             "generator_pipeline_instances.py", "generator_query_api.py",
-             "generator_components_v1.py", "generator_array_instances.py", "generator_declaration_api.py"}
-    tasks.sort(key=lambda t: t[1] == "sim" or
-               (t[0].parent.name if t[1] else t[0].name) not in first)
+    tasks = [(source, backend) for source in sources
+             for backend in ([""] if source.suffix == ".py" else backends)]
     print(f"[{LEVEL}] {len(tasks)} jobs, parallelism {jobs}, logs in {LOGS}", flush=True)
     failures = []
     failed_sources = set()
     with ThreadPoolExecutor(jobs) as pool:
-        # Leave room for other tests while preserving two-way cache and
-        # matrix checks whenever the overall budget allows them.
-        widths = {"generator_components_v1.py": min(jobs, max(2, (jobs + 1) // 2)),
-                  "design_routes.py": min(4, (jobs + 1) // 2) if FULL else 1,
-                  "generator_pipeline_delays.py": min(2, jobs)}
-        plan = []
-        for src, backend in tasks:
-            slots = widths.get(src.name, 1)
-            plan.append((slots, (src, backend, include, slots)))
+        plan = task_plan(tasks, jobs, include)
         for (src, *_), (ok, path, elapsed) in dispatch(pool, check, plan, jobs):
             print(f"[{'PASS' if ok else 'FAIL'}] {path.stem} ({elapsed:.1f}s)", flush=True)
             if not ok:

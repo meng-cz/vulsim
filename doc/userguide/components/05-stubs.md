@@ -159,7 +159,7 @@ VUL 实现保留 `WHEN(ENABLE_FLUSH)`。SV 的端口列表在模块声明时固�
     --param 'LOOKAHEAD=1+2' -o "$work/lookahead3"
 ```
 
-这次会生成 `count` 和 `ahead1` 至 `ahead3`。需要任意配置时，请用[生成器协议和 SDK](09-protocol-v1.md)逐配置生成，或把有限端口集合写成带 `WHEN` 的静态公开接口。
+这次会生成 `count` 和 `ahead1` 至 `ahead3`。需要任意配置时，请用[Python SDK](09-protocol-v1.md#python-sdk)逐配置生成，或把有限端口集合写成带 `WHEN` 的静态公开接口。
 
 ## 4. 用终端向导创建模板
 

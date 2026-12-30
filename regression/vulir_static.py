@@ -1,6 +1,5 @@
 """Compare direct generation with frontend-free VULIR-Static consumption."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 from pathlib import Path
@@ -8,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 from tools import design_routes as routes
@@ -20,7 +20,6 @@ ROOT, BIN = routes.ROOT, routes.BIN
 ALL = ("sim", "rtl", "circt")
 RUN = {routes.PRODCON, "example/array1d/Main.utb", "example/component_v1/typed_fifo/Main.utb",
        "example/component_variants/Main.utb", "example/cdc/Main.utb", "example/pipeline_requests/Main.utb"}
-LONG_CASES = ("example/ooo_backend/test/MainWide.utb", "example/ooo_backend/test/MainNarrow.utb")
 
 
 def produce(live, case, work, rows, original):
@@ -118,8 +117,6 @@ def matrix(case, run, lite, original=False):
                 row.update(status="FAIL", error=traceback.format_exc())
     for row in rows.values():
         row.pop("reference", None)
-    if case == routes.SIM_ONLY and not original:
-        rows["simulation_package"] = matrix(case, run, lite, True)
     return rows
 
 
@@ -137,23 +134,21 @@ def main():
         parser.error("expected positive --jobs and compatible case filters")
     lite = os.getenv("VUL_REGRESSION_LEVEL") == "lite"
     full = os.getenv("VUL_REGRESSION_LEVEL") == "full"
-    found = {f.relative_to(ROOT).as_posix() for tree in ("example", "regression")
-             for f in (ROOT / tree).rglob("*.utb") if f.is_file()}
-    cases = set(args.case or (routes.SMOKE if lite else found))
-    if not cases or cases - found:
-        parser.error(f"missing .utb cases: {sorted(cases - found)}")
-    result = {"matrix": {}, "checks": {}}
+    cases = routes.select_cases(parser, args.case, lite)
+    result = {"matrix": {}, "checks": {}, "seconds": {}}
+
+    def timing(phase, start):
+        seconds = round(time.monotonic() - start, 2)
+        result["seconds"][phase] = seconds
+        print(f"Static {phase} {seconds:.2f}s", flush=True)
+
     failed = False
     if not args.checks_only:
-        # Start the longest builds first so that smaller cases can fill the
-        # remaining worker slots. Reports still use sorted project paths.
-        queue = [case for case in LONG_CASES if case in cases] + sorted(cases.difference(LONG_CASES))
-        with ThreadPoolExecutor(args.jobs) as pool:
-            pending = {pool.submit(matrix, case, args.run or full, lite): case for case in queue}
-            for task in as_completed(pending):
-                case, rows = pending[task], task.result()
-                result["matrix"][case] = rows
-                print(json.dumps({"case": case, **rows}, ensure_ascii=False), flush=True)
+        start = time.monotonic()
+        for case, rows in routes.run_cases(cases, args.jobs, matrix, args.run or full, lite):
+            result["matrix"][case] = rows
+            print(json.dumps({"case": case, **rows}, ensure_ascii=False), flush=True)
+        timing("matrix", start)
         summary = {route: {status: sum(row[route]["status"] == status for row in result["matrix"].values())
                            for status in ("PASS", "FAIL", "N/A", "SKIP")} for route in ALL}
         result["summary"] = summary
@@ -162,6 +157,7 @@ def main():
         failed = any(row["FAIL"] for row in summary.values()) or any(
             row["status"] == "FAIL" for row in package.values())
     if not (args.matrix_only or args.case):
+        start = time.monotonic()
         import static_fixtures
         import driver_headers
         import negative
@@ -170,6 +166,7 @@ def main():
         for name, test in (("S01-S06,S09", static_fixtures.run), ("S05 driver headers", driver_headers.run),
                            ("S06-S07", negative.run), ("S08", observations.run),
                            ("A05 package units", units.run), ("A06 publication", publication.run)):
+            test_start = time.monotonic()
             try:
                 with tempfile.TemporaryDirectory(prefix="vul-static-") as folder:
                     test(Path(folder), lite)
@@ -178,7 +175,10 @@ def main():
                 result["checks"][name] = "FAIL " + traceback.format_exc()
                 failed = True
             print(name, result["checks"][name], flush=True)
+            timing(name, test_start)
+        timing("checks", start)
         if full:
+            start = time.monotonic()
             name = "A01-A04 isolation"
             try:
                 subprocess.run([sys.executable, "regression/vulir_static/isolation.py", "--jobs", str(args.jobs)],
@@ -188,6 +188,7 @@ def main():
                 result["checks"][name] = "FAIL " + traceback.format_exc()
                 failed = True
             print(name, result["checks"][name], flush=True)
+            timing("isolation", start)
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, sort_keys=True, indent=2, ensure_ascii=False) + "\n")

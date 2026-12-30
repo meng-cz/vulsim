@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import errno
 import fcntl
+import filecmp
 import json
 import os
 from pathlib import Path
@@ -474,7 +475,7 @@ def write_diagnostics(cli, work):
     print("R3 native stub writes and patches reject NUL with a single precise diagnostic")
 
 
-def commands(cli, work):
+def argument_errors(cli, work):
     for flags in [("--template", "shared"), ("--single",), ("--param", "N=3"), ("--type", "T=bool"),
                   ("--backend", "sim"), ("--jobs", "1"), ("--report", "report"), ("--json",)]:
         proc = run(work, cli, "new", "Stage", "--interactive", *flags, error="--interactive")
@@ -483,6 +484,10 @@ def commands(cli, work):
     run(work, cli, "list", "--interactive", error="--interactive")
     run(work, cli, "new", "Stage", "--interactive=true", "--report=report", error="--interactive")
     assert not any(work.iterdir())
+    print("A01 argument conflicts passed")
+
+
+def commands(cli, work):
     with terminal(work, cli, "new", "Default") as (send, _):
         assert json.loads(send(""))["template"] == "shared"
 
@@ -496,7 +501,7 @@ def commands(cli, work):
     assert (work / "Stage/behavior.vul").exists()
     data = run(work, cli, "inspect", "Stage", "--json", env=env)
     assert json.loads(data.stdout)["component"] == "Stage"
-    print("A01 argument conflicts, missing curses and non-interactive commands passed")
+    print("A01 missing curses and non-interactive commands passed")
 
 
 def validation(cli, work):
@@ -569,12 +574,38 @@ def entrypoints(directory, work):
     print(f"A01 vulcomp new help, non-terminal diagnostic and wizard cancellation passed in {directory}")
 
 
-def check_directory(directory):
+def creation(cli, work):
+    with terminal(work, cli, "new", "Test", "--interactive") as (send, _):
+        send("", FORM)
+        send("q" + edit("count") + F2 + F2, PREVIEW, "sim/Test.vul")
+        assert not any(work.iterdir())
+        send(F2)
+    package = work / "Test"
+    assert (package / "interface.vul").read_text() == "QUERY(count, uint32_t);\n"
+    assert "QUERY_IMPL(count)" in (package / "sim/Test.vul").read_text()
+    assert json.loads((package / STATE).read_bytes())["format_version"] == 2
+    print(f"A01 interactive creation passed in {cli.parent}")
+
+
+def check_directory(directory, *, smoke=False):
     cli = directory / "vulcomp"
     with tempfile.TemporaryDirectory(prefix="vul-wizard-") as tmp:
         work = Path(tmp)
         entrypoints(directory, work)
-        for case in (commands, validation, protection, payloads, report_protection, write_diagnostics):
+        if smoke:
+            creation(cli, work)
+        (work / "commands").mkdir()
+        commands(cli, work / "commands")
+    if not smoke:
+        check_cases(directory)
+
+
+def check_cases(directory):
+    cli = directory / "vulcomp"
+    print(f"Checking diagnostics and golden packages in {directory}")
+    with tempfile.TemporaryDirectory(prefix="vul-wizard-") as tmp:
+        work = Path(tmp)
+        for case in (argument_errors, validation, protection, payloads, report_protection, write_diagnostics):
             subdir = work / case.__name__
             subdir.mkdir()
             case(cli, subdir)
@@ -583,13 +614,56 @@ def check_directory(directory):
             golden(cli, work / mode, mode)
 
 
+def wizard_inputs(directory):
+    # Match component tools and their runtime resources, excluding unrelated
+    # local files, Python caches, examples and documentation.
+    patterns = ("vulcomp_*.py", "sdk/**/*.py", "config/**/*.json", "doc/component/*.schema.json",
+                "vullib/**/*.h", "vullib/**/*.hpp", "vullib/**/*.cpp", "vullib/**/*.sv")
+    files = {Path("vulcomp"), Path("vulcomp-core")}
+    for pattern in patterns:
+        files.update(path.relative_to(directory) for path in directory.glob(pattern))
+    for name in sorted(files):
+        path = directory / name
+        if not path.is_file() or path.resolve() != path:
+            raise AssertionError(f"Expected a regular staged file at {path}")
+    return files
+
+
+def check_lite(build):
+    install = build / "install"
+    files, installed = wizard_inputs(build), wizard_inputs(install)
+    if files != installed:
+        missing = [install / name for name in files - installed] + [build / name for name in installed - files]
+        raise AssertionError(f"Wizard input lists differ, missing: {sorted(missing)}")
+    for name in sorted(files):
+        left, right = build / name, install / name
+        if (left.stat().st_mode ^ right.stat().st_mode) & 0o111:
+            raise AssertionError(f"Wizard executable bits differ: {left} and {right}")
+        if not filecmp.cmp(left, right, shallow=False):
+            raise AssertionError(f"Wizard file contents differ: {left} and {right}")
+    print(f"Compared {len(files)} wizard inputs in {build} and {install}")
+    for directory in (build, install):
+        check_directory(directory, smoke=True)
+    with tempfile.TemporaryDirectory(prefix="vul-wizard-install-") as tmp:
+        copy = Path(tmp)
+        for name in files:
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(install / name, copy / name)
+        check_cases(copy)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path, help="test just this build or installation directory")
     args = parser.parse_args()
     build = FIXTURES.parents[1] / "build"
-    for directory in ([args.bin_dir.resolve()] if args.bin_dir else [build, build / "install"]):
-        check_directory(directory)
+    if args.bin_dir:
+        check_directory(args.bin_dir.resolve())
+    elif os.environ.get("VUL_REGRESSION_LEVEL") == "lite":
+        check_lite(build)
+    else:
+        for directory in (build, build / "install"):
+            check_directory(directory)
 
 
 if __name__ == "__main__":

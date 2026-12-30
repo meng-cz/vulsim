@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Exercise STAGED_PIPELINE timing, callback order, visibility and diagnostics."""
 import argparse
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 from generator_trace import check_timeline
 from tools.cxx import compiler, verilator_env
+from tools.parallel import dispatch, job_limit
+from tools.pipeline_checks import check_staged_pass, scheduled_backends
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "regression/staged_pipeline_cases"
@@ -20,6 +25,35 @@ POSITIVE = {
     "registered": ROOT / "example/staged_pipeline",
     **{main.parent.name: main.parent for main in sorted(CASES.glob("*/Main.utb"))},
 }
+
+# Reviewed shared parser/scheduler diagnostics only. The first case for each
+# code is the fixed hardware representative. New cases (even for a known code)
+# and backend-specific errors stay on every enabled backend.
+SHARED_DIAGNOSTICS = {
+    "E_SP_POS": ("late_state", "outside", "inside_tick", "before_first", "after_last", "inside_stage"),
+    "E_SP_NAME": ("adjacent_clash", "duplicate", "shadow"),
+    "E_SP_SCOPE": ("skip_ireg", "skip_stage", "early_oreg", "cross_state", "reset_item", "reset_call"),
+    "E_SP_IN": ("in_as_resp", "write_input", "field_write", "bit_write", "mixed_args"),
+    "E_SP_OUT": ("drive_ovalid", "read_output", "compound", "out_as_arg", "field_compound",
+                 "chain", "drive_resp"),
+    "E_SP_ESCAPE": ("alias", "address", "unknown_alias"),
+    "E_SP_DEF": ("wrong_slot", "clobber_slot", "missing_leaf", "early_return", "flush_missing",
+                 "failed_resp", "missing_oreg", "failed_after_write"),
+    "E_SP_CONTROL": ("state_element", "wrong_control", "external_stage", "unknown_gate", "runtime_gate"),
+    "E_SP_PORT": ("unbound_driver", "duplicate_port", "overlap_port", "cross_stage_port",
+                  "lambda_double", "loop_port", "duplicate_state_write"),
+    "E_SP_ENTRY": ("switch_entry", "unguarded_push", "shadowed_ready", "double_push", "ternary_push",
+                   "disjunct_push", "many_pushers", "bypass_ireg", "consume_direct"),
+    "E_SP_ORDER": ("immediate_push", "priority_inversion", "order", "cycle_overwrite", "unused_arg"),
+    "E_SP_CYCLE": ("resp_cycle", "cycle", "cycle_brace", "stall_cycle", "kill_cycle", "arg_cycle"),
+}
+
+
+def lite_sim_only(cases):
+    # If a representative disappears or changes code, retain the whole group.
+    return {name for code, (representative, *others) in SHARED_DIAGNOSTICS.items()
+            if cases.get(representative) == code for name in others if cases.get(name) == code}
+
 
 # Every mutation has a separately executed positive counterpart. Keep the faulty
 # line in real context, including fields, request signatures and neighbouring stages.
@@ -194,10 +228,12 @@ SERVICE(wait_for_ack, ready=true) {}""", setup="issue(1U);")
     return cases
 
 
-def run(command, error=None, cwd=ROOT, env=None):
+def run(times, phase, command, error=None, cwd=ROOT, env=None):
+    start = time.monotonic()
     result = subprocess.run(command, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    times["diagnostics" if error else phase].append(time.monotonic() - start)
     if error:
-        matched = (result.returncode > 0 and error in result.stdout
+        matched = (result.returncode > 0 and re.search(rf"\b{re.escape(error)}\b", result.stdout)
                    and re.search(r"\.vul(?::| Line )\d+:\d+", result.stdout))
     else:
         matched = result.returncode == 0
@@ -246,50 +282,89 @@ def direct_trace():
     return signals
 
 
-def check(case, out, tool, backend, error, quick):
-    flags = ["--circt"] if backend == "circt" else []
-    trace = direct_trace() if backend == "sim" and case.name == "direct" else {}
-    if trace:
-        flags += ["--trace", ",".join(trace)]
-    run([tool, *flags, "-m", case / "Main.utb", "-o", out, "-f"], error)
-    status = error or "generated"
-    if not error and (not quick or backend == "sim" or case.name == "registered"):
-        log = run([out / "run.sh"], cwd=out, env=dict(os.environ, VUL_CXX=compiler()))
-        status = next((line for line in log.splitlines() if line.startswith(f"STAGED {case.name} PASS")), "")
-        if not status:
-            raise AssertionError(log)
-        status = status.replace(f"STAGED {case.name} PASS", "simulated", 1)
-        if trace:
-            check_timeline(out / "trace.vcd", trace)
-    if backend != "sim" and (not quick or case.name == "registered"):
-        # A hardware caller can wait for the combinational ready signal. Only
-        # TestMain would require the answer before its callbacks are evaluated.
-        release_error = None if case.name == "immediate_push" else error
-        run([tool, *flags, "-t", case / "Top.vul", "--release", "-o", out, "-f"], release_error)
-        release_status = release_error or "generated"
-        if not release_error:
-            generated = [p for p in out.rglob("*") if p.is_file()]
-            assert generated and all(p.suffix in (".sv", ".v") for p in generated), generated
-            top = re.search(r"^module\s+(\w+)\s*\(", (out / "top.sv").read_text(), re.MULTILINE)
-            assert top, "Missing release top module"
-            run(["verilator", "--lint-only", "--top-module", top[1], *sorted(generated)])
-            # Exercise the final release RTL independently of TestMain.
-            probe = case / "ReleaseProbe.sv"
-            if probe.is_file():
-                obj = out.parent / f"probe-{case.name}-{backend}"
-                run(["verilator", "--binary", "--timing", "-j", "1", "--Mdir", obj,
-                     "--top-module", "ReleaseProbe", probe, *sorted(generated)], env=verilator_env())
-                log = run([obj / "VReleaseProbe"])
-                assert f"STAGED {case.name} release PASS" in log, log
-                release_status = "simulated"
-        status += f", release {release_status}"
-    print("PASS", case.name, backend, status, flush=True)
+def incremental_sim_build():
+    # Match the generated build.sh fallback. Only prebuild if run.sh can
+    # reuse the result without compiling the model a second time.
+    if os.getenv("VULSIM_REBUILD") == "1" or not shutil.which("flock") or not shutil.which("make"):
+        return False
+    version = subprocess.run(["make", "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return version.stdout.startswith(b"GNU Make ")
+
+
+def simulate(out, backend, times):
+    env = dict(os.environ, VUL_CXX=compiler())
+    if backend == "sim":
+        if not incremental_sim_build():
+            return run(times, "compile+run", [out / "run.sh"], cwd=out, env=env)
+        run(times, "compile", ["bash", out / "build.sh"], cwd=out, env=env)
+        return run(times, "run", [out / "run.sh"], cwd=out, env=env)
+    # Let run.sh choose the generated top and the default compiler options.
+    run(times, "compile", [out / "run.sh"], cwd=out, env=dict(env, VULCOMP_DRIVER_MODE="build"))
+    return run(times, "run", [out / "run.sh"], cwd=out, env=dict(env, VULCOMP_DRIVER_MODE="run"))
+
+
+def check_release(case, work, generator, error, times):
+    # A hardware caller can wait for the combinational ready signal. Only
+    # TestMain would require the answer before its callbacks are evaluated.
+    if case.name == "immediate_push":
+        error = None
+    out = work / "release"
+    run(times, "generate", [*generator, "-t", case / "Top.vul", "--release", "-o", out, "-f"], error)
+    if error:
+        return error
+    generated = sorted(p for p in out.rglob("*") if p.is_file())
+    assert generated and all(p.suffix in (".sv", ".v") for p in generated), generated
+    top = re.search(r"^module\s+(\w+)\s*\(", (out / "top.sv").read_text(), re.MULTILINE)
+    assert top, "Missing release top module"
+    run(times, "lint", ["verilator", "--lint-only", "--top-module", top[1], *generated], cwd=work)
+    probe = case / "ReleaseProbe.sv"
+    if not probe.is_file():
+        return "generated"
+    # Exercise the final release RTL independently of TestMain.
+    obj = work / "probe"
+    run(times, "compile", ["verilator", "--binary", "--timing", "-j", "1", "--Mdir", obj,
+                           "--top-module", "ReleaseProbe", probe, *generated], cwd=work, env=verilator_env())
+    log = run(times, "run", [obj / "VReleaseProbe"], cwd=work)
+    return check_staged_pass(f"{case.name} release", log)
+
+
+def check_case(case, build, backends, error, quick, delegated):
+    times = defaultdict(list)
+    # Keep only the current workers' artifacts. Repeated --case selections
+    # also get separate directories, even when executing simultaneously.
+    with tempfile.TemporaryDirectory(dir=case.parent, prefix=f"out-{case.name}-") as tmp:
+        for backend in backends:
+            work = Path(tmp) / backend
+            work.mkdir()
+            hardware = backend != "sim"
+            generator = [build / ("vulrtlgen" if hardware else "vulsimgen")]
+            if backend == "circt":
+                generator.append("--circt")
+            results = []
+            if case.name == "direct" and hardware and backend in delegated:
+                print(f"DELEGATED direct {backend} driver to staged_pipeline", flush=True)
+            else:
+                out = work / "driver"
+                trace = direct_trace() if not hardware and case.name == "direct" else {}
+                flags = ["--trace", ",".join(trace)] if trace else []
+                run(times, "generate", [*generator, *flags, "-m", case / "Main.utb", "-o", out, "-f"], error)
+                status = error or "generated"
+                if not error and (not quick or not hardware or case.name in ("registered", "direct")):
+                    status = check_staged_pass(case.name, simulate(out, backend, times))
+                    if trace:
+                        check_timeline(out / "trace.vcd", trace)
+                results.append(status)
+            if hardware and (not quick or case.name == "registered"):
+                results.append("release " + check_release(case, work, generator, error, times))
+            if results:
+                print(f"PASS {case.name} {backend} {', '.join(results)}", flush=True)
+    return times
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--emit", type=Path, help="write projects and cases.tsv to a new directory")
-    parser.add_argument("--run", type=Path, default=ROOT, help="repository containing build/")
+    parser.add_argument("--run", type=Path, help="repository containing build/")
     parser.add_argument("--backend", choices=("sim", "rtl", "circt", "all"))
     parser.add_argument("--case", action="append", help="run only these cases (may repeat)")
     args = parser.parse_args()
@@ -300,18 +375,35 @@ def main():
     backends = ["sim", "rtl"] + (["circt"] if CIRCT else [])
     if args.backend and args.backend != "all":
         backends = [args.backend]
+    if not CIRCT and "circt" not in backends:
+        print("CIRCT skipped (VUL_REGRESSION_CIRCT=0)")
     quick = LITE and args.backend is None and not args.case
+    delegated = set() if args.backend or args.case or args.run else scheduled_backends()
+    build = (args.run or ROOT).resolve() / "build"
+    jobs = min(2, job_limit())
+    os.environ["MAKEFLAGS"] = (os.getenv("MAKEFLAGS", "") + " -j1").strip()
+    start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="vul-staged-") as tmp:
         root = Path(tmp)
         cases = write_cases(root)
+        sim_only = lite_sim_only(cases) if quick else set()
+        tasks = []
         for name in args.case or cases:
             if name not in cases:
                 parser.error("unknown case " + name)
-            for backend in backends:
-                if quick and name == "direct" and backend != "sim":
-                    continue  # regression/tools/lite.py runs both RTL drivers separately.
-                tool = args.run.resolve() / "build" / ("vulsimgen" if backend == "sim" else "vulrtlgen")
-                check(root / name, root / "out", tool, backend, cases[name], quick)
+            selected = ["sim"] if name in sim_only else backends
+            tasks.append((1, (root / name, build, selected, cases[name], quick, delegated)))
+        totals = defaultdict(list)
+        with ThreadPoolExecutor(jobs) as pool:
+            for _, times in dispatch(pool, check_case, tasks, jobs):
+                for phase, samples in times.items():
+                    totals[phase].extend(samples)
+    print(f"STAGED wall={time.monotonic() - start:.3f}s jobs={jobs} "
+          "(summed command times, sim run includes incremental build check)")
+    for phase in ("generate", "compile", "run", "diagnostics", "lint"):
+        print(f"STAGED {phase} count={len(totals[phase])} time={sum(totals[phase]):.3f}s")
+    if combined := totals["compile+run"]:
+        print(f"STAGED compile+run count={len(combined)} time={sum(combined):.3f}s (non-incremental sim)")
 
 
 if __name__ == "__main__":

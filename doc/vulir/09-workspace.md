@@ -75,16 +75,8 @@ if (plan.blockers().empty() && confirmChanges(plan.changes(), plan.gaps())) {
 
 文本前端可通过 `vulcpp::matchReload(before, after)` 恢复选择。优先按唯一图形来源匹配，其次要求来源单元、父级、子列表、种类和逻辑名一致且唯一。仅使用 `matched` 中的映射。对 `ambiguous` 或 `invalidated` 中的旧 ID 重新选择，不按序号恢复。
 
-## 重复查询和测量
+## 重复查询和索引失效
 
 同一修订内，ID 位置和结构关系按需要建立。成功写入、切换提供者、撤销或重做会让旧索引失效。批内命令只读取工作副本。连续修改用一次批处理提交，`editorStats()` 可核对索引建立次数和工作副本次数。
-
-```bash
-cmake --build build --parallel 4 --target vulir_bench
-build/vulir_bench 1000
-build/vulir_bench 10000
-```
-
-每次进程先预热，再记录 21 次末节点读取、反查、单改和批改十项的中位纳秒数，以及进程峰值驻留内存。测试源码见 [vulir_bench.cpp](../../regression/vulir_bench.cpp)。
 
 [目录](README.md) · [下一章](10-exchange.md)

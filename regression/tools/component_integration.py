@@ -328,12 +328,12 @@ def A54(ctx):
     assert result["events"] > 0 and result["backends"] == ctx.backends
 
 
-def check_component_guides(root, guide_dir):
+def check_component_guides(guide_dir):
     entry = guide_dir / "10-components.md"
     assert list(guide_dir.glob("10-*.md")) == [entry], guide_dir
     topics = sorted((guide_dir / "components").rglob("*.md"))
     assert {"usage", "examples", "bindings", "workflow", "stubs", "implementations",
-            "packages", "dev", "protocol-v1", "refactor-status"} <= {p.stem.partition("-")[2] for p in topics}
+            "packages", "dev"} <= {p.stem.partition("-")[2] for p in topics}
     index = re.findall(r"\[(\d+)\. [^\]]+\]\(components/([^)]+\.md)\)", entry.read_text())
     assert index == [(f"{i:02d}", p.name) for i, p in enumerate(topics, 1)], entry
     for i, topic in enumerate(topics, 1):
@@ -341,43 +341,23 @@ def check_component_guides(root, guide_dir):
         assert topic.name.startswith(f"{i:02d}-") and body.startswith(f"# {i:02d}. "), topic
         assert "](../10-components.md)" in body, topic
 
-    # The guide moves relative to the SDK, schemas and examples at build time.
-    pages = {entry, *topics, *root.glob("doc/component/*.md"),
-             *root.glob("example-component/**/README.md")}
-    for page in pages | set(guide_dir.glob("*.md")) | {root / "README.md"}:
-        if not page.is_file():
-            continue
-        for link in re.findall(r"\]\(([^() \n]+)\)", page.read_text()):
-            if link.startswith(("http://", "https://")):
-                continue
-            if page not in pages and not re.search(r"10-component|components/", link):
-                continue
-            path, _, anchor = link.partition("#")
-            target = page.parent / path if path else page
-            # A broken relative link in install/ can still find a copy in build/.
-            assert target.exists() and target.resolve().is_relative_to(root.resolve()), (page, link)
-            if anchor:
-                headings = re.findall(r"^#{1,6} (.+)$", target.read_text(), re.M)
-                slugs = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings}
-                assert anchor in slugs, (page, link)
-
 
 def A55(ctx):
-    install = ctx.root / "build/install"
+    from .documentation import check_documents
+
+    install = shutil.copytree(ctx.root / "build/install", ctx.tmp / "install", symlinks=True)
     for path in ["vulcomp","vulcomp-core","vulcomp_stub.py","sdk/vulcomp_sdk.py","sdk/vulcomp_vul.py",
                  "userguide/10-components.md",
                  "vulcomp_new.py", "vulcomp_config.py", "vulcomp_run.py", "vulcomp_dev.py", "vulcomp_common.py",
                  "vullib/vul_test.hpp", "doc/component/manifest.schema.json",
-                 "doc/component/protocol-v1.md", "doc/component/protocol-v1.schema.json",
-                 "doc/component/refactor-status.md", "doc/component/acceptance.json"]:
-        assert (install / path).is_file()
-    check_component_guides(ctx.root, ctx.root / "doc/userguide")
+                 "doc/component/protocol-v1.md", "doc/component/protocol-v1.schema.json"]:
+        assert (install / path).is_file(), path
+    check_component_guides(ctx.root / "doc/userguide")
     for root in (ctx.root / "build", install):
-        check_component_guides(root, root / "userguide")
+        check_component_guides(root / "userguide")
+    ctx.metrics.update(check_documents(ctx.root, install))
     listing = ctx.run(install / "vulcomp","list","-C",install / "example-component","--json",cwd=ctx.tmp)
     assert {x["module"] for x in json.loads(listing)} >= {"DelayLine","FIFO","BankedMemory","ReductionTree"}
-    for file in ("src/elaboration/session.cpp","tools/vulcomp","regression/generator_components_v1.py"):
-        assert file in (ctx.root / "index.ai.md").read_text()
 
 
 def A56(ctx):

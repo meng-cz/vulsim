@@ -17,7 +17,7 @@ function(vul_stage_assets target)
             if(input STREQUAL output)
                 continue()
             endif()
-            if(input STREQUAL source AND path MATCHES "^doc/(userguide/.*|component/[^/]+)[.]md$")
+            if(input STREQUAL source AND path MATCHES "^(doc/(userguide/.*|component/[^/]+)|example(-component)?/.*)[.]md$")
                 set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/relocate_guide_links.cmake")
                 add_custom_command(OUTPUT "${output}"
                     COMMAND "${CMAKE_COMMAND}" "-DSOURCE=${source}" "-DOUTPUT=${output}"
@@ -72,6 +72,9 @@ if(NOT VUL_BUILD_PROFILE STREQUAL "STATICIZER")
         example/* example-component/* doc/userguide/* doc/component/*)
     file(GLOB component_scripts CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" tools/vulcomp_*.py)
     list(FILTER examples EXCLUDE REGEX "/__pycache__/|[.]py[co]$")
+    # Historical acceptance records are repository-only. Keep the same
+    # staging target so its previous manifest retires both distributed copies.
+    list(REMOVE_ITEM examples doc/component/refactor-status.md doc/component/acceptance.json)
     vul_stage_assets(copy_project_dirs ${examples})
     vul_stage_assets(component_tools tools/vul_pipeline_profile.py tools/vulcomp ${component_scripts})
 

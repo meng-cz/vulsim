@@ -37,25 +37,19 @@ Top 先将输入保存到 `input_frame`。第 i 路在进入阵列前再延迟 i
 
 ## 运行与检查
 
-在仓库根目录构建工具后运行以下命令。
+在 FULL 构建的 `build/` 目录或独立安装包根目录执行。
 
 ```bash
-build/vulsimgen -m example/systolic_int8/Main.utb -f -o build/int8-sim
-bash build/int8-sim/run.sh
-build/vulrtlgen -m example/systolic_int8/Main.utb -f -o build/int8-rtl
-bash build/int8-rtl/run.sh
-build/vulrtlgen --circt -m example/systolic_int8/Main.utb -f -o build/int8-circt
-bash build/int8-circt/run.sh
+work=$(mktemp -d)
+main=example/systolic_int8/Main.utb
+./vulsimgen -m "$main" -o "$work/sim"
+"$work/sim/run.sh"
+./vulrtlgen -m "$main" -o "$work/rtl"
+"$work/rtl/run.sh"
+./vulrtlgen --circt -m "$main" -o "$work/circt"
+"$work/circt/run.sh"
 ```
 
 三个版本均应输出 `systolic_int8 PASS: 66 matrices, 1381 cycles`。测试台先检查 8 项 `(-128) × (-128)` 和 `(-128) × 127` 的累加结果 131072 和 -130048，再检查 64 组随机矩阵。每拍都按输入时刻和行列号计算参考值，核对全部 16 个输出。
 
-[阵列专项](../../regression/generator_mesh.py) 直接检查生成文件。下表中的路径相对于各自的输出目录。
-
-| 文件 | 检查内容 |
-| --- | --- |
-| `sim/top/mesh.decl.hpp`、`sim/top.decl.hpp` | 1 个 PE 类、1 个含 16 个对象的连续数组，向右和向下各有 1 个共享包装函数 |
-| `sim/top/mesh.sv` | 1 个 PE 模块定义，两个 10 位输入寄存器各保存 8 位数据和 2 位标记，乘积为 16 位，累加寄存器为 32 位 |
-| `sim/top.sv` | 16 个 PE 实例，12 条横向和 12 条纵向连接，108 位输入延迟寄存器，512 位矩阵快照 |
-
-在 C++ 仿真中，每个 PE 用自己在数组中的下标调用父模块的包装函数。除了最右列和最下行，两个方向分别通过下标加 1、加 4 访问邻居。边界端口使用对应的行号或列号。阵列专项还会临时生成 8×8 的仿真工程，确认对象数增加到 64 后，包装函数仍然只有 2 个。
+从更小的阵列开始理解数据传递，可先看 [2×2 脉动阵列](../systolic2d/README.md)。

@@ -66,19 +66,21 @@ TICK_IMPL() {
 | 已占用 | `free_first` | 是 | 是 | 0 |
 | 已占用 | `alloc_first` | 否 | 是 | 1 |
 
-编号池只记录占用状态。若外部可能在编号复用后送达旧响应，调用方还需检查事务的代次，避免误归还新事务的编号。RTL 使用占用位图和优先选择逻辑，容量和分配端口数越大，选择逻辑的开销越高。
+编号池只记录占用状态。若外部可能在编号复用后送达旧响应，调用方还需检查事务的代次，避免误归还新事务的编号。容量和分配端口数越大，硬件选择逻辑的开销越高。
 
-## 14.4 调度示例与回归测试
+## 14.4 调度示例
 
-[调度示例](../../example/priority_dispatch/Dispatch.vul) 将申请时的优先级保存在寄存器里，下一周期分配成功后，将优先级和槽号一起送入 [PRIORITYMAP](13-priorityqueue.md)。任务出队后归还槽号。示例的运行命令见[第 13 章](13-priorityqueue.md)。
+[调度示例](../../example/priority_dispatch/Dispatch.vul) 将申请时的优先级保存在寄存器里，下一周期分配成功后，将优先级和槽号一起送入 [PRIORITYMAP](13-priorityqueue.md)。任务出队后归还槽号。
 
-[编号池回归](../../regression/idpool/Main.utb) 使用 `std::set` 保存空闲编号，检查三分配两归还、轮转回绕、重复归还、越界编号及单槽位冲突。在仓库根目录构建工具后运行以下命令。
+在 FULL 构建的 `build/` 目录或独立安装包根目录执行。若要运行 CIRCT 路线，可重新执行整段命令，并将 `./vulrtlgen` 换成 `./vulrtlgen --circt`。
 
 ```bash
-build/vulsimgen -m regression/idpool/Main.utb -f -o build/idpool-sim
-build/idpool-sim/run.sh
-build/vulrtlgen -m regression/idpool/Main.utb -f -o build/idpool-rtl
-build/idpool-rtl/run.sh
+work=$(mktemp -d)
+main=example/priority_dispatch/Main.utb
+./vulsimgen -m "$main" -o "$work/sim"
+"$work/sim/run.sh"
+./vulrtlgen -m "$main" -o "$work/rtl"
+"$work/rtl/run.sh"
 ```
 
-使用 `vulrtlgen --circt` 可验证 CIRCT 路径。
+在[测试台](../../example/priority_dispatch/Main.utb)的输出中，只看 `valid=1` 的行，槽号依次为 1、2、0、1。槽号 1 首次执行时优先级为 7，归还后分配给重试的任务，再次执行时优先级为 5。

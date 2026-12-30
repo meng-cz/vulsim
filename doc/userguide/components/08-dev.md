@@ -20,7 +20,7 @@ build/vulcomp ide FIFO -C example-component --backend sim --json
 - `complete` 返回参数模式与 `items`。根据当前绑定提供实例声明、导出值与类型、子服务、查询、请求和异步连接片段。可在编辑器中输入 `vul-FIFO` 筛选。改变参数、类型或选项后重新生成，尤其是有条件端口的包。
 - 缺省模式 `diagnose` 调用接口前端，适合保存时触发。附加 `--backend sim` 或 `--backend rtl` 时再展开选中的实现。需要执行脚本时仍要显式授权。调用失败返回非零状态，JSON 的 `diagnostics` 包含错误码、原始原因及可取得的文件、行、列和 JSON 路径，行列从 1 开始。仅预览接口时需查看 `complete`，尚待连接推断的字段在上层工程中验证。编辑尚未写完的清单时，直接指定包目录，库索引会跳过无法解析的文件。
 
-原生工具从同一份 Schema 提取清单字段名。比如把 `when` 写成 `whne` 时，诊断将指向 `$.implementations[0].whne` 并建议使用 `when`。根对象和新版实现规则允许 `x-组织名` 与 `extensions` 承载元数据。参数配置和回归矩阵分别通过 `--config` 和 `tests/matrix.json` 管理。
+工具会提示未识别的清单字段。比如把 `when` 写成 `whne` 时，诊断将指向 `$.implementations[0].whne` 并建议使用 `when`。要附加自定义元数据，请使用[清单扩展字段](../../component/protocol-v1.md#清单)。参数配置和回归矩阵分别通过 `--config` 和 `tests/matrix.json` 管理。
 
 ## 调试生成器
 

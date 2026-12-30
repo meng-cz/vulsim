@@ -3,11 +3,11 @@
 from pathlib import Path
 import os
 import shutil
-import re
 import subprocess
 import tempfile
 
 from tools.cxx import compiler, compiler_env
+from tools.pipeline_checks import check_pipeline, scheduled_backends
 
 LITE = os.environ.get("VUL_REGRESSION_LEVEL") == "lite"
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,40 +36,23 @@ def generate(tool, case, output, success=True, circt=False):
 with tempfile.TemporaryDirectory(prefix='vul-pipeline-') as directory:
     base = Path(directory)
     for latency in ((1,) if LITE else (1, 2, 3, 4, 8)):
+        delegated = scheduled_backends() if latency == 3 else set()
+        local = {backend: tool for backend, tool in BACKENDS if backend not in delegated}
+        if delegated:
+            print(f"pipeline latency={latency} checked by outer projects: {','.join(sorted(delegated))}")
+        if not local:
+            continue
         case = base/f'case{latency}'
         shutil.copytree(FIXTURE, case)
         header = case/'header.uh'
         header.write_text(header.read_text().replace('CONFIG(LATENCY, 3)', f'CONFIG(LATENCY, {latency})'))
-        for backend, tool in BACKENDS:
+        for backend, tool in local.items():
             out = base/f'{backend}{latency}'
             generation_log = generate(tool, case, out, circt=(backend == 'circt'))
-            if not LITE:
-                log = run([out/'run.sh'])
-                assert f'PIPELINE PASS latency={latency}' in log, log
-            if backend != 'sim':
-                sv = (out/'sim/top.sv').read_text()
-                assert 'begin : __vul_pipeline_transform' in sv
-                assert 'begin : __vul_pipeline_copy' in sv
-                assert 'resetvalue_output' not in sv and 'resetvalue_ovalid' not in sv
-                assert '__vul_pipeline_reset_' not in sv
-                assert '__vul_pipeline_q_output <= 80\'h' in sv
-                assert 'oreg_reset output vector<uint64_t>=' in (out/'sim/top.sv.dbg').read_text()
-                assert "__vul_pipeline_q_ovalid = 1'b0" in sv
-                assert 'wen_output' not in sv
-                pipeline_sources = list((out/'sim').glob('*.pipeline_transform.cpp'))
-                assert len(pipeline_sources) == 1, pipeline_sources
-                pipeline_source = pipeline_sources[0].read_text()
-                assert 'bool __vul_port_ovalid;' in pipeline_source
-                assert '__vul_value_ovalid' not in pipeline_source
-                assert not re.search(r'__vul_port_ovalid\s*=', pipeline_source)
-                if backend == 'rtl':
-                    assert len(re.findall(r'logic rtlzz_valid_s\d+;', sv)) == latency-1
-                else:
-                    assert ', CIRCT' in generation_log
-                if latency > 1:
-                    assert 'always_ff' in sv
-                    assert 'internal_stages=' in (out/'sim/top.sv.dbg').read_text()
-        print(f'PASS pipeline latency={latency}, sim+native' + ('+circt' if CIRCT_ENABLED else ' (CIRCT skipped)'))
+            run_log = None if LITE else run([out/'run.sh'])
+            check_pipeline(out, backend, latency, generation_log, run_log)
+        print(f"PASS pipeline latency={latency}, {','.join(local)}"
+              + ("" if CIRCT_ENABLED else " (CIRCT skipped)"))
 
     case = base/'negative'
     case.mkdir()

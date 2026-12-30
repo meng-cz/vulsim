@@ -2,7 +2,9 @@
 
 预制件是可在多个工程中复用的模块，可以用单个泛型 `.vul` 文件、目录包或 `.vulcomp` 归档发布。使用者通过 `CHILD_INSTANCE` 实例化模块，按公开接口设置参数、连接端口。仿真与 RTL 可以共享一份 VUL 实现，也可以由工具按目标和参数选择不同实现。
 
-例如，在仓库根目录运行 `build/vulcomp inspect FIFO -C example-component --param DEPTH=16 --json`，即可查看深度为 16 的 FIFO 的参数和端口。在父模块中用 `CHILD_INSTANCE(FIFO, queue, PARAM(DEPTH)=16);` 声明实例。运行 `vulsimgen` 或 `vulrtlgen` 时，用 `-C example-component` 搜索整个库，或用 `-c example-component/FIFO` 直接指定这个包。
+以下专题中，以 `build/` 开头的命令从仓库根目录运行。使用独立安装包时，先进入包根目录，将这些命令中的 `build/` 换成 `./`。
+
+例如，运行 `build/vulcomp inspect FIFO -C example-component --param DEPTH=16 --json`，即可查看深度为 16 的 FIFO 的参数和端口。在父模块中用 `CHILD_INSTANCE(FIFO, queue, PARAM(DEPTH)=16);` 声明实例。运行 `vulsimgen` 或 `vulrtlgen` 时，用 `-C example-component` 搜索整个库，或用 `-c example-component/FIFO` 直接指定这个包。
 
 ## 在工程中使用预制件
 
@@ -17,9 +19,9 @@
 - [06. 接口与后端实现](components/06-implementations.md) — 编写 VUL、C++ 模型和 SystemVerilog 实现，处理周期契约和异步时钟域。
 - [07. 打包、清单与实现选择](components/07-packages.md) — 声明实现和依赖，配置生成器授权，打包发布。
 - [08. 开发工具](components/08-dev.md) — 配置编辑器，使用 Python 对象构建并调试泛型预制件，检查接口兼容性和迁移版本。
+- [09. 编写和调试预制件生成器](components/09-protocol-v1.md) — 授权脚本，用 [Python SDK](components/09-protocol-v1.md#python-sdk) 构造接口和行为，排查生成失败。
 
 ## 参考资料
 
 - [预制件示例库](../../example-component/README.md) 按使用场景列出可运行的示例。
-- [09. 生成器文件协议 V1](components/09-protocol-v1.md) 提供 [Python SDK 结构化构造示例](components/09-protocol-v1.md#python-sdk)，并说明请求、响应与缓存。格式定义见[包清单 Schema](../component/manifest.schema.json) 和[生成器协议 Schema](../component/protocol-v1.schema.json)。
-- [10. 重构验收记录](components/10-refactor-status.md) 汇总功能覆盖、回归结果和复现步骤，另附[机器可读的验收数据](../component/acceptance.json)。
+- [生成器文件协议 V1](../component/protocol-v1.md) 定义请求、响应和包内容摘要。格式见[包清单 Schema](../component/manifest.schema.json) 和[生成器协议 Schema](../component/protocol-v1.schema.json)。

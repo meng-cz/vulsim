@@ -4,21 +4,9 @@
 
 `vulcpp2ir` 把一个 VulCPP 文件或工程的声明树写入 UTF-8 编码的 `.vulir.json`。接收程序只需链接 `vulir_document`，就能查看有序声明、表达式、行为代码、来源和所有 `WHEN`、`VERSION` 分支。转换时不求值、不展开实例、不调度，也不执行组件生成器。
 
-## 构建和导出
+## 命令行模式
 
-在 Linux 上准备 CMake 3.20 以上版本、支持 C++20 的编译器和构建工具。独立配置使用仓库随附的 JSON 头文件，无需 LLVM、Clang 开发包或子模块。在仓库根目录运行以下命令。
-
-```bash
-cmake -S . -B build-frontend -DVUL_BUILD_PROFILE=FRONTEND
-cmake --build build-frontend --target vulcpp2ir --parallel 4
-build-frontend/vulcpp2ir -m example/prodcon/Main.utb -o build-frontend/prodcon.vulir.json
-build-frontend/vulcpp2ir --unit example/prodcon/Consumer.vul -o build-frontend/consumer.vulir.json
-build-frontend/vulcpp2ir --unit example-component/FIFO/interface.vul \
-    --role interface --package FIFO --unit-name FIFO --logical-path interface.vul \
-    --binding-out build-frontend/fifo.binding.json -o build-frontend/fifo.vulir.json
-```
-
-默认的 `FULL` 构建也会生成 `build/vulcpp2ir` 和 `build/install/vulcpp2ir`。运行 `--help` 可查看参数。每次转换选用以下一种模式，并用 `-o` 或 `--out` 指定输出文件。请预先创建父目录。输出不能覆盖本次已读取的任何源码，指向同一物理文件的符号链接和硬链接也会被拒绝。
+[独立前端和 FULL](../development/vulir.md#构建和导出)均提供 `vulcpp2ir`。运行 `vulcpp2ir --help` 可查看参数。每次转换选用以下一种模式，并用 `-o` 或 `--out` 指定输出文件。请预先创建父目录。输出不能覆盖本次已读取的任何源码，指向同一物理文件的符号链接和硬链接也会被拒绝。
 
 | 模式 | 输入与结果 |
 | --- | --- |
@@ -26,7 +14,7 @@ build-frontend/vulcpp2ir --unit example-component/FIFO/interface.vul \
 | 普通单元 | `--unit` 仅读取一个文件，省略 `entry`。按扩展名将 `.uh`、`.utb`、`.vul` 识别为头文件、测试台、模块，文件名 `interface.vul` 默认为组件接口。可用 `--role header\|harness\|module\|interface` 指定与扩展名匹配的角色。 |
 | 包单元 | `--unit` 配合 `--role`、`--package`、`--unit-name`、`--logical-path` 和 `--binding-out`，按指定逻辑名导出单元 Draft 和绑定。仅此模式需要 `sha256sum`。五种角色、实现 ID 和动态请求键见[包单元绑定](13-staticizer.md#包单元绑定)。 |
 
-工程模式按命令行目录、测试台 `PROJECT`、顶层 `PROJECT`、顶层文件所在目录的顺序查找 `header.uh` 或 `header/`。源码内的相对路径从声明所在文件的目录解析。取第一个包含头文件的目录，找不到头文件时取第一个存在的目录。先按依赖顺序装入头文件，再装入顶层和可选测试台，最后按模块名收集其余本地模块。头文件之间、模块文件之间分别按物理文件身份去重，符号链接和硬链接指向同一文件时只收集一次。显式选定的顶层优先保留，同名模块指向不同文件时报冲突。示例中的 prodcon 导出 5 个单元，含 Producer、Consumer 和顶层的两条连接。
+工程模式按命令行目录、测试台 `PROJECT`、顶层 `PROJECT`、顶层文件所在目录的顺序查找 `header.uh` 或 `header/`。源码内的相对路径从声明所在文件的目录解析。取第一个包含头文件的目录，找不到头文件时取第一个存在的目录。先按依赖顺序装入头文件，再装入顶层和可选测试台，最后按模块名收集其余本地模块。头文件之间、模块文件之间分别按物理文件身份去重，符号链接和硬链接指向同一文件时只收集一次。显式选定的顶层优先保留，同名模块指向不同文件时报冲突。[prodcon](../../example/prodcon/Main.utb) 导出 5 个单元，含 Producer、Consumer 和顶层的两条连接。
 
 全工程导出会检查未引用的本地模块。现有 `vulsimgen` 和 `vulrtlgen` 仍通过 `readProject` 按需查找子模块，命令行只接受原有源码入口。工程和普通单元在写入前执行 `checkSyntax`。包单元执行格式检查和按角色的单元校验。CLI 在目标目录写完并关闭临时文件后原子替换单个目标。包单元先写 Draft、复核输入后再写绑定。失败返回非零退出码，诊断写入标准错误。
 
@@ -81,7 +69,7 @@ build-frontend/vulcpp2ir --unit example-component/FIFO/interface.vul \
 
 [转换接口](../../src/vulcpp/convert.hpp)的 CMake 目标是 `vulcpp_to_vulir`。调用 `vulcpp::convertUnit(file, role)` 或 `vulcpp::convertProject(project_dir, top_file_path, main_file_path, search)`。角色和搜索信息可省略，未指定的工程路径传空字符串。`ConversionResult` 成功时通过 `value` 返回独立持有数据的 `Design`，失败时查看 `status`。普通单元和工程发布前依次检查 `checkSyntax(result.value->document)` 和 `encodeDraft(result.value->document)` 的结果。
 
-包单元使用 `vulcpp::convertPackageUnit(file, id)`，传入 [`vulir::binding::Identity`](../../src/vulir/unit_binding.hpp)。转换库验证单元，绑定文件的摘要及发布由 [CLI](../../tools/vulcpp2ir.cpp) 负责。下例读取带工程语法检查的文档。
+包单元使用 `vulcpp::convertPackageUnit(file, id)`，传入 [`vulir::binding::Identity`](../../src/vulir/unit_binding.hpp)。转换库验证单元，绑定文件的摘要及发布由 [CLI](../../tools/vulcpp2ir.cpp) 负责。
 
 接收程序只链接 `vulir_document`，使用 `vulir/draft.hpp`。例如以下函数接收完整文件字节，成功后才替换输出文档。
 
@@ -100,6 +88,4 @@ vulir::Diagnostic readDesign(std::string_view bytes, vulir::Document &out) {
 
 只保存 `Design.document`。文件中可能含源码路径和行为代码，但不含 `Environment`、查找器、历史、分析结果或外部资源内容。要编辑或展开设计，链接相应的[工程接口](README.md#选择链接目标)，用 `ReplaceDesign` 装入文档。ROM 的 `attrs.init` 保存 `asset` 槽名，宿主须补齐 `Environment.assets` 和所需的外部组件配置。要离线重放特定入口、实参和目标的构建，请使用[构建快照](07-snapshot.md)。
 
-## 验证
-
-在默认 `FULL` 构建后，从仓库根目录运行 `python3 regression/vulcpp2ir.py`。[回归](../../regression/vulcpp2ir.py)先等待 CLI 退出，再用[独立文档读取器](../../regression/vulir_document_reader.cpp)检查落盘文件，与[转换库的内存文档](../../regression/vulcpp_reference.cpp)逐字段核对。另一个[后端程序](../../regression/vulir_import.cpp)直接装入 prodcon 文档，检查展开结果及事务。
+[目录](README.md) · [上一章](09-workspace.md) · [下一章](11-build.md)

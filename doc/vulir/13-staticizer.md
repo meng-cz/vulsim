@@ -4,44 +4,7 @@
 
 在没有 VulCPP 解析器和生成后端的主机上，`vulir2static` 可以从完整工程 Draft、组件及资源封存一条路线。把候选目录交给对应的独立后端即可生成工程。
 
-## 三层构建
-
-各配置使用不同构建目录，均需 CMake 3.20+ 和 C++20。可以只保留本层实现和共享源码，具体文件见[裁剪清单](../../regression/vulir_static/profiles.py)。
-
-| 阶段与配置 | 入口和依赖 | 可以移除的源码 |
-| --- | --- | --- |
-| 前端 `FRONTEND` | `vulcpp2ir` 链接 `vulcpp_to_vulir`、文档库和基础库。使用随附的 JSON 头文件。仅导出绑定时调用 Linux `sha256sum` | Core、静态读写、中间层、后端和 RTLzz。无需 LLVM 或 OpenSSL |
-| 中间层 `STATICIZER` | `vulir2static` 经 Draft 宿主链接 `vul_staticizer`，后者依赖 `vulcore` 和 `vulstatic_reader`。需 LLVM/Clang 18、OpenSSL Crypto 和 libxml2 开发包 | `src/vulcpp/`、`src/vcpp.*`、组合宿主、后端装配、`src/simgen/`、`src/rtlgen/`、RTLzz 和回归源码 |
-| 后端 `STATIC_SIM` 或 `STATIC_RTL` | `vulstatic_sim` 或 `vulstatic_rtl` 链接读包、装配与生成头文件的库。需 LLVM/Clang 18 和 OpenSSL Crypto 开发包，无显式 LibXml2 依赖，仅 RTL 需要 RTLzz | 前端、工程分析、组件选型、捕获和另一后端 |
-
-只读取和另存时使用 [READER](12-static.md#选择构建配置)，只需额外安装 OpenSSL Crypto。默认 `FULL` 组合各层。独立中间层和 FULL 都可构建 `copy_install_dir`，分发时保留 `install/` 中与工具相邻的 `vullib/`、`config/` 和 `sdk/`。
-
-## 导出工程与 FIFO 接口
-
-在仓库根目录执行。示例中 [typed_fifo](../../example/component_v1/typed_fifo/Main.utb) 的仿真选用 [FIFO](../../example-component/FIFO/manifest.json) 的 C++ 模型，只需预转换公开接口。包内的其他 VUL 实现没有被选中。
-
-```bash
-work=$(mktemp -d)
-cmake -S . -B "$work/front" -DVUL_BUILD_PROFILE=FRONTEND
-cmake --build "$work/front" --target vulcpp2ir --parallel 4
-cmake -S . -B "$work/mid" -DVUL_BUILD_PROFILE=STATICIZER
-cmake --build "$work/mid" --target vulir2static --parallel 4
-
-"$work/front/vulcpp2ir" -m example/component_v1/typed_fifo/Main.utb -o "$work/top.json"
-"$work/front/vulcpp2ir" --unit example-component/FIFO/interface.vul \
-  --role interface --package FIFO --unit-name FIFO --logical-path interface.vul \
-  --binding-out "$work/fifo.binding.json" -o "$work/fifo.vulir.json"
-
-"$work/mid/vulir2static" --ir "$work/top.json" --backend sim -C example-component \
-  --unit-binding "$work/fifo.binding.json" -o "$work/candidate"
-```
-
-第一步交接后可以移走本地工程和前端。仍需提供 `top.json`、绑定文件及其指向的单元 Draft、组件包和实际使用的资源。中间层按清单选型、校验包和原文件字节，仅读取预转换的单元声明，不解析 VulCPP 文本，也不会启动前端。捕获完成后，第二步交接只需复制整个 `candidate/`。可以使用[单后端客户端](12-static.md#选择构建配置)，或在有 FULL 构建的主机上执行以下命令。
-
-```bash
-build/vulbuild --static "$work/candidate" -o "$work/out"
-"$work/out/run.sh"
-```
+前端交付工程 Draft、绑定文件及其指向的单元 Draft，宿主还须提供组件包和实际使用的资源。中间层按清单选型、校验包和原文件字节，仅读取预转换的包单元声明，不解析 VulCPP 文本，也不会启动前端。构建和交接示例见[三层构建](../development/vulir.md#三层构建)。
 
 ## 选择路线与资源
 
@@ -64,7 +27,7 @@ build/vulbuild --static "$work/candidate" -o "$work/out"
 
 ## 包单元绑定
 
-普通 `--unit` 按文件名取名。上例额外给出 `--role`、`--package`、`--unit-name`、`--logical-path` 和 `--binding-out`，使 `interface.vul` 导出为名为 `FIFO` 的接口。用 `--unit` 传实际文件，`--logical-path` 传包内逻辑路径。每份单元 Draft 只含一个单元，无工程入口。
+普通 `--unit` 按文件名取名。例如，`vulcpp2ir` 额外指定 `--role`、`--package`、`--unit-name`、`--logical-path` 和 `--binding-out`，可将 `interface.vul` 导出为名为 `FIFO` 的接口。用 `--unit` 传实际文件，`--logical-path` 传包内逻辑路径。每份单元 Draft 只含一个单元，无工程入口。
 
 | `--role` | `--unit-name` 和 `--logical-path` | `--implementation` |
 | --- | --- | --- |
@@ -84,7 +47,7 @@ build/vulbuild --static "$work/candidate" -o "$work/out"
 
 ## 动态接口和生成实现
 
-不知道需要哪些绑定时，可从零份绑定开始。给 `vulir2static` 指定 `--export-missing-unit DIR`。缺少匹配的包单元时，工具报告 `IR_PROVIDER`，在新目录中写出一份 `request.json` 和该单元的原始字节，**仍返回退出码 1，不发布候选**。把这两个文件交给前端，转换后追加一份 `--unit-binding`，换新请求目录再试。成功时返回 0 并写出候选，不创建该次请求目录。其他错误应按诊断处理。`vulbuild` 不接受这一选项。
+`vulir2static --export-missing-unit DIR` 允许从零份绑定开始。缺少匹配的包单元时，工具报告 `IR_PROVIDER`，在新目录中写出一份 `request.json` 和该单元的原始字节，**仍返回退出码 1，不发布候选**。每次最多导出一个缺失单元。成功时返回 0 并写出候选，不创建该次请求目录。其他错误应按诊断处理。`vulbuild` 不接受这一选项。
 
 `request.json` 的 `version` 为 1。`artifact` 指向同目录的 `unit.uh`（头文件）或 `unit.vul`，`sourceDigest` 是原始字节的 SHA-256。向前端传入 `--unit` 时使用实际文件，`--logical-path` 则取 `source`。其余身份字段与[绑定文件](#包单元绑定)同名。以 [GeneratedCounter](../../example-component/GeneratedCounter/manifest.json) 仿真为例。
 
@@ -94,106 +57,25 @@ build/vulbuild --static "$work/candidate" -o "$work/out"
 | 动态接口 | `interface`，`described/<KEY>.vul` | 中间层须获授权才能调用 `describe` 或使用其缓存。`semanticKey` 与路径中的 KEY 一致 |
 | 生成的 VUL 实现 | `implementation`，实际入口路径 | 中间层须获授权才能调用 `generate` 或使用其缓存。传递 `implementation` 和本次的 `semanticKey` |
 
-执行前审查[示例生成器](../../example-component/GeneratedCounter/generate.py)，准备 Python 3 和 SDK。用 `--trust DIR` 或 `--trust sha256:包摘要` 授权中间层。导出请求、提供单元绑定或命中缓存都不能代替授权。前端只转换交来的源码，离线后端只消费候选，两者都无需生成器授权。下例沿用[前面构建的两个独立工具](#导出工程与-fifo-接口)和 `$work`，由外部脚本逐次交接，无需 FULL。
+使用 `vulcpp2ir` 转换请求时，`--implementation ID` 和 `--semantic-key KEY` 分别对应 `implementation` 和 `semanticKey`。请求键为 64 位小写十六进制。若各请求的实现字节完全相同，可提供不带键的通用实现绑定，同一请求不能同时命中通用和专用绑定。
 
-```bash
-python3 - "$work" <<'PY'
-import hashlib, json, subprocess, sys
-from pathlib import Path
+中间层用 `--trust DIR` 或 `--trust sha256:包摘要` 授权已审查的生成器。导出请求、提供单元绑定或命中缓存都不能代替授权。前端和离线后端无需生成器授权。[GeneratedCounter 的仿真示例](../development/vulir.md#动态接口和生成实现)从零份绑定开始，前五次请求共涉及一份参数声明、两份接口和两份实现。第六次成功输出 `Valid sim` 和候选 ID。其他工程的请求数量随实际选型变化。
 
-work = Path(sys.argv[1])
-front, mid = work / "front/vulcpp2ir", work / "mid/vulir2static"
-pkg = Path("example-component/GeneratedCounter")
-draft, out = work / "counter.json", work / "counter-static"
-subprocess.run([front, "-m", pkg / "tests/Main.utb", "-o", draft], check=True)
-args = [mid, "--ir", draft, "--backend", "sim", "-c", pkg,
-        "--trust", pkg, "--cache", work / "cache", "-o", out]
-for i in range(6):
-    folder = work / f"request-{i}"
-    if folder.exists():
-        raise FileExistsError(folder)
-    result = subprocess.run([*args, "--export-missing-unit", folder])
-    if result.returncode == 0:
-        break
-    request = folder / "request.json"
-    if result.returncode != 1 or not request.is_file():
-        result.check_returncode()
-    r = json.loads(request.read_bytes())
-    unit = folder / r["artifact"]
-    if r["version"] != 1 or hashlib.sha256(unit.read_bytes()).hexdigest() != r["sourceDigest"]:
-        raise ValueError(request)
-    binding = work / f"binding-{i}.json"
-    cmd = [front, "--unit", unit, "--role", r["role"], "--package", r["package"],
-           "--unit-name", r["name"], "--logical-path", r["source"],
-           "--binding-out", binding, "-o", work / f"unit-{i}.json"]
-    for key, option in [("implementation", "--implementation"), ("semanticKey", "--semantic-key")]:
-        if key in r:
-            cmd.extend([option, r[key]])
-    subprocess.run(cmd, check=True)
-    args.extend(["--unit-binding", binding])
-else:
-    raise RuntimeError("GeneratedCounter did not produce a candidate")
-PY
-```
-
-本例预期前五次分别补齐一份参数声明、两份接口和两份实现，第六次输出 `Valid sim` 和 ID。其他工程所需次数随实际选型变化。请求键为 64 位小写十六进制，应逐份读取。若各请求的实现字节完全相同，可提供不带键的通用实现绑定，同一请求不能同时命中通用和专用绑定。见[动态组件回归](../../regression/vulir_static/units.py)。
-
-## 外部 CMake 工程
-
-将仓库放在外部工程的 `vul/`，在外部工程根目录执行 `cmake -S . -B build -DVUL_BUILD_PROFILE=STATICIZER` 和 `cmake --build build --target client --parallel 4`。只需链接一个目标。
-
-```cmake
-cmake_minimum_required(VERSION 3.20)
-project(StaticClient LANGUAGES CXX)
-add_subdirectory(vul)
-add_executable(client main.cpp)
-target_link_libraries(client PRIVATE vul_staticizer)
-```
-
-以下 `main.cpp` 读取不含外部组件的 prodcon Draft。依次传入工程 Draft、运行库目录和候选输出目录。
-
-```cpp
-#include "vulir/staticizer.hpp"
-#include "vulir/draft.hpp"
-#include <fstream>
-#include <iostream>
-#include <sstream>
-
-int main(int argc, char **argv) try {
-    if (argc != 4) return 2;
-    std::ifstream in(argv[1], std::ios::binary);
-    if (!in) return 1;
-    std::ostringstream bytes;
-    bytes << in.rdbuf();
-    auto draft = vulir::decodeDraft(bytes.str());
-    if (!draft.ok()) vulir::raiseDiagnostic(draft.status);
-    vulir::Project project;
-    auto change = project.execute(vulir::ReplaceDesign{vulir::Design{std::move(*draft.value)}});
-    if (!change.ok()) vulir::raiseDiagnostic(change.status);
-    vulir::BuildOptions options;
-    options.library = argv[2];
-    auto candidate = vulir::captureStatic(project.readRevision(), options);
-    vulir::saveStatic(candidate, argv[3]);
-    return vulir::loadStatic(argv[3]).id() == candidate.id() ? 0 : 1;
-} catch (const std::exception &error) {
-    std::cerr << error.what() << '\n';
-    return 1;
-}
-```
+## C++ 入口
 
 [`captureStatic`](../../src/vulir/staticizer.hpp) 接受 `Revision` 和可省略的 [BuildOptions](05-generation.md#配置生成器)。默认有测试台选仿真，否则选 RTL。要捕获 CIRCT，设置 `options.backend = VulComponentBackend::RTL`、`options.circt = true` 和 `options.config_dir`。使用预制件时先设置 `options.imports`，再调用 [`vulir::bindPackageUnits(options, paths)`](../../src/vulir/staticizer/bindings.hpp) 安装预转换读取器。外部客户端如需 SDK，可设置 `options.imports.options.sdk`。返回的 `StaticSnapshot` 拥有全部输入，移走原工程后仍可查询、保存和另存。
 
-## 诊断与复现
+完整客户端见[外部 CMake 工程](../development/vulir.md#外部-cmake-工程)。
+
+## 诊断
 
 失败时 CLI 返回非零并将原因写入标准错误。根据诊断中的包名、角色、路径、实现 ID、请求键和 JSON Pointer 定位。
 
-| 诊断 | 复现和处理 |
+| 诊断 | 条件与处理 |
 | --- | --- |
 | `IR_ENTRY` | 将单元 Draft 传给 `--ir`。改用带入口的工程 Draft |
 | `IR_IMPORT`、`IR_JSON` | 检查角色、路径、版本、重复 JSON 键和单元类型，按字段路径修正并重新导出 |
-| `IR_PROVIDER` | 从 [FIFO 捕获命令](#导出工程与-fifo-接口)去掉 `--unit-binding`，会报告缺少 `FIFO interface FIFO (interface.vul)`。按实际请求补齐匹配项 |
+| `IR_PROVIDER` | [FIFO 示例](../development/vulir.md#导出工程与-fifo-接口)未提供 `--unit-binding` 时报告缺少 `FIFO interface FIFO (interface.vul)`。按实际请求补齐匹配项 |
 | `IR_BIND` | 重复传入同一绑定，或将仿真包交给 RTL 后端。去重或改用匹配的后端 |
 | `IR_STALE` | 源码或 Draft 摘要不匹配，或捕获期间依赖发生变化，包括已选组件的 ZIP 归档被替换。固定输入后重新导出并捕获 |
 | `not trusted` | 核实组件来源和内容后按目录或包摘要授权，使用缓存时也要授权 |
-
-按[回归说明](../../regression/README.md#vulir-static-独立生成)复测组件、正式发布、物理隔离及三路线交接。

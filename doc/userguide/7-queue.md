@@ -11,7 +11,7 @@ VulCPP 提供了内置队列组件，支持：
 
 ## 7.1 组件定义
 
-可以通过以下宏在模块 hpp 文件中定义队列：
+可以通过以下宏在模块的 `.vul` 文件中定义队列：
 
 ```cpp
 // 定义一个单宽队列：深度为 depth，元素类型为 type
@@ -87,8 +87,7 @@ void clrnext();
 
 1. 入队请求与出队请求都在“下一周期提交”时更新队列状态。
 2. 同一提交点内，队列先处理出队，再处理入队。
-3. 清空请求在提交阶段最先执行，然后再执行出队/入队逻辑。
-4. 如果同周期既出队又入队，等价于先弹出再写入。
+3. `clrnext()` 优先级最高。若同周期还发起出队或入队请求，提交后队列仍为空。
 
 建议使用模式：
 
@@ -99,7 +98,7 @@ void clrnext();
 
 ## 7.5 `example/fifotest` 使用示例
 
-下面是仓库中单宽队列的典型用法。
+下面以随包的 [FIFO](../../example/fifotest/FIFO.vul) 和 [Reader](../../example/fifotest/Reader.vul) 为例说明单宽队列的用法。
 
 ### 7.5.1 队列定义与服务导出（`FIFO.vul`）
 
@@ -117,9 +116,9 @@ REGISTER(cycle, uint32_t) {
 }
 
 TICK_IMPL() {
-    cycle_setnext(cycle_get() + 1);
-    if (cycle_get() % 2 == 0) {
-        q.enqnext(cycle_get());
+    cycle.setnext(cycle + 1);
+    if (cycle % 2 == 0) {
+        q.enqnext(cycle);
     }
 }
 ```
@@ -134,10 +133,11 @@ TICK_IMPL() {
 ```cpp
 REQUEST(deq, handshake=true, RESP(uint32_t) data);
 REQUEST(output, ARG(uint32_t) data);
+REGISTER(cycle, uint32_t);
 
 TICK_IMPL() {
-    cycle_setnext(cycle_get() + 1);
-    if ((cycle_get() >> 1) % 2 == 0) {
+    cycle.setnext(cycle + 1);
+    if ((cycle >> 1) % 2 == 0) {
         uint32_t enq_data = 0;
         if (deq(enq_data)) {
             output(enq_data);

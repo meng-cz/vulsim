@@ -48,6 +48,26 @@ include(cmake/stage_assets.cmake)
         old = write("example-component/Foo/manifest.json", "{}\n")
         write("doc/userguide/nested/demo.md", "[a](../../../sdk/demo.py) [b](../../component/index.md)")
         write("doc/component/index.md", "[b](../userguide/nested/demo.md)")
+        write("example/case A/sub/README.md", "[guide](../../../doc/userguide/nested/demo.md#title)")
+        write("example-component/README.md", "[guide](../doc/userguide/nested/demo.md)")
+        protocol = ("doc/component/protocol-v1.md", "doc/component/protocol-v1.schema.json",
+                    "doc/component/manifest.schema.json")
+        history = ("doc/component/refactor-status.md", "doc/component/acceptance.json")
+        for name in (*protocol, *history):
+            write(name, name)
+
+        def check_docs(root):
+            assert (root / "userguide/nested/demo.md").read_text() == (
+                "[a](../../sdk/demo.py) [b](../../doc/component/index.md)")
+            assert (root / "doc/component/index.md").read_text() == "[b](../../userguide/nested/demo.md)"
+            assert (root / "example/case A/sub/README.md").read_text() == (
+                "[guide](../../../userguide/nested/demo.md#title)")
+            assert (root / "example-component/README.md").read_text() == "[guide](../userguide/nested/demo.md)"
+            for name in protocol:
+                assert (root / name).read_text() == name
+            for name in history:
+                assert (src / name).read_text() == name
+                assert not os.path.lexists(root / name)
 
         def configure():
             subprocess.run(["cmake", "-S", src, "-B", out, "-G", generator], check=True)
@@ -74,12 +94,29 @@ include(cmake/stage_assets.cmake)
             for tool in ("vulcpp2ir", "vulir2static", "vulbuild", "vulserver"):
                 assert os.access(root / tool, os.X_OK)
             assert os.access(root / "vulsimgen", os.X_OK)
-            assert (root / "userguide/nested/demo.md").read_text() == (
-                "[a](../../sdk/demo.py) [b](../../doc/component/index.md)")
-            assert (root / "doc/component/index.md").read_text() == "[b](../../userguide/nested/demo.md)"
+            check_docs(root)
             assert (root / old.relative_to(src)).is_file()
             (root / "example/local.txt").write_text("keep me")
             (root / "vulcomp_local.py").write_text("keep me")
+            (root / "doc/component/local.md").write_text("keep me")
+
+        # Simulate the previous FULL target's manifest, including the deleted
+        # chapter. Only previously managed files should disappear on upgrade.
+        manifest = out / "CMakeFiles/copy_project_dirs.files"
+        chapter = "userguide/components/10-refactor-status.md"
+        with manifest.open("a") as records:
+            for root in (out, package):
+                for name in (*history, chapter):
+                    path = root / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("obsolete")
+                    print(path, file=records)
+        configure()
+        build()
+        for root in (out, package):
+            check_docs(root)
+            assert not os.path.lexists(root / chapter)
+            assert (root / "doc/component/local.md").read_text() == "keep me"
 
         # A normal regression invocation also runs cmake -S/-B before building.
         def timestamps():
@@ -106,9 +143,13 @@ include(cmake/stage_assets.cmake)
         # Either copy must recover without reconfiguring the project.
         for missing in (out, package):
             (missing / "vulcomp").unlink()
+            (missing / "example/case A/sub/README.md").unlink()
+            (missing / protocol[0]).unlink()
             build()
             for root in (out, package):
                 check_vulcomp(root)
+                check_docs(root)
+                assert (root / "doc/component/local.md").read_text() == "keep me"
 
         old.unlink()
         write("example/case A/Main.utb", "changed\n")

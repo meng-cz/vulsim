@@ -1,14 +1,14 @@
 # 主项目回归测试
 
-**开发中每次修改后运行 `lite`，每个版本提交前运行 `full`。** 在仓库根目录执行 [regression.sh](../regression.sh)。脚本会先用 CMake 配置并构建工具，依赖安装见 [README](../README.md#测试环境依赖)。
+**开发中每次修改后运行 `lite`，每个版本提交前运行 `full`。** 在仓库根目录执行 [regression.sh](../regression.sh)。脚本会先用 CMake 配置并构建工具，依赖安装见 [README](../README.md#依赖)。
 
 | 命令 | 使用时机 | 检查范围 |
 | --- | --- | --- |
 | `bash regression.sh` | 每次修改后 | 默认遍历全部回归工程，检查生成、接口和代表性行为 |
-| `bash regression.sh full` | 每个版本提交前 | 包含 `lite`，并执行全部语法、诊断、集成和长周期测试 |
+| `bash regression.sh full` | 每个版本提交前 | 运行所有工程的全部已选后端，执行完整诊断、集成和长周期测试 |
 | `bash regression.sh --help` | 查询参数 | 显示用法，不构建工程 |
 
-也可显式指定 `lite`、`--lite` 或 `--full`。一次只能选择一个级别。两个级别都自动收集 `regression/*.py` 和 `regression/*/Main.utb`，默认检查 C++ 仿真、原生 RTL 和 CIRCT RTL 三条路径。
+也可显式指定 `lite`、`--lite` 或 `--full`。一次只能选择一个级别。两个级别都按 `regression/*.py` 收集专项，按 `regression/*/Main.utb` 收集工程。每个专项算一项，每个工程按后端各算一项，默认启用 C++ 仿真、原生 RTL 和 CIRCT RTL。更深层的测试台和其他文件名由相应专项或 [VULIR 矩阵](#直接构建服务生成与离线重放)收集。
 
 本地尚未配置 CIRCT 时，可以使用 `bash regression.sh --no-circt` 或 `bash regression.sh full --no-circt`。该选项同时跳过 Python 专项中的 CIRCT 检查。版本提交前请在配置好全部后端的环境中运行 `bash regression.sh full`。
 
@@ -22,11 +22,19 @@
 
 `lite` 和 `full` 共用并发上限 **`VUL_REGRESSION_JOBS`，未设置时固定为 4**。仅接受正整数，空值、零、负数和非数字会在构建前报错。上限不随 CPU 数量变化。要临时调整一次运行的上限，可执行 `VUL_REGRESSION_JOBS=2 bash regression.sh full`。设为 `1` 可串行排查问题。
 
-脚本先按该上限构建工具，再按同一上限调度 Python 专项和工程后端。组件子任务及流水线并行生成共用这份配额。普通任务内的 Make 和 CMake 构建按单作业运行。并发数按可同时执行的作业计算，不统计工具内部的辅助线程。
+脚本先按上限 `J` 构建工具，再由[调度器](tools/lite.py)按同一上限[预留名额](tools/parallel.py)。专项收到的 `VUL_REGRESSION_JOBS` 是本项配额，退出后归还。普通任务占一个名额，内部 Make 和 CMake 默认单作业。工具内部的辅助线程不计入并发数。
+
+| 优先调度的专项 | lite 配额 | full 配额 |
+| --- | --- | --- |
+| VULIR-Static | J ≤ 4 时占 1 个名额，J ≥ 5 时占 2 个名额 | J 的一半向上取整，最多 4 |
+| 显式分级流水线 | 扣除 Static 配额后，至少 1、最多 2 | 同 lite |
+| 服务与 BuildSnapshot | 1 | J 的一半向上取整，最多 4 |
+
+J 为 1 时全部串行。J 大于 1 时，组件验收取 J 的一半向上取整，至少 2 个名额。流水线延迟配置最多占 2 个名额。分级流水线按用例并发，输出目录按用例和后端隔离。Static 先执行矩阵，再执行扩展检查，最后在 `full` 中把本项配额交给隔离构建。日志分阶段报告耗时，分级流水线的命令累计时间含并发重叠。
 
 同一工作树中，主仓库与 RTLzz 的回归脚本从配置前到测试结束共用 `build/.regression.lock`。无论同级重跑、交叉启动 `lite` 和 `full`，还是使用 `--no-circt`，后启动的回归都会立即返回非零状态，不排队、不改写已有日志。进程退出后系统释放锁，无需删除锁文件。手工构建和单独复现用例也请避开正在运行的回归。
 
-可用 `python3 regression/tools/test_parallel.py` 在临时目录检查并发上限、两级调度与锁冲突。该测试使用模拟构建命令，不会改写工作树的构建产物。
+可用 `python3 regression/tools/test_parallel.py` 在临时目录检查 1、4、16 个名额下的任务调度、目录隔离、委托与失败传播，以及回归锁冲突。该测试使用模拟构建命令，不会改写工作树的构建产物。
 
 ## Verilator 环境
 
@@ -47,11 +55,14 @@ realpath "$(verilator --getenv VERILATOR_ROOT)/include/verilated_types.h"
 
 | 路径 | lite | full |
 | --- | --- | --- |
-| C++ 仿真 | 编译并运行所有工程。冒烟工程和流水线空泡工程运行短序列，流水线回调工程逐周期检查握手和调用顺序，其他工程用 `-O0` 加快编译，保留原有测试输入 | 所有工程使用生成的 `run.sh`，冒烟工程增加随机和穷举输入 |
-| 原生 RTL、CIRCT RTL | 冒烟、流水线空泡、流水线回调、显式分级流水线和宽算术拆分工程运行短序列仿真，分频阵列、时钟调度和跨域转接工程执行完整序列。其余工程使用 Verilator 生成模型，按模型头文件编译检查实际 C++ 驱动，检查端口访问和类型是否匹配 | 所有工程编译、链接并运行 Verilator 模型，检查周期行为 |
-| Python 专项 | 运行全部脚本。声明、实例数组、流水线和预制件专项减少重复仿真或配置组合，保留生成、结构和诊断检查 | 运行全部配置、负例和仿真 |
+| C++ 仿真 | 所有工程编译运行。下行列出的 RTL 仿真工程也用生成的 `run.sh`，其余用 `-O0` 编译 `main.cpp` | 所有工程使用生成的 `run.sh`，冒烟工程增加随机和穷举输入 |
+| 原生 RTL、CIRCT RTL | 冒烟、流水线空泡、流水线回调、显式分级流水线、宽算术拆分、分频阵列、时钟调度和跨域转接工程运行仿真。其余工程用 Verilator 生成模型，按模型头文件检查实际驱动的端口和类型 | 所有工程编译、链接并运行 Verilator 模型，检查周期行为 |
+| Python 专项 | 执行所有入口。分级流水线按共享错误码选 RTL 代表，向导核对副本后运行一次完整样本与错误检查 | 执行所有入口。分级流水线检查全部反例和独立发布，向导在两处分别完整执行 |
+| 两套 VULIR 矩阵 | 选 prodcon、apiinline_proxy、typed_fifo，运行 prodcon | 递归收集所有测试台，服务矩阵运行 prodcon，Static 运行全部适用组合并做物理隔离 |
 
-[VULIR 专项](vulir.py) 随两级回归运行。构建后可从仓库根目录单独执行 `python3 regression/vulir.py`，需要 Clang++ 18、Verilator 和 make。接口说明见 [VULIR 工程接口](../doc/vulir/README.md)和[计数器示例](../doc/vulir/06-example.md)。
+## VULIR 专项
+
+[工程模型和生成检查](vulir.py)随两级回归运行。构建后可从仓库根目录单独执行 `python3 regression/vulir.py`，需要 Clang++ 18、Verilator 和 make。接口说明见 [VULIR 工程接口](../doc/vulir/README.md)和[计数器的状态与输出](../doc/vulir/06-example.md)。完整程序和分层构建见 [VULIR 接入指南](../doc/development/vulir.md)。
 
 | 测试程序 | 检查内容 |
 | --- | --- |
@@ -63,6 +74,16 @@ realpath "$(verilator --getenv VERILATOR_ROOT)/include/verilated_types.h"
 | [vulir_project](vulir_project.cpp) | 直接链接两个后端，核对 `Editable`、`Valid`、`Buildable` 在草稿重载、切换入口、可达性约束、切换后端、配置失败、撤销和重做时的判定。[操作用例](vulir_operations.cpp) 验证自定义命令、独立工程、子树编辑、来源恢复、失败回滚与撤销重做。[生成用例](vulir_generation.cpp) 仅凭返回的字节与可执行文件名重建两份工程，并检查后端出错时不会返回部分文件。 |
 
 脚本运行重建的 C++ 工程和 Verilator 工程，检查 8 位计数器均读出 `254 255 0 1`。它还比较文本与手工设计生成的计数器 RTL，比较前仅统一逻辑文件在临时目录中的路径。最后运行 prodcon 和混合 ARG/RESP 示例，逐拍检查握手、提交和响应结果。
+
+### 编辑器基准
+
+[编辑器基准](vulir_bench.cpp)单独运行。每种规模启动一个进程，分别测量末节点读取、反查、单项修改和批量修改十项。每项预热一次，取 21 次测量的中位数，时间单位为纳秒。进程峰值驻留内存以 KiB 计。索引失效规则见[编辑器工作区](../doc/vulir/09-workspace.md#重复查询和索引失效)。
+
+```bash
+cmake --build build --parallel 4 --target vulir_bench
+build/vulir_bench 1000
+build/vulir_bench 10000
+```
 
 ### VulCPP 转换与独立读回
 
@@ -80,7 +101,9 @@ realpath "$(verilator --getenv VERILATOR_ROOT)/include/verilated_types.h"
 
 ### 直接构建、服务生成与离线重放
 
-[多路线回归](tools/design_routes.py)需要 [FULL 工具链](../doc/vulir/11-build.md)。[回归入口](design_routes.py)在 `lite` 检查 prodcon、apiinline_proxy 的 ROM 和 typed_fifo 的预制件，`full` 递归遍历 `example`、`regression` 下的全部 `*.utb`，包括子目录和非 `Main.utb` 入口。日志在 `build/regression/{lite,full}/design_routes.py.log`。也可以在仓库根目录直接运行矩阵或复测单例。
+[服务矩阵](design_routes.py)与 [Static 矩阵](vulir_static.py)需要 [FULL 工具链](../doc/development/vulir.md#安装与直接生成)。两者[共用工程发现、选择和变体定义](tools/design_routes.py)。`lite` 检查 prodcon、apiinline_proxy 的 ROM 和 typed_fifo 的预制件，`full` 递归遍历 `example`、`regression` 下的全部 `*.utb`，包括子目录和非 `Main.utb` 入口。每个矩阵按工程并发，工程内各变体和后端串行，同一矩阵内的 MainWide 和 MainNarrow 不同时构建。两套矩阵各自生成直接构建基准、离线读回并比较，互不依赖。
+
+服务矩阵日志在 `build/regression/{lite,full}/design_routes.py.log`。直接运行 `regression/design_routes.py` 默认选 lite 工程，下列 `tools/` 入口默认选全部工程，`--case` 可重复指定。
 
 ```bash
 python3 regression/tools/design_routes.py --jobs 4 --report build/design-routes.json
@@ -107,14 +130,14 @@ python3 regression/vulir_static.py --checks-only
 VUL_REGRESSION_LEVEL=lite python3 regression/vulir_static.py
 ```
 
-矩阵递归收集 `example` 和 `regression` 下所有 `*.utb`。从同一份 Draft 按路线执行直接生成、`vulbuild --ir … --emit-static` 正式冻结和 [`vulir2static` 独立捕获](../doc/vulir/13-staticizer.md)。前两者默认读取包内文本，独立捕获显式绑定预转换单元。候选与正式包逐项核对 ID、清单、所有文件字节和执行位，不归一化。
+Static 矩阵从同一份 Draft 按路线执行直接生成、`vulbuild --ir … --emit-static` 正式冻结和 [`vulir2static` 独立捕获](../doc/vulir/13-staticizer.md)。前两者默认读取包内文本，独立捕获显式绑定预转换单元。候选与正式包逐项核对 ID、清单、所有文件字节和执行位，不归一化。
 
-脚本删除含草稿、绑定、包、ROM、配置和运行库的临时工程。新进程在空工作目录加载候选，移除快照副本后才调用后端。对照直接生成的工程逐文件检查输出路径、执行位和内容，沿用多路线回归对源码位置和临时路径的归一化规则，排除可选的 `component-debug/` 源码副本。锁文件、组件编译顺序、时序和 ROM 参与比较。
+脚本删除含草稿、绑定、包、ROM、配置和运行库的临时工程。新进程在空工作目录加载候选，移除快照副本后才调用后端。对照直接生成的工程逐文件检查输出路径、执行位和内容。Static 不要求源码坐标，采用服务矩阵跨输入比较的调试文件规则，另排除可选的 `component-debug/` 源码副本。锁文件、组件编译顺序、时序和 ROM 参与比较。
 
 单独运行默认编译运行 prodcon、array1d、typed_fifo、component_variants、cdc 和 pipeline_requests，核对三路标准输出及 prodcon 的十行预期结果。`--run` 扩大到每个选中工程。`--matrix-only` 或 `--case` 只跑矩阵，可重复 `--case` 筛选工程。`--checks-only` 单跑扩展用例。`--jobs` 默认沿用 `VUL_REGRESSION_JOBS`，未指定时为 4。设置 `VUL_REGRESSION_CIRCT=0` 时跳过 CIRCT。
 
 - `lite` 检查 prodcon、apiinline_proxy、typed_fifo，编译运行 prodcon，另测样本、私有资源、反例、观测、FIFO 绑定和正式发布。
-- `full` 自动对全部工程执行相当于 `--run` 的检查，还覆盖私有模块、动态请求和 A01–A04 物理隔离。单独加 `--run` 不启动物理隔离。
+- `full` 自动对全部工程执行相当于 `--run` 的检查，还覆盖私有模块、动态请求和 A01–A04 物理隔离。单独加 `--run` 不启动物理隔离。要复现完整专项，执行 `VUL_REGRESSION_LEVEL=full python3 regression/vulir_static.py`。此级别的 `--checks-only` 也会执行物理隔离。
 
 报告按后端汇总 `PASS`、`FAIL`、`N/A`、`SKIP`。每行记录 `candidateId`、`publishedId`、禁用入口计数、执行过的运行结果或异常。`component_sim_only` 主矩阵与多路线回归一样显式绑定单文件实现，原包结果另列在 `simulation_package`，两种 RTL 路线须在直接构建、冻结和独立捕获时均拒绝并报告 `E_PROVIDER`，才记为不适用。失败时可查看 `build/regression/{lite,full}/vulir_static.py.log`，用 `--case` 或 `--checks-only` 复测。
 
@@ -126,6 +149,8 @@ VUL_REGRESSION_LEVEL=lite python3 regression/vulir_static.py
 | S09–S10 | 检查 CLI 参数互斥。组合消费者只链接 `vulstatic`，核对链接命令中的 VUL 库集合，用 `nm -C` 排除包装符号后检查前端、分析和捕获入口。[链接器包装](vulir_static/call_guards.py)覆盖 22 个跨目标文件调用点，任一命中即失败。Linux 构建此目标需要 `nm`、`c++filt` 和支持 `--wrap` 的链接器。 |
 | A05 | [组件绑定](vulir_static/units.py)检查五种角色、缺失或过期的绑定、错误实现和私有 ROM。扩展用例通过 [`--export-missing-unit`](../doc/vulir/13-staticizer.md#动态接口和生成实现) 从零份绑定开始转换动态单元，核对请求键、冷热缓存及授权，另用 FULL 对照正式包。 |
 | A06–A07 | [发布检查](vulir_static/publication.py)核对一次分析、候选零生成、正式发布一次读回和试生成、普通构建一次生成。注入生成失败并检查目录保护，另测版本选择、过期资源和结构错误。 |
+
+**S05 驱动头复现** 可运行 `python3 regression/vulir_static.py --checks-only`。各路径均检查生成结果、私有头、文件内容和执行位。`lite` 每路按默认选项编译运行显式绑定的离线产物（`bound-out`）。完整检查按后端分两组，源码（`reference`）和 Draft 快速编译，`bound-out` 和独立候选（`candidate-out`）使用默认构建。组内命令、环境和编译输入一致时只编译运行前者，否则分别执行。快速编译不读的 `.dbgmap`、`.signals` 仍单独比对。
 
 **三层物理隔离（A01–A04 及 A05 动态组件）** 可在 FULL 构建后单独运行。下面将 `DIR` 设为证据目录的父目录。
 
@@ -154,11 +179,31 @@ VUL_REGRESSION_JOBS=4 python3 regression/vulir_static/profiles.py
 
 旧格式、服务和裁剪构建仍由 [前端回归](vulcpp2ir.py)、[多路线回归](tools/design_routes.py)、[重放回归](vulir_replay.py)和[独立构建检查](vulcore_consumer/profiles.py)覆盖，按回归约定依次执行。
 
+### Static 固定样本和 Schema 再生成
+
+[样本脚本](vulir_static/sample.py)从当前工作树读取十份配置和运行库文件，生成 release RTL 的 Counter，核对[固定 ID](../doc/vulir/12-static.md#固定样本和格式维护)。若 ID 变化，先对照基准 `daecaa3` 的输入字节。生成 RTL 需要与样本匹配的 LLVM 18.1.3。
+
+```bash
+work=$(mktemp -d)
+python3 regression/vulir_static/sample.py "$work/counter"
+build/vulbuild --static "$work/counter" -o "$work/rtl"
+grep -F '[12:0] readValue__query__' "$work/rtl/top.sv"
+```
+
+修改[共享字段表](../src/vulir/static/records.hpp)后，用[生成程序](vulir_static/schema.cpp)更新 [Static Schema](../doc/vulir/static.schema.json)。只想核对时，用 `cmp "$work/static.schema.json" doc/vulir/static.schema.json` 替代复制命令。[静态快照专项](vulir_static.py)检查 Schema 字节、跨进程读写和损坏输入。
+
+```bash
+set -e
+work=$(mktemp -d)
+"${VUL_CXX:-clang++-18}" -std=c++20 -Isrc -Ithird_party regression/vulir_static/schema.cpp -o "$work/schema"
+"$work/schema" > "$work/static.schema.json"
+cp "$work/static.schema.json" doc/vulir/static.schema.json
+python3 regression/vulir_static.py
+```
+
 ### VULIR 跨进程重放与独立链接
 
-[编辑器基准](vulir_bench.cpp) 单独运行。用 `cmake --build build --parallel 4 --target vulir_bench` 构建，然后分别执行 `build/vulir_bench 1000` 和 `build/vulir_bench 10000`。每项预热一次后取 21 次中位数，峰值内存以 KiB 计。详见[工作区手册](../doc/vulir/09-workspace.md)。
-
-[重放回归](vulir_replay.py) 也由 lite 和 full 自动收集。默认使用 FULL 目录中的消费者。以下命令在[三个构建目录](../doc/vulir/07-snapshot.md)就绪后执行。
+[重放回归](vulir_replay.py) 也由 lite 和 full 自动收集。默认使用 FULL 目录中的消费者。以下命令在[三个构建目录](../doc/development/vulir.md#准备独立消费者)就绪后执行。
 
 ```bash
 export MAKEFLAGS=-j1 VUL_REGRESSION_JOBS=1
@@ -184,6 +229,30 @@ cat build-core/CMakeFiles/vulcore_consumer.dir/link.txt
 cat build/CMakeFiles/vul{sim,rtl}_consumer.dir/link.txt
 ```
 
+#### BuildSnapshot 历史验收
+
+以下为基线 `8237317` 的记录，供追溯旧结果。环境为 Linux、GCC 11.4.0、CMake 3.22.1、LLVM/Clang 18.1.8、Verilator 5.040、CIRCT `02f28db58`。
+
+| 编号 | 当时的检查与结果 |
+| --- | --- |
+| A1、A2 | `vulir_tests` 区分队列端和同名子实例端口。`vulir_project` 在同一设计上依次生成 8、13、8 位 RTL，检查请求和测试台实参来源及冲突。 |
+| A3 | `vulir_operations.cpp` 的 1000 节点批次一次测得 1775 微秒，整篇格式检查一次，修订递增一次，可一次撤销。 |
+| A4 | `vulir_generation.cpp` 的二进制、精确路径及缺失资源检查通过。重放区分 11 和 22，原始文件改为 33 后，旧快照仍生成 22。 |
+| A5、A6 | `VUL_REPLAY_CORE_BIN` 指向独立 CORE 的 14 组回归通过，包括六种输入的 SIM 和原生 RTL、发布 RTL 和 CIRCT。所有重放的组件 describe、generate、缓存命中均为 0。 |
+| A7 | 当时 MODEL 链接 `vulir_model` 和 `vul_common`。CORE 另链接 `vulcore`、Crypto、LibXml2、libclang、Clang 静态库和 LLVM。两个 FULL 消费者各自引入对应后端和 `vulgen_headers`，均未链接 `vuldriver` 或 `vulcpp_frontend`。裁剪源码的外部 CORE 与 FULL 的计数器摘要一致。当前模型通过 `vulir_model` 传递链接 `vulir_document`。 |
+
+首轮 lite 发现组件模板漏写维度，另一次测试在生成器重链接期间启动失败。补齐模板并在构建结束后重跑，最终开启 CIRCT 串行验收，R1 至 R7 通过，lite 与 full 均为 103/103（57 个回归入口）。
+
+## 其他工程与专项
+
+按改动选择专项。构建后在仓库根目录运行相应脚本，例如 `python3 regression/generator_query_api.py`。
+
+| 改动 | 入口 |
+| --- | --- |
+| 扫描和声明 | [词法边界与源码位置](cppparse_scanning.py)、[统一声明、版本和参数绑定](generator_declaration_api.py) |
+| 端口和实例 | [仿真握手保护](generator_sim_paths.py)、[查询和发布端口](generator_query_api.py)、[流水线子实例](generator_pipeline_instances.py)、[无效拍和数据复制](generator_pipeline_valid.py) |
+| 运行库声明与端口边界 | [集合与映射](generator_maps.py)、[链表](generator_linkedlist.py)、[优先队列、优先级映射和编号池](generator_schedulers.py) |
+
 例如，修改数组端口后，`lite` 会检查矩阵阵列、DMA、查询和流水线实例等路径。[子实例数组专项](generator_array_instances.py) 会统计 2×2 示例和 4×4 矩阵阵列生成的类、RTL 模块及实例数量，检查单个坐标的波形，并通过 C++ 和原生 RTL 仿真核对按列绑定参数及嵌套实例的计算结果。`full` 还会验证不同父模块复用同一子模块时的流水线请求回调，并检查二维实例 `arr[0][0]` 和一维实例 `arr__0[0]` 能否独立读出各自的值。其余工程的 RTL 输出和时序由 `full` 逐一验证。
 
 [波形专项](generator_trace.py) 的 `lite` 用一组 8 周期输入检查寄存器、服务、请求、握手结果、拒绝时的非零响应和空闲清零。`full` 另外解析 VCD 声明和变化时间，核对宽整数、符号位、寄存器数组、实例与多维端口筛选、转发、分频停拍和复位。运行库用例还检查同周期多次写入后恢复 129 位原值时不输出变化，以及 20 位十进制时间戳。测试用标准输入驱动断点交互，检查独立重触发、导出窗口初值、无效比较诊断和关闭追踪的行为。可用 `VUL_REGRESSION_LEVEL=full python3 regression/generator_trace.py` 单独运行。
@@ -206,7 +275,20 @@ cat build/CMakeFiles/vul{sim,rtl}_consumer.dir/link.txt
 
 [参考模型](pipeline_bubbles/Main.utb) 在发射时根据输入和目标周期预测每次服务调用，检查 `push` 返回时没有提前触发流水线回调，逐周期核对事务编号、参数、调用顺序、有效位和写回数据。空泡期间检查输出保持，复位后检查已清除的输入不会继续发出请求。测试失败时日志给出随机种子、周期、检查项和实际值、期望值。
 
-[显式分级工程](staged_pipeline/Main.utb) 在三个后端逐拍检查阻塞、刷新、回调顺序、非零初值的 STATE 和完成脉冲。[专项](generator_staged_pipeline.py) 另从 VCD 核对逐级控制位、失败的请求尝试、边界字段、占用和私有状态，运行[寄存器入口示例](../example/staged_pipeline/README.md)，并测试方向、必写路径、端口冲突与调度诊断。其余正例在 `lite` 执行 C++ 仿真并生成两种 RTL，在 `full` 运行三路仿真，检查独立硬件顶层的发布目录并执行 Verilator 静态检查，包含[无输出的单级流水线](staged_pipeline_cases/empty/Top.vul)。
+### 流水线检查的分工
+
+只有总调度器已安排同一工程和后端时，专项才委托该项检查。工程任务直接在自己的输出上执行[共用断言](tools/pipeline_checks.py)，失败记入对应后端日志。单独执行专项时自行生成并检查。
+
+- [固定延迟](generator_pipeline.py)的 `lite` 专项检查延迟 1 的生成和结构。`full` 中默认延迟 3 由[外层工程](pipeline/Main.utb)核对 `PIPELINE PASS latency=3`、RTL 级数、复位和生成结构。专项负责延迟 1、2、4、8 和反例。运行 `python3 regression/generator_pipeline.py` 可独立复测全部延迟。
+- [显式分级](generator_staged_pipeline.py)的 `direct` 普通 RTL 驱动在两级均由[外层工程](staged_pipeline/Main.utb)运行并核对 `STAGED direct PASS`。专项日志用 `DELEGATED` 标明后端。带波形的 C++ 仿真仍在专项中检查逐级控制位、失败的请求尝试、边界字段、占用和私有状态。
+
+### 显式分级流水线
+
+`lite` 对所有正例运行 C++ 仿真并生成两种 RTL，另运行 `direct` 和[寄存器入口](../example/staged_pipeline/README.md)的两种 RTL 仿真，检查后者的发布 RTL。`direct` 逐拍核对阻塞、刷新、回调顺序、非零初值的 STATE 和完成脉冲。
+
+所有反例在 C++ 路径检查。对已确认的共享解析和调度错误，`lite` 在两种 RTL 上各运行 [`SHARED_DIAGNOSTICS`](generator_staged_pipeline.py) 中每个错误码的首例，例如 `switch_entry`、`immediate_push` 和 `resp_cycle`。代表缺失或改码时恢复该组全部检查。未登记、新增、改码或后端专属的反例默认在所有启用后端执行。
+
+`full` 运行全部正例和反例，诊断须匹配完整错误码并带源码行列。两种 RTL 另检查 `-t --release`，对发布成功的工程核对文件类型并执行 Verilator 静态检查，包括[无输出的单级流水线](staged_pipeline_cases/empty/Top.vul)。`immediate_push` 在带测试台时须报顺序冲突，独立发布则须成功。
 
 [两槽穷举工程](staged_pipeline_cases/exhaustive/Main.utb) 从 4 种占用状态分别出发，枚举供数、整线停顿、整线清空、两级独立停顿和刷新共 128 种控制组合。每次先装入指定初态，执行一拍，再排空并核对两个槽的载荷。工程还用局部常量选择事务端口，验证 `if constexpr` 舍弃的调用不会占用端口。
 
@@ -216,15 +298,20 @@ cat build/CMakeFiles/vul{sim,rtl}_consumer.dir/link.txt
 
 [入口保护](staged_pipeline_cases/ingress/Top.vul) 检查 `switch` 跳转、局部只读条件和静态舍弃分支。[批量握手](staged_pipeline_cases/handshakes/Main.utb) 枚举两个槽的接受组合并逐个检查补写。[回调次序](staged_pipeline_cases/ordering/Main.utb) 检查赋值下标、闭包、立即服务和拒绝后的响应保持。[配置与复位](staged_pipeline_cases/constants/Top.vul) 的两种发布 RTL 在 `full` 中还由 [SystemVerilog 测试台](staged_pipeline_cases/constants/ReleaseProbe.sv) 直接驱动时钟和两轮复位，检查首拍输出、停顿和后续交付。
 
-单独运行可用 `--case` 选择工程，或将所有源码和诊断预期导出到新目录。时序判据、工具版本和结果见[验证记录](staged_pipeline_cases/README.md)。
+[互斥请求](staged_pipeline_cases/alternatives/Top.vul)检查同级端口复用、响应和嵌套静态条件下的控制源。时序判据和历史结果见[验证记录](staged_pipeline_cases/README.md)。
+
+显式指定 `--case` 或 `--backend` 时完整检查选中项，包括 RTL 发布。模型的序列长度仍由 `VUL_REGRESSION_LEVEL` 决定。`--run` 接收含 `build/` 的仓库路径，`--emit` 只导出源码和诊断预期。
 
 ```bash
 python3 regression/generator_staged_pipeline.py --backend all
+python3 regression/generator_staged_pipeline.py --run . --case direct --case constants --case immediate_push
 python3 regression/generator_staged_pipeline.py --backend sim --case direct --case model
 work=$(mktemp -d)
 python3 regression/generator_staged_pipeline.py --emit "$work/cases"
 cat "$work/cases/cases.tsv"
 ```
+
+### 源码、构建与发布
 
 [词法专项](apiinline_tokens.py) 调用 [C++ 用例](apiinline_tokens.cpp)，逐项比较原始词法器与 libclang 翻译单元返回的 Token 类别、文本和字节位置，检查 AST 访问、同长度源码改写后的缓存失效和嵌套实参切片。
 
@@ -232,13 +319,23 @@ cat "$work/cases/cases.tsv"
 
 [实例生命周期检查](instance_lifetime.py) 调用同名 CMake 目标，在一个进程内反复解析带测试台的设计、纯 RTL 顶层和缺失子模块的工程，检查每轮结束后实例树的弱引用均已过期。
 
-[资源增量构建检查](generator_build_resources.py) 在临时工程中使用主项目的 CMake 规则，检查运行库、示例、工具和安装目录的增量更新、缺失文件恢复及手册链接。测试先添加再移除一个组件辅助脚本，核对 `component_tools` 按清单清理构建和安装目录中的两份副本，并保留无关文件。默认测试 Unix Makefiles，已安装 Ninja 时也测试 Ninja。
+两级都运行以下检查。构建后可分别复测。
+
+- [资源增量构建](generator_build_resources.py)在临时工程中测试全新构建和原地升级。核对手册、示例与组件文档间的链接重定位、运行库及工具更新、缺失文件恢复和重复构建的时间戳。旧清单中的验收报告、数据、退役专题及移除的工具脚本须从构建和安装目录清除，无关文件须保留。默认测试 Unix Makefiles，已安装 Ninja 时也测试 Ninja。
+- [A55](tools/component_integration.py)检查组件专题的编号、导航、协议、Schema 和安装工具列举结果。[文档检查](tools/documentation.py)核对源码、构建副本和独立复制的安装包中的 Markdown 本地链接、图片及锚点，拒绝缺文件、坏锚点及越界引用。源码索引只接受生产源码，必备入口 `src/elaboration/session.cpp` 和 `tools/vulcomp` 须完整匹配。反例覆盖案例、测试、运行脚本、纯文本路径和相近文件名。
+
+```bash
+python3 regression/generator_build_resources.py
+python3 regression/generator_components_v1.py --case A55
+```
 
 [仿真增量构建检查](generator_sim_build.py) 记录编译器调用次数，覆盖重复运行、传递头文件、组件源码、编译选项和编译器变更，以及不同模式的缓存隔离。编译失败时不得运行旧程序。
 
 [预制件专项](generator_components.py) 在三条路径运行 [AsyncRelay](../example/component_async/Main.utb)，检查独立时钟域的双向传输、背压、暂停、复位及错误接口。full 另验证省略类型和宽度的接口，并检查两种发布版 RTL。该专项的 lite 路径检查参数匹配、同名私有模块与 ROM 隔离、文件去重和 RTL 编译顺序，并运行多实现 VUL 仿真。full 路径还会对多实现数组运行原生 RTL 与 CIRCT 的 Verilator 仿真。旧版清单的入口优先级由 full 的 `test_manifest_precedence` 验证。该用例改名后通过 `simulation.source` 和 `rtl.source` 分别指定入口，运行目录包的 VUL 仿真和归档包的原生 RTL 仿真。
 
 [RTL 发布检查](generator_release.py) 检查发布目录的文件类型，使用普通模式生成的外部驱动仿真发布版 RTL。`lite` 验证 8 位 ROM 的稀疏地址、重复写入和位宽截断。`full` 增加 72 位卷积核 ROM，并在原生和 CIRCT 后端上运行这两组用例。
+
+### 冒烟工程
 
 [冒烟工程](smoke/Smoke.vul) 将下列配置放在同一模块中，每个后端只编译一次。[测试程序](smoke/Main.utb) 用短序列逐周期核对结果。
 
@@ -261,10 +358,25 @@ cat "$work/cases/cases.tsv"
 
 - [声明语法](declaration_api.py) 对照[声明参数表](../doc/userguide/0-declarations.md)，检查位置参数与命名参数的等价性、无参数宏、非法组合和编辑器接口。其余 Python 专项检查源码扫描、版本选择、事务连接、子实例数组、查询、组件导入、波形、流水线及端口诊断。
 - [存储与整数运算](smoke/Main.utb) 增加两段各 15,000 周期的固定种子随机读写，用数组和双端队列作参考。整数运算遍历全部 65,536 对 8 位输入，用原生 C++ 整数计算期望值。
-- [单端口表](maps/Main.utb)、[多端口表](maps_mp/Main.utb)、[链表](linkedlist/Main.utb)、[优先队列](priorityqueue/Main.utb)、[优先级映射](prioritymap/Main.utb)、[编号池](idpool/Main.utb) 和 [任务调度](priority_dispatch/Main.utb) 各运行 30,000 周期，并检查末尾尚未返回的结果。
-- [流水线专项](generator_pipeline.py) 覆盖 1、2、3、4、8 五种延迟。每种配置都运行 [流水线测试](pipeline/Main.utb)，包含 30,000 周期随机输入以及连续有效、空拍、保持和复位序列。
+- [流水线测试](pipeline/Main.utb)覆盖 1、2、3、4、8 五种延迟。每种配置包含 30,000 周期随机输入以及连续有效、空拍、保持和复位序列。见[流水线检查的分工](#流水线检查的分工)。
 - [流水线请求](pipeline_requests/Main.utb) 对所有后端执行 30,000 周期比对，覆盖隐式总延迟、同级请求、连续发射、跳过调用、跨模块转发和复位清空。专项另测首级调用、末级请求与写回同级，以及同级数组端口按逆下标顺序传递响应。
 - 集成工程还包括 [矩阵乘法阵列](array/README.md)、[双通道 DMA](dma2/README.md)、[链表与映射](collections/Main.utb)、[卷积](conv8/Main.utb)、[AES](aes1/Main.utb) 和 [32 位乘法](mulu32/Main.utb)。
+
+### 长周期参考模型
+
+以下工程各运行 30,000 周期，末尾排空并核对尚未返回的结果。将示例中的 `main` 换成相应测试台即可单独复现。
+
+- [单端口表](maps/Main.utb)和[三读两写表](maps_mp/Main.utb)逐周期对照四种集合与映射的参考模型，收尾检查在途同步读。[链表](linkedlist/Main.utb)用 `std::deque` 核对四种配置的读结果、写确认和长度。
+- [双读双写优先队列](priorityqueue/Main.utb)按入队顺序保存记录，检查端口顺序、截位后的同级顺序和完整原始键。[优先级映射](prioritymap/Main.utb)覆盖 72 位键、128 位值和哈希冲突下的查找。
+- [编号池](idpool/Main.utb)用 `std::set` 保存空闲编号，检查三分配两归还、轮转回绕、重复归还、越界编号与单槽冲突。[任务调度](priority_dispatch/Main.utb)用 `std::priority_queue` 核对出队顺序和槽号回收。
+
+```bash
+work=$(mktemp -d)
+main=regression/idpool/Main.utb
+build/vulsimgen -m "$main" -o "$work/sim" && "$work/sim/run.sh"
+build/vulrtlgen -m "$main" -o "$work/rtl" && "$work/rtl/run.sh"
+build/vulrtlgen --circt -m "$main" -o "$work/circt" && "$work/circt/run.sh"
+```
 
 ### 运行库组件
 
@@ -278,7 +390,9 @@ cat "$work/cases/cases.tsv"
 
 ### 相邻节点通信与脉动阵列
 
-[阵列专项](generator_mesh.py) 在 `lite` 中生成[有符号 8 位矩阵乘法示例](../example/systolic_int8/README.md)的 C++ 和原生 RTL，检查 16 个实例是否共用一个 PE 定义，并核对 24 条内部连接、乘积位宽、累加寄存器和输入延迟寄存器。专项还会临时生成 8×8 仿真工程，要求两种规模都使用一个连续对象数组、两个请求包装函数和按下标执行的循环。`full` 在 C++、原生 RTL 和 CIRCT RTL 上运行示例，逐拍核对 66 组矩阵。
+检查 [2×2 阵列](../example/systolic2d/README.md)的生成结果时，`sim/top/mesh.decl.hpp` 应只有一个 DiagNode 类定义，`sim/top.decl.hpp` 包含 4 个连续对象和一个共享的 `right_out` 包装函数。RTL 在 `sim/top/mesh.sv` 定义一个模块，在 `sim/top.sv` 实例化 4 次。
+
+[阵列专项](generator_mesh.py) 在 `lite` 中生成[4×4 有符号 8 位矩阵乘法示例](../example/systolic_int8/README.md)的 C++ 和原生 RTL，检查 16 个实例是否共用一个 PE 定义，并核对横纵各 12 条连接、两组 10 位输入寄存器、16 位乘积、32 位累加器、108 位输入延迟寄存器和 512 位快照。专项还会临时生成 8×8 仿真工程，要求两种规模都使用一个连续对象数组、两个请求包装函数和按下标执行的循环。`full` 在 C++、原生 RTL 和 CIRCT RTL 上运行示例，逐拍核对 66 组矩阵。
 
 `full` 还会验证环形连接中同一请求向邻居和额外端口广播的行为。双向链用例 `registered-chain` 用 `[$+2-1]` 和 `[$-STEP]` 分别连接前后节点，在 C++ 和原生 RTL 仿真中逐拍核对两端的输出。随后运行 [3×4 环绕阵列](array/README.md#相邻节点与环绕连接)。测试逐条检查 84 条有向连接，包括两跳请求的响应回传和握手返回路径，再对 2,048 个周期中的节点状态进行比较。
 
@@ -304,7 +418,10 @@ cat "$work/cases/cases.tsv"
 
 ### 预制件创建向导
 
-[向导回归](generator_component_wizard.py)随 `lite` 和 `full` 运行。它使用 Python 标准库伪终端和 `curses`，需要 Linux 可用的 PTY 和 `xterm` 终端描述。构建后运行 `python3 regression/generator_component_wizard.py`，默认依次对 `build/` 和 `build/install/` 下的 `vulcomp` 执行全部检查。测试核对 `vulcomp new --help` 是否列出 `--interactive`，检查 `vulcomp new --interactive` 在非终端下的诊断，并在伪终端中启动和取消向导，确认目录中没有残留文件。运行 `python3 regression/generator_component_wizard.py --bin-dir build/install` 可单独检查安装目录。
+[向导回归](generator_component_wizard.py)使用 Python 标准库伪终端和 `curses`，需要 Linux 可用的 PTY 和 `xterm` 终端描述。
+
+- `lite` 先比较 `build/` 和 `build/install/` 的 `vulcomp`、核心程序、Python 模块、SDK、配置、Schema 和运行库，文件列表、执行位或字节有差异即失败。两处分别检查帮助、非终端诊断、取消无残留和交互创建。错误注入和两套样本维护在独立复制的安装文件上执行一次。
+- `full` 和默认的 `python3 regression/generator_component_wizard.py` 在两处分别执行完整检查。`python3 regression/generator_component_wizard.py --bin-dir build/install` 只检查指定目录，即使设置了 lite 也执行完整检查。
 
 向导回归使用两份带 v1 骨架基线的组件包作为参照，分别为[仅仿真](component_wizard/sim)和[仿真加 RTL](component_wizard/sim-rtl)。测试通过键盘输入参数、结构体和五类端口，预览后返回修改，逐文件检查查看器收到的全文与落盘字节。对隐藏文件 `.vulcomp-stubs.json`，独立解码 v2 的 VulCPP 基线后与 v1 原文比对，核对其余字段和文件未变。
 
@@ -334,7 +451,9 @@ python3 regression/generator_components_v1.py --case A42 --seed 37
 | P5 | A51–A56 | 独立消费、泛型骨架、配置预览、打包、安装内容、专题编号与文档链接（源码、构建和安装目录）、目标实例校验与发布差分 |
 | P6 | A61–A65 | 作者开发流程、绑定追踪、SDK 与版本工具、发布和测试矩阵 |
 
-两个级别均执行全部 37 个 ID。`--list` 和 JSON 报告中的 `backends` 表示该项检查针对的后端，包含生成、校验和预期失败的检查。是否编译、仿真及比较事件，可从每项的 `commands` 和 `metrics` 核实。
+两个级别均执行全部已登记 ID。`--list` 和 JSON 报告中的 `backends` 表示该项检查针对的后端，包含生成、校验和预期失败的检查。是否编译、仿真及比较事件，可从每项的 `commands` 和 `metrics` 核实。
+
+运行 `python3 regression/generator_components_v1.py --case A35` 检查缓存并发、失效与修复，换为 `--case A36` 复现未授权、超时和非法结果。A55 见[源码、构建与发布](#源码构建与发布)。早期环境、日志和性能数据见[预制件重构验收记录](../doc/component/refactor-status.md)。
 
 | ID | lite 的主要检查 | full 增加的检查 |
 | --- | --- | --- |
@@ -367,7 +486,7 @@ A22 检查从测试入口开始多层传递表达式、布尔值、选项、局�
 - `lite` 按 Python 脚本和工程后端分别计数。未设置 `MAKEFLAGS` 时，短仿真的 Verilator 模型和运行库使用 `OPT_FAST=-O0 OPT_GLOBAL=-O0`。每项的命令和输出保存在 `build/regression/lite/<名称>.log`，例如 `build/regression/lite/maps_mp-rtl.log`。
 - `full` 同时汇总独立任务数与通过的 Python 脚本和工程数。工程的全部选中后端成功才算通过。Python 日志保存在 `build/regression/full/`，工程日志保存在 `build/<工程名>-<后端>.log`。
 
-两个级别的计数单位不同。测试失败后脚本会继续执行其余项目，最后汇总失败项并返回非零值。两个级别共用工程输出目录，请依次运行。要进一步验证某个工程的行为，可在 `lite` 结束后直接运行生成的脚本，例如 `build/maps_mp-rtl/run.sh`。
+测试失败后脚本会继续执行其余项目，最后汇总失败项并返回非零值。两个级别共用工程输出目录，请依次运行。要进一步验证某个工程的行为，可在 `lite` 结束后直接运行生成的脚本，例如 `build/maps_mp-rtl/run.sh`。
 
 例如，构建后只复现冒烟工程的原生 RTL 测试，可以执行以下命令。
 
@@ -379,7 +498,7 @@ VUL_REGRESSION_LEVEL=full build/check-smoke/run.sh
 
 第一遍运行短序列，第二遍增加随机存储访问和整数穷举。若要复现 CIRCT 路径，在生成命令中加入 `--circt`。若要复现 C++ 仿真，改用 `build/vulsimgen`。
 
-新增专项时，将 Python 脚本放在本目录，或在新建的子目录中提供 `Main.utb`。失败必须返回非零退出码。需要缩减耗时配置的 Python 专项可检查 `VUL_REGRESSION_LEVEL=lite`，单独运行时默认保留完整检查。涉及 CIRCT 的 Python 测试应遵循 `VUL_REGRESSION_CIRCT=0`。新增原语时，也请在冒烟工程中补充能区分关键配置的短序列和期望值。
+新增专项时，将 Python 入口放在本目录，或在新建的一级子目录中提供 `Main.utb`。共享辅助代码放在 [tools/](tools/)，避免被当作独立专项。失败必须返回非零退出码。需要缩减耗时配置的 Python 专项可检查 `VUL_REGRESSION_LEVEL=lite`，单独运行时默认保留完整检查。涉及 CIRCT 的 Python 测试应遵循 `VUL_REGRESSION_CIRCT=0`。新增原语时，也请在冒烟工程中补充能区分关键配置的短序列和期望值。
 
 ### 流水线诊断与 RTL 兼容性
 

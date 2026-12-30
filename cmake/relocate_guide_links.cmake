@@ -1,15 +1,18 @@
 # In the build and install trees userguide/ moves up one directory, while
 # doc/component/ stays in place. Always transform the original source once.
 file(READ "${SOURCE}" text)
+get_filename_component(directory "${SOURCE}" DIRECTORY)
 if(SOURCE MATCHES "/doc/component/[^/]+[.]md$")
-    # Packages refer to these published paths, so retain their redirects.
     string(REPLACE "](../userguide/" "](../../userguide/" text "${text}")
-else()
-    get_filename_component(directory "${SOURCE}" DIRECTORY)
+elseif(SOURCE MATCHES "/doc/userguide/")
     file(RELATIVE_PATH prefix "${directory}" "${GUIDE_DIR}")
     foreach(asset IN ITEMS example example-component sdk)
         string(REPLACE "](${prefix}../../${asset}/" "](${prefix}../${asset}/" text "${text}")
     endforeach()
     string(REPLACE "](${prefix}../component/" "](${prefix}../doc/component/" text "${text}")
+else()
+    get_filename_component(root "${GUIDE_DIR}/../.." ABSOLUTE)
+    file(RELATIVE_PATH prefix "${directory}" "${root}")
+    string(REPLACE "](${prefix}doc/userguide/" "](${prefix}userguide/" text "${text}")
 endif()
 file(WRITE "${OUTPUT}" "${text}")

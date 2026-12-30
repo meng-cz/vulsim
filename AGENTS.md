@@ -1,6 +1,6 @@
 # 泺源 VUL 工具链
 
-本文件适用于主仓库。命令从主仓库根目录执行。先读 [README.md](README.md) 了解项目与依赖，用 [index.ai.md](index.ai.md) 按功能定位源码、示例和回归入口。
+本文件适用于主仓库。命令从主仓库根目录执行。先读 [README.md](README.md) 了解项目、依赖和示例，再用 [index.ai.md](index.ai.md) 按功能定位主仓库的生产源码、关键符号和调用关系。回归入口见[回归说明](regression/README.md)。
 
 ## 仓库边界
 

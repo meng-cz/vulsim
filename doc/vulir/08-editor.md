@@ -107,7 +107,7 @@ if (result.ok()) {
 
 `coverage` 为 `structural`。范围包括头依赖、模块和别名、显式绑定对应的形参、直接命名的绑定类型、连接、端口引出、ROM、版本选择及流水线请求。遇到未装载定义、未完成端点、条件歧义时，`complete` 为 false，`issues` 给出来源、符号和原因。反向查询保守地报告文档内未解析的引用。即使结构覆盖完整，查询也没有分析表达式及行为代码中的符号，不能仅凭空列表判定删除安全。
 
-[prodcon 回归](../../regression/vulir_tests.cpp) 先按名称查得 `cons` 的真实声明 ID。仅载入顶层时，反查能找到两条连接，同时报告缺少子模块。加入 Producer 和 Consumer 后可定位具体端口，断开并撤销后工程可再次展开。
+例如，按名称查得 [prodcon 顶层](../../example/prodcon/TopModule.vul)中 `cons` 的声明 ID 后，用 `FindReferences` 反查。仅载入顶层时能找到两条连接，同时报告缺少子模块，`complete` 为 `false`。加入 Producer 和 Consumer 后可定位具体端口，断开并撤销后工程可再次展开。
 
 ## 连接与端口
 
@@ -141,4 +141,4 @@ ConnectAsync asyncLink{"top","async.1",AsyncPort(ChildPort("lane","inbox",{"0"})
 
 模块默认值用 `SetAttribute{parameterId,"default","8"}` 编辑，子实例实参用 SetBinding 编辑，单次构建的顶层实参通过 [BuildOptions::topActuals](05-generation.md) 给出。已特化端口和实际位宽由 [DesignView](07-snapshot.md) 提供。编辑允许暂时不完整的结构，按需调用 [checkSyntax 或 analyze](04-validation.md) 验证。
 
-[模型独立测试](../../regression/vulir_editor.cpp) · [目录](README.md)
+[目录](README.md) · [下一章](09-workspace.md)

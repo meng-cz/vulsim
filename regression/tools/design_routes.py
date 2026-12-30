@@ -1,6 +1,6 @@
 """Check the same test harness through direct VULIR, server and offline builds."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 import hashlib
 from itertools import zip_longest
@@ -25,6 +25,43 @@ PRODCON = "example/prodcon/Main.utb"
 SIM_ONLY = "example/component_sim_only/Main.utb"
 SMOKE = [PRODCON, "example/apiinline_proxy/Main.utb", "example/component_v1/typed_fifo/Main.utb"]
 BACKENDS = ("sim", "rtl") if os.getenv("VUL_REGRESSION_CIRCT") == "0" else ("sim", "rtl", "circt")
+LARGE = ("example/ooo_backend/test/MainWide.utb", "example/ooo_backend/test/MainNarrow.utb")
+
+
+def select_cases(parser, requested, lite):
+    discovered = {p.relative_to(ROOT).as_posix() for tree in ("example", "regression")
+                  for p in (ROOT / tree).rglob("*.utb") if p.is_file()}
+    cases = set(requested or (SMOKE if lite else discovered))
+    if not cases or cases - discovered:
+        parser.error(f"missing .utb cases: {sorted(cases - discovered)}")
+    return cases
+
+
+def run_variants(case, worker, *args):
+    # Keep the original package in addition to the all-backend single-file binding.
+    result = worker(case, *args, False)
+    if case == SIM_ONLY:
+        result["simulation_package"] = worker(case, *args, True)
+    return result
+
+
+def run_cases(cases, jobs, worker, *args):
+    # Start the large builds early, but admit only one at a time. Each worker
+    # owns a project through all its variants and sequential backend checks.
+    large = [case for case in LARGE if case in cases]
+    other = sorted(cases.difference(LARGE), reverse=True)
+    pending = {}
+    with ThreadPoolExecutor(jobs) as pool:
+        while large or other or pending:
+            if large and not any(case in LARGE for case in pending.values()):
+                case = large.pop(0)
+                pending[pool.submit(run_variants, case, worker, *args)] = case
+            while other and len(pending) < jobs:
+                case = other.pop()
+                pending[pool.submit(run_variants, case, worker, *args)] = case
+            done, _ = wait(pending, return_when=FIRST_COMPLETED)
+            for task in done:
+                yield pending.pop(task), task.result()
 
 
 def environment(cwd):
@@ -243,14 +280,19 @@ def snapshot(path, backend, reply):
         raise ValueError(f"unexpected snapshot target {target}")
 
 
+def replay_command(out, backend):
+    if backend != "sim":
+        return [out / "run.sh"]
+    extra = sorted((out / "components").rglob("*.cpp"))
+    return [compiler(), "-std=c++20", "-O0", "-I.", "main.cpp", *extra, "-o", "Main"]
+
+
 def compile_replay(out, backend):
     (out / "tmp").mkdir()
+    invoke(out, *replay_command(out, backend))
     if backend == "sim":
-        extra = sorted((out / "components").rglob("*.cpp"))
-        invoke(out, compiler(), "-std=c++20", "-O0", "-I.", "main.cpp", *extra, "-o", "Main")
         program = out / "Main"
     else:
-        invoke(out, out / "run.sh")
         program, = (p for p in (out / "obj_dir").glob("V*") if p.is_file() and os.access(p, os.X_OK))
     if not os.access(program, os.X_OK):
         raise ValueError(f"missing executable {program}")
@@ -420,16 +462,6 @@ def run_design(case, compile_all, run_all, sim_only=False):
     return {"status": status, "seconds": round(time.monotonic() - start, 2), "stages": stages, "runs": runs}
 
 
-def run_case(case, compile_all, run_all):
-    result = run_design(case, compile_all, run_all)
-    if case == SIM_ONLY:
-        original = run_design(case, compile_all, run_all, sim_only=True)
-        result["simulation_package"] = original
-        if original["status"] != "PASS":
-            result["status"] = "FAIL"
-    return result
-
-
 def main(lite=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jobs", type=int, default=os.getenv("VUL_REGRESSION_JOBS", "4"))
@@ -440,18 +472,17 @@ def main(lite=False):
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    discovered = {p.relative_to(ROOT).as_posix() for tree in ("example", "regression")
-                  for p in (ROOT / tree).rglob("*.utb") if p.is_file()}
-    cases = set(args.case or (SMOKE if lite else discovered))
-    if not cases or cases - discovered:
-        parser.error(f"missing .utb cases: {sorted(cases - discovered)}")
+    cases = select_cases(parser, args.case, lite)
     results = {}
-    with ThreadPoolExecutor(args.jobs) as pool:
-        pending = {pool.submit(run_case, case, args.compile, args.run): case for case in sorted(cases)}
-        for task in as_completed(pending):
-            case = pending[task]
-            results[case] = task.result()
-            print(json.dumps({"case": case, **results[case]}, ensure_ascii=False), flush=True)
+    start = time.monotonic()
+    for case, result in run_cases(cases, args.jobs, run_design, args.compile, args.run):
+        if "simulation_package" in result and result["simulation_package"]["status"] != "PASS":
+            result["status"] = "FAIL"
+        results[case] = result
+        print(json.dumps({"case": case, **result}, ensure_ascii=False), flush=True)
+    print(f"BuildSnapshot matrix {time.monotonic() - start:.2f}s", flush=True)
+    if "circt" not in BACKENDS:
+        print("BuildSnapshot circt SKIP (VUL_REGRESSION_CIRCT=0)", flush=True)
     failures = sorted(case for case, row in results.items() if row["status"] != "PASS")
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)

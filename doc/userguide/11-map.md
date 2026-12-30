@@ -55,11 +55,7 @@ MAP(tlb, Tag, uint32_t, ways=4, sets=12, policy=lru,
 
 同一键在读写时必须得到相同的哈希值。表达式结果先转换为指定类型，再将完整位模式作为无符号数对 `sets` 取余。组内比较完整键，哈希相同的不同键可以共存。
 
-### 哈希冲突与 RTL 存储
-
-RTL 在读写端口用组合逻辑计算哈希。若显式哈希的位宽小于原始键的位宽，组件会为每项保存短标签。匹配时同时检查标签和完整键。哈希与原始键等宽或更宽时，组件只将哈希用于选组，省去额外的标签存储。
-
-原始键、附带值与替换状态分开存储，按组号和路号关联。`SET` 和 `SYNCSET` 不需要值存储。更新与删除都要比较完整键，组满后仍按指定策略替换。若需要按哈希值的大小取出记录，参见[优先队列与优先级映射](13-priorityqueue.md)。
+更新与删除都要比较完整键，组满后仍按指定策略替换。若需要按哈希值的大小取出记录，参见[优先队列与优先级映射](13-priorityqueue.md)。
 
 ## 11.3 读写接口与时序
 
@@ -128,7 +124,7 @@ TICK_IMPL() {
 
 例如，某个两路组的访问顺序从旧到新为 A、B。若本周期读 A 并同时插入 C，`lru` 仍淘汰 A。若先读 A、下一周期才插入 C，则淘汰 B。
 
-## 11.6 Cache 示例与回归测试
+## 11.6 Cache 示例
 
 [Cache.vul](../../example/map_cache/Cache.vul) 用四组两路的 `MAP` 实现每行一个 32 位字的写穿透 Cache。后备存储共 32 个字，示例使用 0 到 124 的四字节对齐地址。读缺失从后备存储取数并回填，写缺失分配缓存行。
 
@@ -136,13 +132,15 @@ TICK_IMPL() {
 
 [测试](../../example/map_cache/Main.utb) 交错访问地址 0、16、32 验证 LRU 驱逐，再读地址 16 验证回填。
 
-在仓库根目录构建工具后运行以下命令。
+在 FULL 构建的 `build/` 目录或独立安装包根目录执行。
 
 ```bash
-build/vulsimgen -m example/map_cache/Main.utb -f -o build/map_cache-sim
-build/map_cache-sim/run.sh
-build/vulrtlgen -m example/map_cache/Main.utb -f -o build/map_cache-rtl
-build/map_cache-rtl/run.sh
+work=$(mktemp -d)
+main=example/map_cache/Main.utb
+./vulsimgen -m "$main" -o "$work/sim"
+"$work/sim/run.sh"
+./vulrtlgen -m "$main" -o "$work/rtl"
+"$work/rtl/run.sh"
 ```
 
-将命令中的测试入口换成 [单端口回归](../../regression/maps/Main.utb) 或 [三读两写回归](../../regression/maps_mp/Main.utb)，即可对四种组件运行 30,000 周期测试。测试程序逐周期与参考模型比较，并在最后检查尚未返回的同步读结果。
+地址 16 被驱逐后连续读取两次，应先看到 `load 16 miss -> 22`，再看到 `load 16 hit -> 22`。

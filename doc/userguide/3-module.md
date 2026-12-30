@@ -1,6 +1,6 @@
 # 3. VulCPP 模块定义
 
-在 VulCPP 中，模块是构建硬件设计的基本单元。每个模块通常由一个同名 C++ 头文件定义，文件中包含模块参数、接口、状态组件、子实例、连接关系和行为代码。
+在 VulCPP 中，模块是构建硬件设计的基本单元。每个模块通常由一个同名 `.vul` 文件定义，文件中包含模块参数、接口、状态组件、子实例、连接关系和行为代码。
 
 
 模块实现文件可声明一次 `PROJECT("..")` 或 `PROJECT(path="..")`，指定相对于本文件目录的项目根目录。它是文件级声明，可放在 `INTERFACE` 前，不能放入 `INTERFACE` / `VERSION` 块。只有作为 Top 的模块中的声明参与本次工程目录选择，子模块中的声明不改变工程目录。
@@ -72,7 +72,7 @@ QUERY_IMPL(load) { return word.get(); }
 
 实现版本中可以包含具体实现，例如 `CONFIG`、`STRUCT`、`REGISTER`、`WIRE`、`BRAM`、`QUEUE`、`ASYNCQUEUE`、`LINKEDLIST`、`MAP`、`PRIORITYQUEUE`、`PRIORITYMAP`、`IDPOOL`、`CHILD_INSTANCE`、`CONNECT_*`、`SERVICE(...) { ... }` 和 `TICK_IMPL() { ... }`。无论是默认实现还是 `VERSION(name)`，都不能重新声明 `PARAMETER`、`REQUEST`、`ASYNCENQ` 或 `ASYNCDEQ`；`SERVICE` 和 `QUERY` 必须提供代码块，并且必须对应 `INTERFACE` 中已经声明过的同名接口。所选实现必须实现全部 QUERY 声明，且返回类型必须匹配。
 
-解析时，工具会把 `INTERFACE()` 的内容和所选实现内容按顺序拼接后送入普通模块解析流程。因此接口中的 `SERVICE` 声明和实现中的 `SERVICE` 实现仍遵循普通前置声明规则：`ARG/RESP` 的数量、类型和名字、`dims`、`handshake` 必须一致；如果声明中显式写了 `priority=`，实现也必须写同样的 priority 值。嵌套域中的错误位置和 RTL debug 信息仍保留用户源文件中的原始行号。
+选定版本后，若用 `SERVICE(...)` 写出完整签名，须与生效的接口声明逐项匹配，包括 `ARG/RESP` 的数量、顺序、类型、名字、`dims` 和握手方式。声明显式指定了 `priority=` 时，完整定义也要写出相同的值。用 `SERVICE_IMPL` 则继承这些属性。嵌套域中的诊断和 RTL 调试信息仍指向用户源文件中的原始行号。
 
 默认实现示例：
 
@@ -873,12 +873,7 @@ PIPELINE(mac, latency=4, decomp=1,
 
 这条流水线每拍可接收一笔输入。输入在边沿 k 生效，输出仍在边沿 k+4 生效。原生和 CIRCT RTL 共用一个调度结果。simgen 直接计算原表达式，按声明延迟返回结果，可作为周期对照。用户无需声明部分积寄存器。有效位、空拍、复位和指定的 REQUEST 调用级保持原有语义。省略 latency 的纯请求流水线也能写 `PIPELINE(send, decomp=1, REQUEST(...), ...)`。
 
-| 优化后仍保留的标量运算 | 候选策略 |
-| --- | --- |
-| 乘法，参与计算的较宽操作数至少 48 位，较窄操作数至少 8 位 | 按位切分一侧或两侧，尝试矩形分块，最多 4×4。仅有符号操作数的最高分块按有符号数处理。部分积按位权对齐，以平衡加法树合并，舍去结果范围外的高位。 |
-| 结果至少 64 位的加法、减法、单比特进位的 `AddCarry` | 低位段先算，进位传给高位段。减法使用补码加法。候选包括等宽和不等宽分段，最多 8 段。 |
-
-调度器在优化后的完整依赖图上保留端口级数约束，同时考虑运算前后的组合逻辑。先比较多个运算一起拆分的效果，再逐个调整候选。每条流水线最多搜索 16 个高代价运算。只有预计能降低最长级延迟才采用拆分。单级流水线、常量运算和除法、取余等没有匹配策略的运算保持完整。开启选项不会自动增加 latency。
+`decomp=1` 允许拆分宽乘法、加减法等运算，不保证一定拆分。单级流水线、常量运算、除法和取余保持完整。
 
 在非发布版 `sim/top.sv.dbg` 中查找 `pipeline decomp`。多级流水线的 `intact_delay` 给出相同位宽模型下未拆分的最长级估算，`rewrites` 是实际拆分数。`tiles` 为两侧分块数，`segments` 按低位到高位列出段宽。`baseline_delay` 是选定计算图在寄存器优化前的最长级估算，`final_delay` 和 `register_bits` 分别给出最终估算与内部寄存器位数。报告中的 `stage` 从 0 起算，声明中的 REQUEST 级数从 1 起算。
 
@@ -933,7 +928,7 @@ PIPELINE(send, IREG(data, uint32_t), IVALID(send_valid),
 - 流水线请求及其间接调用的服务不参与模块更新顺序的推导。`SERVICE` 的 `priority` 不能约束流水线和其他服务或 TICK 的相对执行顺序。设计时不得依赖这种先后关系。
 - 在流水线函数体中直接调用请求，不能在局部 lambda 内调用。局部 lambda 可以做纯计算，其中的 `return` 只退出 lambda。
 - 握手请求被拒绝时返回 false，不重试也不暂停。只在成功分支读取响应。跳过请求或握手失败都不改变输出时机。无 IVALID 时，复位结束后的第一个周期就会接收一笔输入，此时 IREG 仍可能是复位值。
-- simgen 根据实际等待点选择执行方式。所有可能执行的请求都在第一级，且没有后续级的 OREG 或 OVALID 写回时，即使显式指定的 `latency` 大于 1，也在当前周期直接执行。未使用的声明和 `if constexpr` 舍弃的调用不产生等待点。普通条件分支中可能执行的后级请求仍需等待。有后级调用或延迟写回时，每笔有效输入由 C++20 协程保存状态并在目标级继续执行。输出始终在相应边沿提交后可见。实际路径逆序时仿真报错。rtlgen 把请求的 valid、参数、ready 和响应端口固定在对应级，自动对齐跨级数据。若前一级信号依赖后一级响应，RTLZZ 会拒绝生成。非发布版 RTL 还会在末级检查同一笔输入的实际请求顺序，发布版不生成这项断言。
+- 请求在指定级执行，输出在相应边沿提交后可见。若实际调用次序逆转，C++ 仿真会报错，非发布版 RTL 会在末级检查顺序，发布版省略此断言。前一级信号不得依赖后一级响应，否则 RTL 生成会失败。
 
 完整的结算示例及逐周期检查见 [pipeline_requests](../../example/pipeline_requests/README.md)。
 
@@ -941,9 +936,7 @@ PIPELINE(send, IREG(data, uint32_t), IVALID(send_valid),
 
 若输入寄存器的值在边沿 k 生效，计算结果和对应 valid 在边沿 k+latency 生效于输出寄存器。调用 setnext 本身尚未让输入值生效，必须从提交输入的边沿开始计数。
 
-普通计算流水线由父项目生成两侧寄存器，RTLZZ 插入 latency−1 级内部寄存器。simgen 通过 latency−1 级值缓冲模拟相同延迟，无 valid 时每周期计算，声明 valid 时只对有效输入计算。
-
-流水线每周期推进。OVALID 为 false 时数据不作保证。simgen 中，IVALID 为 false 时跳过组合函数，队尾无效时不写 OREG，但 valid 每周期正常推进。未写入的 IREG 和 IVALID 保持原值；IVALID 不会自动清零，需要发送单周期脉冲时应在下一周期明确写入 false。
+未声明 IVALID 时，每周期都有输入。声明后，IVALID 为 false 的空拍不发出请求，其他在途项仍正常推进。若声明了 OVALID，只在它为 true 时使用输出数据。C++ 仿真在输出无效时保持 OREG，跨后端使用时请勿依赖此时的数据。未写入的 IREG 和 IVALID 保持原值。要发送单周期有效脉冲，请在下一周期明确将 IVALID 写为 false。
 
 ### 初始化与复位
 
@@ -983,7 +976,13 @@ QUERY(value_out, uint32_t) { return y; }
 - 首级只读本项的 IREG。末级只写 OREG。级体内不可访问 OVALID。外部代码只读已提交的输出，硬件复位时输出清零。完成时更新数据，未完成时保持数据。OVALID 每拍表示该拍提交时是否完成，连续完成可连续为真。没有 OREG 也能输出完成脉冲。
 - 每条可能推进的路径都要写全所有输出，包括结构体各叶字段。`return;` 正常结束，仍可能推进。`stall()` 之后和能证明受阻的分支无需写全。先在局部变量内完成要复用的计算，再给输出赋值。可以顺序覆盖，交付最后一次写入。不能读回输出、读改写、链式赋值或用指针、引用、捕获绕过方向检查。
 - 已知事务的 ARG 可以读取输入，RESP 可以直接写输出。握手被拒绝会使相应字段失去定义，即使此前已经给过默认值。两种常用写法是 `if (!read_data(out)) s.stall();` 和 `if (!read_data(out)) out = 42U;`。复杂条件、循环或动态索引难以证明完整性时，先构造局部完整对象再整体赋值。
-- 批量请求按槽判断握手。写 `auto ok = fetch(r.a);` 后，`if (!ok[0]) r.a[0] = 2U;` 只补齐第 0 槽。其余各槽要分别检查对应的接受位。改写接受位后，工具无法再据此证明相应的 RESP 已定义。完整示例见[批量响应](../../regression/staged_pipeline_cases/handshakes/Top.vul)。
+- 批量请求按槽判断握手。下面的级体片段向双槽握手请求 `fetch` 传入边界变量 `r` 的两个响应位置。若第 0 槽被拒绝而第 1 槽成功，只有 `r.a[0]` 需要补值。每个槽都要检查自己的接受位，改写接受位后，工具无法再据此证明相应的 RESP 已定义。
+
+```cpp
+auto ok = fetch(r.a);
+if (!ok[0]) r.a[0] = 2U;
+if (!ok[1]) r.a[1] = 3U;
+```
 
 ### 执行、推进与取消
 
@@ -1045,7 +1044,17 @@ else readRow(false, word);
 
 生成器同时检查可推进路径和受阻路径。被拒绝的握手也算一次尝试。两个不同的级可能同时运行，不能共用一个具体端口。若两个调用点之间还有其他事务，调度器会保守地拒绝需要改变相对回调顺序的复用。此时可在分支中计算参数，在分支后统一发起请求。固定延迟 `PIPELINE` 仍要求每个具体端口只有一个调用点。
 
-控制服务和 Tick 的 `if constexpr` 支持局部整型、布尔常量及嵌套作用域中的同名常量。舍弃的分支不占用入口、控制线或请求端口。运行时信号应写在普通 `if` 中，例如 `constexpr bool enabled = true; if constexpr (enabled) { if (pause) path.stall(); }`。含局部常量的静态条件应能通过内置类型、局部常量和工程配置独立求值。完整示例见[互斥请求和控制源](../../regression/staged_pipeline_cases/alternatives/Top.vul)。
+控制服务和 Tick 的 `if constexpr` 支持局部整型、布尔常量及嵌套作用域中的同名常量。静态条件应能通过内置类型、局部常量和工程配置独立求值。舍弃的分支不占用入口、控制线或请求端口。以下片段中，`gate` 为真，`path.flush()` 不占用控制线。运行时信号 `pause` 放在普通 `if` 中。
+
+```cpp
+SERVICE(control, ARG(bool) pause) {
+    constexpr uint32_t width = 8U;
+    constexpr bool gate = width == 8U;
+    if constexpr (gate) {
+        if (pause) path.stall();
+    } else path.flush();
+}
+```
 
 若生成器无法证明某个请求只会执行一次，可能报告 `E_SP_PORT`。例如，带复杂步长或相关条件的循环即使只运行一次，也可能被保守地当作多次调用。可以在循环内计算参数，在循环外只调用一次。入口同样需要直接可验证的条件，优先写 `ready=p.can_push()` 或 `if (p.can_push()) { p.pushnext(...); }`。请在普通 Tick 或标量服务中直接推送。当前入口检查不支持在闭包内推送、通过 `goto` 控制推送或由数组服务写入口。
 
@@ -1062,11 +1071,15 @@ TestMain 在 `sim_execute()` 前发出的请求需要立即返回。回调按表
 | `E_SP_ORDER` | 调用顺序、优先级或外部返回时机无法满足依赖 |
 | `E_SP_CYCLE` | 组合信号互相依赖，检查 ready、响应、请求谓词和反压 |
 
-在主仓库根目录用三级案例 `regression/staged_pipeline/Top.vul` 追踪边界、占用和私有状态。路径中的 `out` 属于生产级，`valid` 属于持有该项的实体槽。端点用其声明名。每个级还可追踪本地执行期间的 `present`、`kill`、`eval`、`blocked`、`stop`、`flush` 和 `fire`。例如，`p.ex.fire` 表示本拍是否推进，`p.ex.out.b.tag` 表示提交后写入的 tag。事务的 `__call__` 和 `__return__` 分别表示尝试和接受。
+用[两级流水线](../../example/staged_pipeline/Top.vul)追踪边界、占用和私有状态。路径中的 `out` 属于生产级，`valid` 属于持有该项的实体槽。端点用其声明名。每个级还可追踪执行期间的 `present`、`kill`、`eval`、`blocked`、`stop`、`flush` 和 `fire`。例如，`scale.compute.fire` 表示本拍是否推进，`scale.compute.out.product` 表示提交后的乘积。
+
+在 FULL 构建的 `build/` 目录或独立安装包根目录执行。
 
 ```bash
 work=$(mktemp -d)
-build/vulsimgen -m regression/staged_pipeline/Main.utb -o "$work/sim" \
-  --trace top.p.fetch.out.a_tag,top.p.ex.state.age,top.p.ex.fire,top.p.wb.valid,top.sink.__call__,top.sink.__return__,top.ov,top.y
+./vulsimgen -m example/staged_pipeline/Main.utb -o "$work/sim" \
+  --trace top.scale.compute.out.product,top.scale.compute.state.age,top.scale.compute.fire,top.scale.writeback.valid,top.sink.__call__,top.sink.__return__,top.done,top.y
 "$work/sim/run.sh"
 ```
+
+打开 `$work/sim/trace.vcd`。第 2 拍 `sink` 有尝试（`__call__` 为真）但未接受（`__return__` 为假），`compute` 留位，私有状态 `age` 更新为 2。第 3 拍交付 11，第 4 拍交付重新计算的 22。可对照[逐拍结果](../../example/staged_pipeline/README.md)，或[按调用点统计停顿](9-debugging.md#4-分级流水线的调度与停顿分析)。

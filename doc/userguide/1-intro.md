@@ -35,9 +35,9 @@ REQUEST(send, handshake=true, ARG(uint8_t) d); // 这个模块可能会触发一
 // 定义 Producer 模块的行为
 // TICK_IMPL 定义了模块在每个时钟周期应该执行的行为
 TICK_IMPL() {
-    cycle_setnext(cycle + 1);   // 每个时钟周期，cycle 寄存器的值通过延迟赋值增加 1，在下个周期生效
+    cycle.setnext(cycle + 1);   // 每个时钟周期，cycle 寄存器的值通过延迟赋值增加 1，在下个周期生效
     if (send(cycle)) {          // 尝试触发一个 send 事务
-        count_setnext(count + 1); // 如果 send 事务成功触发（即 valid-ready 握手成功），则执行 count 寄存器的延迟赋值，增加 1，在下个周期生效
+        count.setnext(count + 1); // 如果 send 事务成功触发（即 valid-ready 握手成功），则执行 count 寄存器的延迟赋值，增加 1，在下个周期生效
     }
 }
 ```
@@ -50,7 +50,7 @@ REGISTER(cycle, uint8_t);
 REGISTER(sum, uint8_t);
 
 // 定义 Consumer 模块对外的事务接口
-REQUEST(output, void, ARG(uint8_t) s); // 这个模块可能会触发一个 output 事务，参数是一个 uint8_t 类型的数据 s，事务不包含 valid-ready 握手行为
+REQUEST(output, ARG(uint8_t) s); // 这个模块可能会触发一个 output 事务，参数是一个 uint8_t 类型的数据 s，事务不包含 valid-ready 握手行为
 
 SERVICE(recv, ready=((cycle & 1) == 0), ARG(uint8_t) d) {
     // 这个模块可以响应一个 recv 事务，参数是一个 uint8_t 类型的数据 d，ready=条件 表示事务包含一个 valid-ready 握手行为， 只有当握手条件 "(cycle & 1) == 0" 成立时才会成功响应事务
@@ -70,7 +70,7 @@ TICK_IMPL() {
 // <TopModule.vul>
 
 // 定义 Top 模块对外的事务接口
-REQUEST_PORT(output, void, ARG(uint8_t) s);
+REQUEST(output, ARG(uint8_t) s);
 
 // 定义 Top 模块的子模块实例
 CHILD_INSTANCE(Producer, prod); // 创建一个 Producer 模块的实例，命名为 prod
@@ -84,8 +84,8 @@ CONNECT_CR_R(cons, output, output); // 连接 cons 模块的 output 事务接口
 在这个例子中，我们定义了一个 Producer 模块和一个 Consumer 模块。Producer 模块每个时钟周期都会尝试触发一个 send 事务，Consumer 模块则根据特定条件响应 recv 事务，并在成功响应后触发 output 事务。最后，我们在 Top 模块中实例化了这两个模块，并连接了它们的事务接口，实现了模块之间的交互。
 
 **事务**端口是 VulCPP 中用于模块间通信的接口。它们可以分为两个方向：
-- **REQUEST_PORT**：表示模块可能会触发的事务接口
-- **SERVICE_PORT**：表示模块可以响应的事务接口
+- **REQUEST**：表示模块可能会触发的事务接口
+- **SERVICE**：表示模块可以响应的事务接口
 
 **事务**之间的**连接**发生在定义了子模块实例的父模块中，**连接事务端口A到事务端口B**等价于**当事务A被触发时，实质上是在触发事务B**。一次**事务**的触发本身就隐含了一个 valid 信号，当事务函数的返回类型为 void 时，代表该事务不包含 ready 信号；当返回类型为 bool 时，代表该事务包含一个 valid-ready 握手，只有当握手成功时才会执行事务相关的行为。
 
@@ -102,8 +102,8 @@ CONNECT_CR_R(cons, output, output); // 连接 cons 模块的 output 事务接口
 ```cpp
 // <Main.utb>
 
-TOP("TopModule.vul") // 声明 Main 模块绑定的顶层模块文件是 ./TopModule.vul
-PROJECT(".") // 声明项目根目录
+TOP("TopModule.vul"); // 声明 Main 模块绑定的顶层模块文件是 ./TopModule.vul
+PROJECT("."); // 声明项目根目录
 
 // 定义一个全局变量 tick_count 来跟踪仿真的时钟周期数
 GLOBAL() {
@@ -145,7 +145,7 @@ QUERY(status, Status);
 
 生成的仿真脚本和 Verilator 构建默认调用 `clang++-18`。若安装在其他位置，可在运行前执行 `export VUL_CXX="/opt/llvm-18/bin/clang++"`，将示例路径替换为实际路径。`VUL_CXX` 仅用于指定 Clang++ 18 的可执行文件，不应更换其他编译器或版本，也不要附加编译选项。未设置或留空时使用默认值，找不到编译器时会报错。
 
-在代码仓库中提供了上述的示例代码，位于 `example/prodcon` 目录下。假定现在已经在 `build` 目录下完成了工具的编译，我们可以使用以下命令来构建和运行仿真：
+完整示例见 [prodcon](../../example/prodcon/Main.utb)。在 FULL 构建的 `build/` 目录或独立安装包根目录执行以下命令。
 
 如果 `Main.utb` 中已经通过 `TOP(...)` / `PROJECT(...)` 声明了绑定的顶层模块和项目目录，那么只需要传入 `-m`；如果没有声明，或者想临时切换目标，也可以继续使用 `-t` / `-p` 进行覆盖。
 

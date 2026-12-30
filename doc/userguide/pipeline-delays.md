@@ -4,24 +4,24 @@
 
 ## 选择配置目录
 
-默认目录是可执行文件旁的 `config/`。CMake 构建时将源码树的 `config/` 复制到构建目录，完整构建还会打包到 `install/config/`。手动移动生成器时，请同时移动此目录，或用 `-d DIR`、`--config-dir DIR` 指定目录。相对参数按当前工作目录解析。运行库仍由 `-l` 指定，默认是 `./vullib`。
+默认目录是可执行文件旁的 `config/`。手动移动生成器时，请同时移动此目录，或用 `-d DIR`、`--config-dir DIR` 指定目录。相对参数按当前工作目录解析。运行库仍由 `-l` 指定，默认是 `./vullib`。
 
-以下命令在源码树根目录运行。建议将修改保存在独立目录中，避免重新构建时覆盖。
+以下命令在 FULL 构建的 `build/` 目录或独立安装包根目录执行。配置和生成结果均保存到临时目录。
 
 ```bash
 cfg=$(mktemp -d)
 cp config/pipeline-delays.json "$cfg/"
 # 编辑 "$cfg/pipeline-delays.json" 后生成四级乘加
-build/vulrtlgen -d "$cfg" -m example/pipeline_decomp/Main.utb -o build/mac-custom -f
-grep '^pipeline ' build/mac-custom/sim/top.sv.dbg
-build/vulsimgen --config-dir "$cfg" -m example/pipeline_decomp/Main.utb -o build/mac-sim -f
+./vulrtlgen -d "$cfg" -m example/pipeline_decomp/Main.utb -o "$cfg/mac-custom"
+grep '^pipeline ' "$cfg/mac-custom/sim/top.sv.dbg"
+./vulsimgen --config-dir "$cfg" -m example/pipeline_decomp/Main.utb -o "$cfg/mac-sim"
 ```
 
 `vulrtlgen` 在清理输出目录和并行生成模块前读取并校验 JSON，出错时报告配置路径。`vulsimgen` 预留同名参数，仅检查显式指定的目录存在，当前不读取延迟配置。两者均拒绝用配置目录或其上级目录作为输出目录。
 
 ## JSON 结构
 
-下面是一份可直接使用的简化配置。完整的 46 个操作名及推荐起始系数见源码树的 `config/pipeline-delays.json`。
+下面是一份可直接使用的简化配置。完整的 46 个操作名及推荐起始系数见随附的 `config/pipeline-delays.json`。
 
 ```json
 {

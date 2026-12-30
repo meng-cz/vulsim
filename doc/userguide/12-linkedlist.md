@@ -90,21 +90,21 @@ TICK_IMPL() {
 
 若头尾同时删除唯一节点、两端均为读优先，则由 `end_priority` 决定哪端成功。若头部读优先、尾部写优先，头部删除在第一阶段执行，尾部删除在第三阶段执行。这时即使设置了 `tail_first`，第一阶段仍先执行。
 
-## 12.4 任务调度示例与回归测试
+## 12.4 任务调度示例
 
 [WorkList.vul](../../example/work_list/WorkList.vul) 将紧急任务插在头部、普通任务插在尾部。本地执行单元从头部取任务，空闲执行单元从尾部取任务。任务编号 0 表示空闲。
 
 `accepted` 的第 0 位和第 1 位分别确认上周期的紧急任务和普通任务是否成功插入。[测试程序](../../example/work_list/Main.utb) 演示争抢最后一个任务、满表拒绝以及重试。
 
-在仓库根目录构建工具后运行以下命令。
+在 FULL 构建的 `build/` 目录或独立安装包根目录执行。若要运行 CIRCT 路线，可重新执行整段命令，并将 `./vulrtlgen` 换成 `./vulrtlgen --circt`。
 
 ```bash
-build/vulsimgen -m example/work_list/Main.utb -f -o build/work_list-sim
-build/work_list-sim/run.sh
-build/vulrtlgen -m example/work_list/Main.utb -f -o build/work_list-rtl
-build/work_list-rtl/run.sh
+work=$(mktemp -d)
+main=example/work_list/Main.utb
+./vulsimgen -m "$main" -o "$work/sim"
+"$work/sim/run.sh"
+./vulrtlgen -m "$main" -o "$work/rtl"
+"$work/rtl/run.sh"
 ```
 
-[逐周期回归](../../regression/linkedlist/Main.utb) 用 `std::deque` 核对四种配置的返回值、确认位和长度。可将上面的入口替换成 `regression/linkedlist/Main.utb`。使用 `vulrtlgen --circt` 可以验证 CIRCT 路径。
-
-硬件实现按端口顺序计算下一个状态。增加并发端口会增加组合逻辑，较大容量和较多端口的设计应结合综合时序评估。
+本地执行单元和空闲执行单元同时争抢任务 11，只有本地一端成功。此时可见 `queued 1, local 11, stolen 0`。增加并发端口会增加组合逻辑，较大容量和较多端口的设计应结合综合时序评估。

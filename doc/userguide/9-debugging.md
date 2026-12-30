@@ -1,5 +1,7 @@
 # 9. VulCPP 波形追踪与调试
 
+本章命令在 FULL 构建的 `build/` 目录或独立安装包根目录执行。
+
 在运行 `vulsimgen` 时可以通过命令行参数启用波形追踪功能，通过字符串匹配指定的实例名和信号名，将选中的信号波形记录到 `trace.vcd` 文件中。如：
 
 ```bash
@@ -72,15 +74,15 @@ top::lane.datareg
 
 ### 事务调用波形
 
-追踪 `REQUEST`、`SERVICE` 或 `USE_CHILD_SERVICE` 别名时，可选整个端口，也可只选具体字段。以下命令在项目根目录执行，同时观察生产者发起的请求和消费者收到的服务调用。
+追踪 `REQUEST`、`SERVICE` 或 `USE_CHILD_SERVICE` 别名时，可选整个端口，也可只选具体字段。以下命令同时观察生产者发起的请求和消费者收到的服务调用。
 
 ```bash
-build/vulsimgen -m example/prodcon/Main.utb -o build/prodcon-trace \
+./vulsimgen -m example/prodcon/Main.utb -o ./prodcon-trace \
     --trace 'top::prod.send,top::cons.recv,top::cons.sum'
-build/prodcon-trace/run.sh
+./prodcon-trace/run.sh
 ```
 
-打开 `build/prodcon-trace/trace.vcd`，在 `logic.top.prod.send` 下查看各字段。实例层级在命令中用 `::`，在 VCD 中用嵌套作用域。合成的 `logic` 根作用域不写入匹配规则。
+打开 `./prodcon-trace/trace.vcd`，在 `logic.top.prod.send` 下查看各字段。实例层级在命令中用 `::`，在 VCD 中用嵌套作用域。合成的 `logic` 根作用域不写入匹配规则。
 
 | 字段 | 未调用 | 握手拒绝 | 正常完成 |
 | --- | --- | --- | --- |
@@ -138,10 +140,10 @@ EOF
 一个断点包含一个或多个条件，用 `&&` 连接。条件可以是事务调用，或一个已追踪的整数叶字段与常量的比较。支持 `==`、`!=`、`<`、`<=`、`>` 和 `>=`。例如下面的断点会在发送数据达到 3 且握手被拒时暂停。
 
 ```bash
-build/vulsimgen -m example/prodcon/Main.utb -o build/prodcon-break \
+./vulsimgen -m example/prodcon/Main.utb -o ./prodcon-break \
     --trace 'top::prod.send,top::cons.sum' \
     --break 'top::prod.send.d >= 3 && top::prod.send.__return__ == 0'
-build/prodcon-break/run.sh
+./prodcon-break/run.sh
 ```
 
 - `--break 'top::prod.send'`、`--break 'top::prod.send.__call__'` 和 `--break 'top::prod.send.__call__ == 1'` 等价，均要求追踪调用标记。显式比较 `__call__ == 0` 可检查空闲周期。
@@ -243,13 +245,11 @@ build/prodcon-break/run.sh
 
 ## 3. 从 RTL 信号反查 VUL 源码
 
-在项目根目录执行以下命令。用普通模式生成 RTL，保留输出目录里的调试文件。
+用普通模式生成 RTL，保留输出目录里的调试文件。
 
 ```bash
-cmake -S . -B build
-cmake --build build --target vulrtlgen vul-signal-tracer
-build/vulrtlgen -m example/prodcon/Main.utb -o build/prodcon-debug
-build/vul-signal-tracer -r build/prodcon-debug -s example/prodcon \
+./vulrtlgen -m example/prodcon/Main.utb -o ./prodcon-debug
+./vul-signal-tracer -r ./prodcon-debug -s example/prodcon \
     -m Producer_sim_top_prod -n send__vld__
 ```
 
@@ -265,9 +265,9 @@ build/vul-signal-tracer -r build/prodcon-debug -s example/prodcon \
 也可以使用位置参数 `RTL目录 源码目录 模块名.信号名`。例如下面两次查询分别查找跨模块连接和流水线内的运算。
 
 ```bash
-build/vul-signal-tracer build/prodcon-debug example/prodcon TopModule_sim_top.prod_send_d__
-build/vulrtlgen -m example/pipeline_decomp/Main.utb -o build/mac-debug
-build/vul-signal-tracer build/mac-debug example/pipeline_decomp \
+./vul-signal-tracer ./prodcon-debug example/prodcon TopModule_sim_top.prod_send_d__
+./vulrtlgen -m example/pipeline_decomp/Main.utb -o ./mac-debug
+./vul-signal-tracer ./mac-debug example/pipeline_decomp \
     Top_sim_top.__vul_pipeline_mac.s8_norm_mul_5_v0
 ```
 
@@ -276,7 +276,7 @@ build/vul-signal-tracer build/mac-debug example/pipeline_decomp \
 ### 结果如何解释
 
 - 同一运算经过拆分可以对应多条 RTL 信号，公共子表达式合并后一个信号也可以对应多个源位置。查询结果包含定义、声明、内联调用点及有关的操作数位置。它们用于定位代码，不表示所有语句在同一周期执行。
-- 生成器把框架和资源连线关联到声明或连接语句。RTLzz 在优化前保存定义，跟踪被折叠的赋值、合并的表达式、流水线拆分和插入的寄存器。使用 `--circt` 时还会读取导出的 MLIR 位置。
+- 框架和资源连线可以查到对应的声明或连接语句。
 - 若生成的临时量缺少直接位置，工具会标明从直接使用者推导的结果或仅能定位到外围流水线声明的结果。没有对应 VUL 语句的全局 `clk`、`rstn` 可以仅有 RTL 行号。运行库和预制件中直接复制的手写 SV 内部信号没有 VUL 索引。
 - `*.logic.cpp.dbgmap` 和 `*.sv.dbgmap` 记录生成行到源位置的映射，`*.sv.dbg` 保留 RTLzz 报告，`*.sv.signals` 保存每个声明的全部候选位置。旧版本或 `--release` 输出需要重新生成。工具不检查源码内容是否已修改。
 - 查询成功返回 0。查无信号、匹配不唯一、没有源码位置或无法读取全部源码时返回 1，参数错误返回 2。
@@ -296,11 +296,13 @@ build/vul-signal-tracer build/mac-debug example/pipeline_decomp \
 
 ```bash
 work=$(mktemp -d)
-build/vulsimgen -m regression/staged_pipeline/Main.utb -o "$work/sim" \
-  --explain --trace top.p > "$work/schedule.log"
+./vulsimgen -m example/staged_pipeline/Main.utb -o "$work/sim" \
+  --explain --trace top.scale > "$work/schedule.log"
 "$work/sim/run.sh"
-python3 build/vul_pipeline_profile.py "$work/sim/trace.vcd" --explain "$work/schedule.log"
+python3 ./vul_pipeline_profile.py "$work/sim/trace.vcd" --explain "$work/schedule.log"
 ```
+
+此例在 [writeback 级](../../example/staged_pipeline/Top.vul) 请求被拒时调用一次 `writeback.stall()`。统计表中 `top.scale.writeback` 的 `stall_site` 为 1，首次出现于波形时间 3，累计和最长连续时长均为 1。对应[测试台](../../example/staged_pipeline/Main.utb)从 0 起算的第 2 拍。
 
 在 `--trace` 中写完整管线名可选中该管线所有级的控制信号。对子实例数组可以写 `'top::outputs[*].link'`。普通寄存器、边界数据和事务仍按独立路径选择。`stall_site` 是 32 位 SIM 调试信号，0 表示本次没有执行本级的 `stall()`，正整数按本级调用点依次编号。重新生成后应使用同一次生成的调度日志。该信号可与既有断点组合使用。
 
@@ -308,14 +310,14 @@ python3 build/vul_pipeline_profile.py "$work/sim/trace.vcd" --explain "$work/sch
 
 ## 5. 跨后端逐事务核对和载荷回放
 
-使用 `--journal` 为两类 TestMain 驱动插入记录逻辑。以下命令在仓库根目录执行，日志路径使用绝对路径以免受运行脚本切换目录影响。
+使用 `--journal` 为两类 TestMain 驱动插入记录逻辑。以下命令用同一个分级流水线测试台做仿真记录、原生 RTL 核对和 CIRCT RTL 回放。日志路径使用绝对路径，以免受运行脚本切换目录影响。三次均应输出 `STAGED registered PASS`。
 
 ```bash
 work=$(mktemp -d)
-main=regression/staged_pipeline_cases/alternatives/Main.utb
-build/vulsimgen --journal -m "$main" -o "$work/sim"
-build/vulrtlgen --journal -m "$main" -o "$work/rtl"
-build/vulrtlgen --journal --circt -m "$main" -o "$work/circt"
+main=example/staged_pipeline/Main.utb
+./vulsimgen --journal -m "$main" -o "$work/sim"
+./vulrtlgen --journal -m "$main" -o "$work/rtl"
+./vulrtlgen --journal --circt -m "$main" -o "$work/circt"
 VUL_RECORD="$work/events.tsv" "$work/sim/run.sh"
 VUL_CHECK="$work/events.tsv" "$work/rtl/run.sh"
 VUL_REPLAY="$work/events.tsv" "$work/circt/run.sh"
